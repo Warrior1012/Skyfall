@@ -57,6 +57,15 @@ APP_INSTALL_PATHS = {
 class ToolError(RuntimeError):
     pass
 
+class AmbiguousPathError(ToolError):
+    """Raised when a name resolves to multiple safe folder candidates."""
+
+    def __init__(self, name: str, matches):
+        self.name = name
+        self.matches = tuple(str(Path(item)) for item in matches)
+        choices = "\n".join(f"  [{index}] {path}" for index, path in enumerate(self.matches, 1))
+        super().__init__(f"Multiple folders named '{name}' were found. Choose one:\n{choices}")
+
 
 def _normalize_name(value: str) -> str:
     cleaned = (value or "").strip().strip('"').strip("'").casefold()
@@ -221,23 +230,7 @@ def open_path(target: str, expected_kind: str = None, allow_executable: bool = F
         if len(matches) == 1:
             path = Path(matches[0])
         elif len(matches) > 1:
-            # Prefer the user's conventional Downloads folder for this exact
-            # request. Other duplicate folder names remain ambiguous.
-            preferred = None
-            if raw.casefold() == "downloads":
-                try:
-                    preferred_path = (Path.home() / "Downloads").resolve()
-                    preferred = next(
-                        (Path(item) for item in matches if Path(item).resolve() == preferred_path),
-                        None,
-                    )
-                except (OSError, RuntimeError):
-                    preferred = None
-            if preferred is not None:
-                path = preferred
-            else:
-                choices = "\n".join(f"  - {item}" for item in matches[:5])
-                raise ToolError(f"More than one folder named '{raw}' was found. Use its full path:\n{choices}")
+            raise AmbiguousPathError(raw, matches)
     elif not path.exists():
         raise ToolError("That file or folder does not exist.")
 
