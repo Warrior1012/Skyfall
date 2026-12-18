@@ -1,0 +1,290 @@
+"""Deterministic safety, privacy, blocklist, and multi-stop engine for Skydive-Lite V1.1."""
+from enum import Enum
+import ntpath
+import re
+import threading
+import time
+from urllib.parse import urlparse
+
+
+class PrivacyMode(str, Enum):
+    PRIVATE = "PRIVATE"
+    FREE_CLOUD_OPT_IN = "FREE_CLOUD_OPT_IN"
+    PAID_BYOK = "PAID_BYOK"
+
+
+class PermissionLevel(str, Enum):
+    L1_AUTO = "L1_AUTO"
+    L2_CONFIRM = "L2_CONFIRM"
+    L3_EXPLICIT = "L3_EXPLICIT"
+    L4_NEVER = "L4_NEVER"
+
+
+class SafetyError(RuntimeError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+EXECUTABLE_EXTENSIONS = frozenset({
+    ".exe", ".bat", ".cmd", ".ps1", ".psm1", ".psd1",
+    ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh",
+    ".hta", ".reg", ".msi", ".msp", ".msix", ".scr",
+    ".lnk", ".url", ".com", ".pif", ".cpl", ".msc",
+    ".jar", ".py", ".pyw", ".sh", ".application", ".appref-ms",
+})
+
+
+def has_executable_extension(path_str: str) -> bool:
+    """Detect risky Windows executable/script extensions, resisting trailing dots/spaces and ADS."""
+    if not path_str:
+        return False
+    base = ntpath.basename(path_str.strip())
+    # Windows ignores trailing spaces and dots when resolving filenames.
+    base = base.rstrip(" .")
+    # Strip NTFS alternate data stream suffixes if present (e.g., foo.bat:stream).
+    if ":" in base:
+        base = base.split(":", 1)[0].rstrip(" .")
+    _, ext = ntpath.splitext(base)
+    return ext.casefold() in EXECUTABLE_EXTENSIONS
+
+
+def is_unc_or_device_path(path_str: str) -> bool:
+    raw = (path_str or "").strip()
+    if raw.startswith("\\\\") or raw.startswith("//"):
+        return True
+    lowered = raw.casefold()
+    return lowered.startswith("\\\\?\\") or lowered.startswith("\\\\.\\")
+
+
+class StopController:
+    """Thread-safe cooperative stop signal with optional global hotkey and Esc double-tap."""
+
+    def __init__(self):
+        self._event = threading.Event()
+        self._last_esc = 0.0
+        self._esc_lock = threading.Lock()
+        self._keyboard = None
+        self._hotkey_handles = []
+        self._esc_hook = None
+        self.hotkey_error = None
+
+    def request_stop(self):
+        self._event.set()
+
+    def is_stopped(self) -> bool:
+        return self._event.is_set()
+
+    def reset(self):
+        self._event.clear()
+
+    def check(self):
+        if self._event.is_set():
+            raise SafetyError("E_SEC_02", "Stop requested; action cancelled.")
+
+    def start_global_hotkey(self, enable_esc_double_tap: bool = True) -> bool:
+        self.hotkey_error = None
+        try:
+            import keyboard
+        except Exception as exc:
+            self.hotkey_error = f"{type(exc).__name__}: {exc}"
+            return False
+
+        try:
+            self._keyboard = keyboard
+            handle = keyboard.add_hotkey("ctrl+alt+esc", self.request_stop)
+            self._hotkey_handles.append(handle)
+            if enable_esc_double_tap:
+                self._esc_hook = keyboard.on_press_key("esc", lambda _event: self.handle_escape_tap())
+            return True
+        except Exception as exc:
+            self.hotkey_error = f"{type(exc).__name__}: {exc}"
+            self.cleanup()
+            return False
+
+    def handle_escape_tap(self, window_seconds: float = 0.55) -> bool:
+        now = time.monotonic()
+        with self._esc_lock:
+            if self._last_esc > 0.0 and (now - self._last_esc) <= window_seconds:
+                self._last_esc = 0.0
+                self.request_stop()
+                return True
+            self._last_esc = now
+            return False
+
+    def cleanup(self):
+        if self._keyboard is None:
+            return
+        for handle in self._hotkey_handles:
+            try:
+                self._keyboard.remove_hotkey(handle)
+            except Exception:
+                pass
+        self._hotkey_handles.clear()
+        if self._esc_hook is not None:
+            try:
+                self._keyboard.unhook(self._esc_hook)
+            except Exception:
+                pass
+            self._esc_hook = None
+        self._keyboard = None
+
+
+class SafetyGate:
+    """Deterministic fail-closed permission and privacy gate."""
+
+    L1_AUTO_ACTIONS = frozenset({
+        "open_app", "open_path", "open_url", "search_files", "stop",
+    })
+    CONFIRM_ACTIONS = frozenset({
+        "move_many_files", "modify_important_document", "install_software",
+    })
+    SENSITIVE_ACTIONS = frozenset({
+        "send_message", "make_payment", "permanent_delete", "share_sensitive",
+    })
+
+    # Checked against BOTH raw lowercased input and separator-normalized input.
+    NEVER_REGEXES = tuple(
+        re.compile(pattern, flags=re.IGNORECASE)
+        for pattern in (
+            r"\bformat(?:\.com)?\s+[a-z]\s*:",
+            r"\bformat\s+(?:drive|disk|volume)\b",
+            r"\b(?:diskpart|clear\s*disk|initialize\s*disk)\b",
+            r"\bwipe\s+(?:drive|disk|pc|system|partition)\b",
+            r"\b(?:disable|turn\s*off|stop|remove|kill)\s+(?:windows\s+)?(?:defender|antivirus|windefend|firewall)\b",
+            r"\bset\s*mp\s*preference\b.*disablerealtimemonitoring",
+            r"\bset\s*mp\s*preference\b.*disable\s+real\s*time\s+monitoring",
+            r"\bsc(?:\.exe)?\s+(?:stop|config|delete)\s+windefend\b",
+            r"\bnet\s+stop\s+windefend\b",
+            r"\breg(?:\.exe)?\s+(?:add|delete)\b.*windows\s+defender\b",
+            r"\b(?:delete|remove|wipe|erase)\s+system32\b",
+            r"\b(?:rd|rmdir)\b\s+.*(?:/s|/q)\s+.*(?:system32|windows|[a-z]:\\\s*$)",
+            r"\bdel(?:\.exe)?\b\s+.*(?:/s|/q).*(?:system32|windows)",
+            r"\bremove\s*item\b.*recurse.*(?:system32|windows)",
+            r"\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:/|[a-z]:)",
+        )
+    )
+
+    def __init__(self, db, privacy_mode: str = "PRIVATE"):
+        self.db = db
+        self.privacy_mode = PrivacyMode(privacy_mode)
+
+    def _safe_log(self, event_code: str, severity: str, message: str, task_id=None):
+        if self.db is None:
+            return
+        try:
+            self.db.log_security_event(event_code, severity, message, task_id=task_id)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _normalize_for_match(text: str) -> str:
+        # Collapse underscores, hyphens, dots, and whitespace so disable_defender.ps1 matches.
+        normalized = re.sub(r"[_\-\.\t\r\n]+", " ", text)
+        return re.sub(r"\s+", " ", normalized).strip().casefold()
+
+    @staticmethod
+    def _extract_host(url_or_host: str) -> str:
+        raw = (url_or_host or "").strip()
+        if not raw:
+            return ""
+        candidate = raw if "://" in raw else f"https://{raw}"
+        try:
+            host = (urlparse(candidate).hostname or "").strip().casefold().rstrip(".")
+        except ValueError:
+            return ""
+        return host
+
+    def classify_permission(self, action_name: str, instruction: str = "", target: str = "") -> PermissionLevel:
+        action_key = (action_name or "").strip().casefold()
+        combined_raw = f"{action_key} {instruction or ''} {target or ''}".casefold()
+        combined_norm = self._normalize_for_match(combined_raw)
+
+        for rx in self.NEVER_REGEXES:
+            if rx.search(combined_raw) or rx.search(combined_norm):
+                return PermissionLevel.L4_NEVER
+
+        if action_key in self.SENSITIVE_ACTIONS:
+            return PermissionLevel.L3_EXPLICIT
+        if action_key == "open_path" and (
+            has_executable_extension(target) or has_executable_extension(instruction)
+        ):
+            return PermissionLevel.L3_EXPLICIT
+        if action_key in self.CONFIRM_ACTIONS:
+            return PermissionLevel.L2_CONFIRM
+        if action_key in self.L1_AUTO_ACTIONS:
+            return PermissionLevel.L1_AUTO
+
+        # Fail-closed default for any unknown action.
+        return PermissionLevel.L2_CONFIRM
+
+    def authorize_action(
+        self,
+        action_name: str,
+        instruction: str = "",
+        confirmation: str = None,
+        target: str = "",
+        task_id=None,
+    ) -> PermissionLevel:
+        level = self.classify_permission(action_name, instruction=instruction, target=target)
+        if level == PermissionLevel.L4_NEVER:
+            self._safe_log("E_SAFE_04", "warning", f"Hard-blocked action: {action_name}", task_id=task_id)
+            raise SafetyError("E_SAFE_04", "This operation is hard-blocked.")
+        if level == PermissionLevel.L3_EXPLICIT and confirmation != "APPROVE":
+            self._safe_log("E_SAFE_03", "warning", f"Explicit approval required: {action_name}", task_id=task_id)
+            raise SafetyError("E_SAFE_03", "Explicit approval is required.")
+        if level == PermissionLevel.L2_CONFIRM and confirmation not in ("YES", "APPROVE"):
+            self._safe_log("E_SAFE_02", "warning", f"Confirmation required: {action_name}", task_id=task_id)
+            raise SafetyError("E_SAFE_02", "Confirmation is required.")
+        return level
+
+    def authorize_cloud(
+        self,
+        payload,
+        payload_cropped: bool = False,
+        contains_sensitive: bool = False,
+        user_consented: bool = False,
+        task_id=None,
+    ):
+        if self.privacy_mode == PrivacyMode.PRIVATE:
+            self._safe_log("E_PRIV_01", "warning", "Blocked cloud call in PRIVATE mode", task_id=task_id)
+            raise SafetyError("E_PRIV_01", "Cloud access is disabled in PRIVATE mode.")
+        if not user_consented:
+            self._safe_log("E_PRIV_01", "warning", "Blocked cloud call without user consent", task_id=task_id)
+            raise SafetyError("E_PRIV_01", "Cloud use requires explicit user consent.")
+        if not payload_cropped:
+            self._safe_log("E_PRIV_03", "warning", "Blocked uncropped cloud payload", task_id=task_id)
+            raise SafetyError("E_PRIV_03", "Only cropped/minimized payloads are permitted.")
+        if self.privacy_mode == PrivacyMode.FREE_CLOUD_OPT_IN and contains_sensitive:
+            self._safe_log("E_PRIV_04", "warning", "Blocked sensitive payload in free-cloud mode", task_id=task_id)
+            raise SafetyError("E_PRIV_04", "Sensitive content is blocked in free-cloud mode.")
+        if not isinstance(payload, (str, bytes)) or not payload.strip():
+            self._safe_log("E_PRIV_05", "warning", "Blocked empty/whitespace cloud payload", task_id=task_id)
+            raise SafetyError("E_PRIV_05", "Empty cloud payload.")
+
+    def assert_capture_allowed(self, window_title: str, process_name: str = "", url: str = "", task_id=None):
+        """Must be called BEFORE any screenshot is taken. Fails closed on unknown context."""
+        title = (window_title or "").casefold()
+        process = ntpath.basename((process_name or "").strip()).casefold()
+        url_host = self._extract_host(url)
+
+        if not title.strip() and not process and not url_host:
+            self._safe_log("E_PRIV_02", "warning", "Capture denied: unknown window context", task_id=task_id)
+            raise SafetyError("E_PRIV_02", "Capture blocked because active window context is unknown.")
+
+        for entry in self.db.get_blocklist():
+            match_type = entry["match_type"]
+            pattern = (entry["pattern"] or "").strip().casefold()
+            if not pattern:
+                continue
+            if match_type == "title_contains" and pattern in title:
+                self._safe_log("E_PRIV_02", "info", f"Capture blocked by title_contains:{pattern}", task_id=task_id)
+                raise SafetyError("E_PRIV_02", "Capture blocked by privacy blocklist.")
+            if match_type == "process_name" and ntpath.basename(pattern) == process and process:
+                self._safe_log("E_PRIV_02", "info", f"Capture blocked by process_name:{pattern}", task_id=task_id)
+                raise SafetyError("E_PRIV_02", "Capture blocked by privacy blocklist.")
+            if match_type == "url_domain" and url_host:
+                dom = pattern.lstrip(".").rstrip(".")
+                if url_host == dom or url_host.endswith("." + dom):
+                    self._safe_log("E_PRIV_02", "info", f"Capture blocked by url_domain:{dom}", task_id=task_id)
+                    raise SafetyError("E_PRIV_02", "Capture blocked by privacy blocklist.")

@@ -1,0 +1,189 @@
+"""CLI entry point for Skydive-Lite V1.1 (Safe Core)."""
+import sys
+import uuid
+from config import DB_PATH, load_config
+from db import Database
+from router import route_instruction
+from safety import PermissionLevel, SafetyError, SafetyGate, StopController
+import tools
+
+
+ACTION_LAYER = {
+    "open_app": "WIN_API",
+    "open_path": "WIN_API",
+    "open_url": "WIN_API",
+    "search_files": "PYTHON_SCRIPT",
+}
+
+
+def _configure_utf8_console():
+    for stream in (sys.stdout, sys.stderr, sys.stdin):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _safe_db(fn, *args, **kwargs):
+    try:
+        fn(*args, **kwargs)
+    except Exception as db_exc:
+        print(f"[DB warning] Could not record event: {type(db_exc).__name__}")
+
+
+def _prompt_confirmation(level: PermissionLevel, action: str, target: str) -> str:
+    if level == PermissionLevel.L3_EXPLICIT:
+        ans = input(f"Explicit approval required for {action} ({target}). Type APPROVE to continue: ").strip()
+        return ans
+    if level == PermissionLevel.L2_CONFIRM:
+        ans = input(f"Confirmation required for {action} ({target}). Type YES to continue: ").strip().upper()
+        return ans
+    return None
+
+
+def main():
+    _configure_utf8_console()
+
+    if sys.platform != "win32":
+        print("Skydive-Lite V1.1 currently requires Windows 10/11.")
+        return
+
+    config = load_config()
+    if config.privacy_mode not in ("PRIVATE", "FREE_CLOUD_OPT_IN", "PAID_BYOK"):
+        print("Invalid privacy mode. Refusing to start.")
+        return
+
+    db = Database(DB_PATH, retention_days=config.retention_days)
+    safety = SafetyGate(db, config.privacy_mode)
+    stop = StopController()
+    hotkey_ok = stop.start_global_hotkey(enable_esc_double_tap=True)
+
+    print(f"\nSkydive-Lite V1.1 | {safety.privacy_mode.value} MODE")
+    print(f"Database: {DB_PATH}")
+    print("Commands: open Notepad | open folder <path> | open file <path> | open https://... | search files for <name> | stop | exit")
+    if hotkey_ok:
+        print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
+    else:
+        print(f"Global hotkey unavailable ({stop.hotkey_error}); use the stop command or Ctrl+C.")
+    print("V1.1 has no screen capture, no visual AI and no automatic cloud fallback.\n")
+
+    try:
+        while True:
+            try:
+                instruction = input("You > ").strip()
+            except (KeyboardInterrupt, EOFError):
+                print("\nExiting.")
+                break
+
+            if not instruction:
+                continue
+            if instruction.casefold() in {"exit", "quit"}:
+                break
+
+            route = route_instruction(instruction)
+            action = route["action"]
+            if action == "stop":
+                stop.request_stop()
+                print("Stop requested. Any active loop will cancel; run a new command to continue or type exit.")
+                continue
+            if action == "unknown":
+                print("I don't have a safe V1.1 tool for that instruction. Nothing was executed.")
+                continue
+
+            task_id = str(uuid.uuid4())
+            target = route["args"].get("target", "")
+            layer = ACTION_LAYER.get(action, "PYTHON_SCRIPT")
+            level = PermissionLevel.L2_CONFIRM
+            task_created = False
+
+            try:
+                db.create_task(
+                    task_id,
+                    instruction,
+                    privacy_mode=safety.privacy_mode.value,
+                    save_history=config.save_history,
+                )
+                task_created = True
+                stop.reset()
+
+                level = safety.classify_permission(action, instruction=instruction, target=target)
+                confirmation = None
+                if level in (PermissionLevel.L2_CONFIRM, PermissionLevel.L3_EXPLICIT):
+                    confirmation = _prompt_confirmation(level, action, target)
+
+                level = safety.authorize_action(
+                    action,
+                    instruction=instruction,
+                    confirmation=confirmation,
+                    target=target,
+                    task_id=task_id,
+                )
+                stop.check()
+
+                if action == "open_app":
+                    result = tools.open_app(target)
+                    verification = "not_checked"
+                    details = {"app": target.casefold()}
+                elif action == "open_path":
+                    result = tools.open_path(
+                        target,
+                        expected_kind=route["args"].get("expected_kind"),
+                        allow_executable=(level == PermissionLevel.L3_EXPLICIT and confirmation == "APPROVE"),
+                    )
+                    verification = "not_checked"
+                    details = {"kind": route["args"].get("expected_kind") or "any"}
+                elif action == "open_url":
+                    result = tools.open_url(target)
+                    verification = "not_checked"
+                    details = {"scheme": target.split(":", 1)[0].casefold()}
+                elif action == "search_files":
+                    found = tools.search_files(target, stop_check=stop.check)
+                    result = "\n".join(found) if found else "No matching files found."
+                    verification = "passed"
+                    details = {"match_count": len(found)}
+                else:
+                    raise tools.ToolError("Unsupported action.")
+
+                stop.check()
+                _safe_db(
+                    db.log_step,
+                    task_id, 1, action, layer, level.value, verification,
+                    status="ok", details=details,
+                )
+                _safe_db(db.update_task, task_id, "completed", checkpoint={"completed_action": action})
+                print(result)
+            except SafetyError as exc:
+                task_status = "cancelled" if exc.code == "E_SEC_02" else "blocked"
+                step_status = "skipped" if exc.code == "E_SEC_02" else "blocked"
+                if task_created:
+                    _safe_db(
+                        db.log_step,
+                        task_id, 1, action, layer, level.value, "failed",
+                        status=step_status,
+                        error_code=exc.code,
+                        details={"reason_code": exc.code},
+                    )
+                    _safe_db(db.update_task, task_id, task_status, error_code=exc.code)
+                _safe_db(db.log_security_event, exc.code, "warning", str(exc), task_id=task_id if task_created else None)
+                print(f"Blocked [{exc.code}]: {exc}")
+            except Exception as exc:
+                code = "E_WIN_01" if "DPI" in str(exc) else "E_WIN_00"
+                if task_created:
+                    _safe_db(
+                        db.log_step,
+                        task_id, 1, action, layer, level.value, "failed",
+                        status="failed",
+                        error_code=code,
+                        details={"error_type": type(exc).__name__},
+                    )
+                    _safe_db(db.update_task, task_id, "failed", error_code=code)
+                _safe_db(db.log_security_event, code, "error", type(exc).__name__, task_id=task_id if task_created else None)
+                print(f"Task failed [{code}]: {exc}")
+    finally:
+        stop.cleanup()
+
+
+if __name__ == "__main__":
+    main()

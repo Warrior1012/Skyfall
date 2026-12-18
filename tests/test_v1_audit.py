@@ -1,0 +1,397 @@
+from contextlib import closing
+import io
+import json
+import sqlite3
+import sys
+import urllib.error
+from pathlib import Path
+from unittest.mock import patch
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from config import AppConfig, load_config
+from db import Database
+from llm_provider import LLMProvider, ProviderError, _NoRedirectHandler
+from router import route_instruction
+from safety import (
+    PermissionLevel,
+    SafetyError,
+    SafetyGate,
+    StopController,
+    has_executable_extension,
+)
+import tools
+
+
+@pytest.fixture
+def tmp_db(tmp_path):
+    return Database(tmp_path / "test_skydive.db")
+
+
+class _FakeHTTPResponse:
+    def __init__(self, payload: str, status: int = 200):
+        self._payload = payload.encode("utf-8")
+        self.status = status
+
+    def read(self):
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+# --- B-01: open_path security ---
+@pytest.mark.parametrize("filename", [
+    "danger.bat", "evil.ps1", "run.exe", "setup.msi",
+    "link.lnk", "trick.bat.", "trick.cmd ", "ads.ps1:zone",
+])
+def test_B01_open_path_blocks_executables(tmp_path, filename):
+    assert has_executable_extension(filename) is True
+    with patch("os.startfile", create=True) as mock_start:
+        with pytest.raises(SafetyError) as exc:
+            tools.open_path(str(tmp_path / filename))
+        assert exc.value.code == "E_SAFE_03"
+        mock_start.assert_not_called()
+
+
+def test_B01_open_path_blocks_unc_before_fs_access():
+    with patch.object(Path, "exists") as mock_exists, \
+         patch("os.startfile", create=True) as mock_start:
+        with pytest.raises(SafetyError) as exc:
+            tools.open_path(r"\\attacker.local\share\file.txt")
+        assert exc.value.code == "E_SEC_03"
+        mock_exists.assert_not_called()
+        mock_start.assert_not_called()
+
+
+def test_B01_open_path_verifies_folder_vs_file(tmp_path):
+    f = tmp_path / "hello.txt"
+    f.write_text("hi", encoding="utf-8")
+    with patch("os.startfile", create=True) as mock_start:
+        with pytest.raises(tools.ToolError):
+            tools.open_path(str(f), expected_kind="folder")
+        with pytest.raises(tools.ToolError):
+            tools.open_path(str(tmp_path), expected_kind="file")
+        mock_start.assert_not_called()
+
+
+# --- B-02 & B-03: LLM provider privacy, HTTPS, redirects, budget, logging, 429, malformed JSON ---
+def test_private_mode_blocks_cloud_chat(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    cfg = AppConfig(privacy_mode="PRIVATE", cloud_model="test-model")
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    with pytest.raises(SafetyError) as exc:
+        provider.cloud_chat(
+            [{"role": "user", "content": "hi"}],
+            payload_cropped=True,
+            contains_sensitive=False,
+            user_consented=True,
+        )
+    assert exc.value.code == "E_PRIV_01"
+
+
+@pytest.mark.parametrize("bad_url", [
+    "https://evil.example.com",
+    "http://192.168.1.5:11434",
+    "http://user:pass@localhost:11434",
+    "file:///etc/passwd",
+])
+def test_B02_ollama_rejects_non_localhost_urls(tmp_db, bad_url):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    cfg = AppConfig(privacy_mode="PRIVATE", ollama_base_url=bad_url)
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    with patch.object(provider, "_open_no_redirect") as mock_open:
+        with pytest.raises(SafetyError) as exc:
+            provider.ollama_generate("secret local prompt")
+        assert exc.value.code == "E_PRIV_01"
+        mock_open.assert_not_called()
+
+
+def test_B02_ollama_accepts_localhost_and_logs(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    cfg = AppConfig(privacy_mode="PRIVATE", ollama_base_url="http://127.0.0.1:11434", ollama_model="qwen2.5:3b")
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    fake_body = json.dumps({"response": "ok", "prompt_eval_count": 12, "eval_count": 4})
+    with patch.object(provider, "_open_no_redirect", return_value=_FakeHTTPResponse(fake_body)):
+        assert provider.ollama_generate("hello") == "ok"
+    with closing(tmp_db.connect()) as con:
+        row = con.execute("SELECT provider, input_tokens, output_tokens, cost_usd FROM llm_calls").fetchone()
+    assert dict(row) == {"provider": "ollama", "input_tokens": 12, "output_tokens": 4, "cost_usd": 0.0}
+
+
+def test_B02_redirect_handler_blocks_redirect():
+    handler = _NoRedirectHandler()
+    with pytest.raises(SafetyError) as exc:
+        handler.redirect_request(None, None, 302, "Found", {}, "http://evil.example.com")
+    assert exc.value.code == "E_PRIV_01"
+
+
+def test_B03_cloud_rejects_http_and_empty_model(tmp_db):
+    gate = SafetyGate(tmp_db, "FREE_CLOUD_OPT_IN")
+    cfg_http = AppConfig(
+        privacy_mode="FREE_CLOUD_OPT_IN",
+        cloud_base_url="http://insecure.example.com/v1",
+        cloud_model="dummy-model",
+    )
+    with patch.object(LLMProvider, "_credential", return_value="fake-key"):
+        with pytest.raises(SafetyError) as exc:
+            LLMProvider(cfg_http, gate, db=tmp_db).cloud_chat(
+                [{"role": "user", "content": "hi"}],
+                payload_cropped=True, contains_sensitive=False, user_consented=True,
+            )
+        assert exc.value.code == "E_PRIV_01"
+
+        cfg_nomodel = AppConfig(
+            privacy_mode="FREE_CLOUD_OPT_IN",
+            cloud_base_url="https://api.groq.com/openai/v1",
+            cloud_model="",
+        )
+        with pytest.raises(ProviderError) as exc2:
+            LLMProvider(cfg_nomodel, gate, db=tmp_db).cloud_chat(
+                [{"role": "user", "content": "hi"}],
+                payload_cropped=True, contains_sensitive=False, user_consented=True,
+            )
+        assert exc2.value.code == "E_API_02"
+
+
+def test_B03_cloud_handles_429_malformed_json_and_budget(tmp_db):
+    gate = SafetyGate(tmp_db, "FREE_CLOUD_OPT_IN")
+    cfg = AppConfig(
+        privacy_mode="FREE_CLOUD_OPT_IN",
+        cloud_base_url="https://api.groq.com/openai/v1",
+        cloud_model="qwen/qwen3.8-27b",
+    )
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    err_429 = urllib.error.HTTPError(
+        url="https://api.groq.com/openai/v1/chat/completions",
+        code=429,
+        msg="Too Many Requests",
+        hdrs={"Retry-After": "12", "x-ratelimit-remaining-requests": "0"},
+        fp=io.BytesIO(b"secret body"),
+    )
+    with patch.object(provider, "_credential", return_value="fake-key"):
+        with patch.object(provider, "_open_no_redirect", side_effect=err_429):
+            with pytest.raises(ProviderError) as exc:
+                provider.cloud_chat(
+                    [{"role": "user", "content": "hi"}],
+                    payload_cropped=True, contains_sensitive=False, user_consented=True,
+                )
+            assert exc.value.code == "E_API_01"
+            assert exc.value.retry_after == "12"
+            assert "secret body" not in str(exc.value)
+
+        with patch.object(provider, "_open_no_redirect", return_value=_FakeHTTPResponse("{not-json")):
+            with pytest.raises(ProviderError) as exc2:
+                provider.cloud_chat(
+                    [{"role": "user", "content": "hi"}],
+                    payload_cropped=True, contains_sensitive=False, user_consented=True,
+                )
+            assert exc2.value.code == "E_API_03"
+
+    tmp_db.log_llm_call(provider="gemini", model="m", privacy_mode="PAID_BYOK", cost_usd=1.05)
+    paid_gate = SafetyGate(tmp_db, "PAID_BYOK")
+    paid_cfg = AppConfig(privacy_mode="PAID_BYOK", cloud_model="gemini-3.5-flash-lite", monthly_budget_usd=1.00)
+    paid_provider = LLMProvider(paid_cfg, paid_gate, db=tmp_db)
+    with patch.object(paid_provider, "_credential", return_value="fake-key"):
+        with pytest.raises(SafetyError) as exc3:
+            paid_provider.cloud_chat(
+                [{"role": "user", "content": "hi"}],
+                payload_cropped=True, contains_sensitive=False, user_consented=True,
+            )
+        assert exc3.value.code == "E_API_04"
+
+
+# --- B-04: Blocklist defaults, path normalization, url_domain, unknown context ---
+def test_B04_fresh_db_has_default_blocklist(tmp_db):
+    entries = tmp_db.get_blocklist()
+    assert len(entries) >= 20
+    types = {e["match_type"] for e in entries}
+    assert {"process_name", "title_contains", "url_domain"}.issubset(types)
+
+
+def test_B04_blocklist_normalizes_process_and_matches_url_and_empty_context(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    with pytest.raises(SafetyError) as exc1:
+        gate.assert_capture_allowed("Passwords", r"C:\Program Files\KeePassXC\KeePassXC.exe")
+    assert exc1.value.code == "E_PRIV_02"
+
+    with pytest.raises(SafetyError) as exc2:
+        gate.assert_capture_allowed("Chrome", "chrome.exe", url="https://netbanking.hdfcbank.com/login")
+    assert exc2.value.code == "E_PRIV_02"
+
+    with pytest.raises(SafetyError) as exc3:
+        gate.assert_capture_allowed("", "", "")
+    assert exc3.value.code == "E_PRIV_02"
+
+    gate.assert_capture_allowed("Untitled - Notepad", r"C:\Windows\System32\notepad.exe")
+
+
+# --- B-05 & B-16: Fail-closed permissions, NEVER regexes, whitespace payload ---
+@pytest.mark.parametrize("bad_instruction", [
+    "format c:",
+    "diskpart",
+    "disable_defender.ps1",
+    "disable-defender",
+    "Set-MpPreference -DisableRealtimeMonitoring $true",
+    "sc stop WinDefend",
+    r"rd /s /q C:\Windows\System32",
+])
+def test_B05_never_patterns_catch_bypasses(tmp_db, bad_instruction):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    assert gate.classify_permission("open_path", bad_instruction) == PermissionLevel.L4_NEVER
+
+
+def test_B05_unknown_action_fails_closed_and_exe_needs_L3(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    assert gate.classify_permission("delete_all_files", "wipe stuff") == PermissionLevel.L2_CONFIRM
+    assert gate.classify_permission("open_path", "open file danger.bat", target="danger.bat") == PermissionLevel.L3_EXPLICIT
+    assert gate.classify_permission("open_app", "open Notepad") == PermissionLevel.L1_AUTO
+
+
+def test_B16_whitespace_payload_rejected_and_logged(tmp_db):
+    gate = SafetyGate(tmp_db, "FREE_CLOUD_OPT_IN")
+    with pytest.raises(SafetyError) as exc:
+        gate.authorize_cloud("   ", payload_cropped=True, contains_sensitive=False, user_consented=True)
+    assert exc.value.code == "E_PRIV_05"
+    with closing(tmp_db.connect()) as con:
+        count = con.execute("SELECT COUNT(*) FROM security_events WHERE event_code='E_PRIV_05'").fetchone()[0]
+    assert count == 1
+
+
+# --- B-06: DB connection closing, WAL, redaction, checks, and V1->V2 migration ---
+def test_B06_db_closes_connections_and_enforces_checks(tmp_db):
+    for _ in range(200):
+        assert len(tmp_db.get_blocklist()) > 0
+
+    tmp_db.create_task("t1", "secret prompt", privacy_mode="PRIVATE", save_history=False)
+    with closing(tmp_db.connect()) as con:
+        row = con.execute("SELECT instruction, privacy_mode_snapshot FROM tasks WHERE task_id='t1'").fetchone()
+    assert row["instruction"] == "[redacted]"
+    assert row["privacy_mode_snapshot"] == "PRIVATE"
+
+    with pytest.raises(sqlite3.IntegrityError):
+        tmp_db.log_step("t1", 1, "bad", "INVALID_LAYER", "L1_AUTO", "passed")
+
+
+def test_B06_migrates_existing_v1_database(tmp_path):
+    db_file = tmp_path / "legacy_v1.db"
+    with closing(sqlite3.connect(db_file)) as con:
+        con.executescript("""
+            CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+            INSERT INTO schema_migrations VALUES (1, '2026-12-01T00:00:00+00:00');
+            CREATE TABLE settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE TABLE privacy_blocklist (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                match_type TEXT NOT NULL CHECK(match_type IN ('title_contains','process_name')),
+                pattern TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO privacy_blocklist(match_type, pattern, enabled, created_at)
+                VALUES ('title_contains', 'custombank', 1, '2026-12-01T00:00:00+00:00');
+            CREATE TABLE tasks (
+                task_id TEXT PRIMARY KEY, instruction TEXT NOT NULL, status TEXT NOT NULL,
+                checkpoint_json TEXT NOT NULL DEFAULT '{}', last_error_code TEXT,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE task_steps (
+                step_id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
+                step_number INTEGER NOT NULL, action_name TEXT NOT NULL,
+                execution_layer TEXT NOT NULL, permission_level TEXT NOT NULL,
+                verification_status TEXT NOT NULL, undo_meta_json TEXT NOT NULL DEFAULT '{}',
+                details_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL,
+                UNIQUE(task_id, step_number)
+            );
+            CREATE TABLE llm_calls (
+                call_id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT,
+                provider TEXT NOT NULL, model TEXT NOT NULL,
+                input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL,
+                rate_limit_type TEXT, payload_cropped INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE artifacts (
+                artifact_id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT,
+                file_path TEXT NOT NULL, sha256 TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE security_events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT,
+                event_code TEXT NOT NULL, severity TEXT NOT NULL,
+                sanitized_message TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+        """)
+        con.commit()
+
+    upgraded = Database(db_file)
+    patterns = {e["pattern"].casefold() for e in upgraded.get_blocklist()}
+    assert "custombank" in patterns
+    assert "keepassxc.exe" in patterns
+    upgraded.create_task("t2", "open Notepad", privacy_mode="PRIVATE")
+    upgraded.log_step("t2", 1, "open_app", "WIN_API", "L1_AUTO", "not_checked", status="ok")
+    upgraded.log_llm_call(provider="ollama", model="qwen2.5:3b", privacy_mode="PRIVATE", cost_usd=0.0)
+
+
+# --- B-07: search_files skips bad folders & obeys stop_check ---
+def test_B07_search_files_survives_permission_error_and_stops(tmp_path):
+    good = tmp_path / "z_resume.txt"
+    good.write_text("ok", encoding="utf-8")
+    skipped_dir = tmp_path / "node_modules"
+    skipped_dir.mkdir()
+    (skipped_dir / "resume_ignore.txt").write_text("skip", encoding="utf-8")
+
+    results = tools.search_files("resume", roots=[tmp_path])
+    assert str(good) in results
+    assert not any("node_modules" in r for r in results)
+
+    def _boom():
+        raise SafetyError("E_SEC_02", "cancelled")
+
+    with pytest.raises(SafetyError) as exc:
+        tools.search_files("resume", roots=[tmp_path], stop_check=_boom)
+    assert exc.value.code == "E_SEC_02"
+
+
+# --- B-10: StopController escape tap & cleanup ---
+def test_B10_stop_controller_double_tap_and_cleanup():
+    stop = StopController()
+    assert stop.handle_escape_tap(window_seconds=1.0) is False
+    assert stop.is_stopped() is False
+    assert stop.handle_escape_tap(window_seconds=1.0) is True
+    assert stop.is_stopped() is True
+    stop.reset()
+    assert stop.is_stopped() is False
+    stop.cleanup()
+
+
+# --- B-12 & B-14: router quotes, casefolded URL, open_app resolution, config ---
+def test_B12_router_and_open_url():
+    route_folder = route_instruction('open folder "C:\\SkydiveTest\\My Folder"')
+    assert route_folder == {
+        "action": "open_path",
+        "args": {"target": r"C:\SkydiveTest\My Folder", "expected_kind": "folder"},
+    }
+    route_url = route_instruction("open HTTPS://example.com.")
+    assert route_url == {"action": "open_url", "args": {"target": "HTTPS://example.com"}}
+    with patch("webbrowser.open") as mock_browser:
+        tools.open_url(route_url["args"]["target"])
+        mock_browser.assert_called_once_with("HTTPS://example.com", new=2)
+
+    with pytest.raises(tools.ToolError):
+        tools.open_url("https://user:pass@example.com")
+
+
+def test_B14_open_app_and_config_env(monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", "")
+    monkeypatch.setenv("SKYDIVE_PRIVACY_MODE", "  private  ")
+    cfg = load_config()
+    assert cfg.privacy_mode == "PRIVATE"
+
+    with patch("shutil.which", return_value=r"C:\Windows\System32\notepad.exe"), \
+         patch.object(Path, "is_file", return_value=False), \
+         patch("os.startfile", create=True) as mock_start:
+        tools.open_app("notepad")
+        mock_start.assert_called_once_with(r"C:\Windows\System32\notepad.exe")
