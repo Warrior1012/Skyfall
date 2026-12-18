@@ -4,7 +4,7 @@
 
 Skyfall is an early-stage Windows desktop automation project. Its goal is to grow from a predictable, safety-gated command-line tool into a desktop agent that can understand a task, interact with Windows applications, observe what happened, verify results, and respond to user corrections.
 
-The repository now contains the **V2.0-alpha desktop automation foundation**, built on the hardened V1 safe core. V2 introduces privacy-gated Windows UI Automation and in-memory screen capture primitives; it is an early milestone, not yet a general autonomous agent.
+The `main` branch contains the V2.0-alpha foundation. The P0, P1, and P2 hardening/visual-automation work is currently staged in draft pull requests, and P3 adds an optional local voice-command path on a separate development branch. These staged changes are not part of `main` until reviewed and merged. Skyfall is still an early-stage controlled automation tool, not a general autonomous agent.
 
 - **Platform:** Windows 10/11
 - **Language:** Python
@@ -33,11 +33,11 @@ The repository now contains the **V2.0-alpha desktop automation foundation**, bu
 
 ## Project status
 
-**Current milestone: V2.0-alpha — Desktop observation and controlled UI Automation**
+**Repository state: V2.0-alpha on `main`; P0–P3 development work is staged in draft branches/PRs.**
 
 V1 is the foundation: deterministic routing, Windows actions, safety checks, persistence, and optional model-provider infrastructure. The V1.1 series hardened that foundation and improved day-to-day usability.
 
-The CLI remains the interface. V2 can inspect UI Automation controls in the active or selected window, capture a cropped frame in memory after privacy checks and L2 confirmation, run offline OCR over the captured frame, map detected text to desktop coordinates, compare frames, and click one uniquely named supported UIA control after confirmation. It does not yet perform general visual-language reasoning or autonomously complete multi-step workflows.
+The CLI remains the interface. The V2 foundation on `main` can inspect UI Automation controls, capture a cropped frame in memory after privacy checks and L2 confirmation, run offline OCR, compare frames, and click uniquely named supported UIA controls after confirmation. Draft P0 adds generic input primitives and OCR-grounded text clicking; draft P1 adds opt-in real-Windows acceptance tests; draft P2 adds geometric visual-control candidates; draft P3 adds explicit local push-to-talk speech commands. None of these draft branches should be treated as merged or release-ready. Skyfall does not yet perform general visual-language reasoning or autonomous multi-step planning.
 
 The version history below describes the progression of the project milestones. It is not a claim that every milestone has a separate Git tag or formal release artifact.
 
@@ -194,7 +194,7 @@ The current codebase is split into small modules so safety, routing, model conne
 | `desktop_automation.py` | Discovers visible top-level windows, resolves a selected target, performs privacy-gated target/active-window UIA inspection, focuses windows, exact-name UIA clicks, in-memory `dxcam` capture, and OpenCV frame comparison. |
 | `visual_perception.py` | Runs local RapidOCR/ONNX Runtime CPU against in-memory frames and combines text boxes with UIA metadata; OCR text is not persisted in task logs. |
 | `db.py` | Manages SQLite schema, migrations, task history, step records, settings, provider usage, artifacts, and security events. |
-| `config.py` | Loads application configuration and environment-based settings. |
+| `config.py` | Loads application configuration and environment-based settings. |\n| `input_automation.py` | Draft P0: foreground-window text entry, bounded scrolling, key combinations, window-bounded coordinate clicks, and OCR-grounded text clicks. |\n| `visual_control_detection.py` | Draft P2: local OpenCV geometry-based candidate regions; it does not semantically identify controls. |\n| `voice_input.py` | Draft P3: in-memory microphone capture, Silero VAD segmentation, and local Faster-Whisper transcription. |
 | `tests/` | Contains automated regression tests for routing, safety, database behavior, tools, and selection flows. |
 
 ### Current execution flow
@@ -358,7 +358,7 @@ Notes:
 - Enter `0` to cancel either selection.
 - Executable/script files are subject to explicit approval.
 - `click control <name> in <app> expect text <text>` adds an explicit OCR postcondition. It clicks one unique UIA control, then checks whether the expected text appeared on screen. The same `YES` confirmation authorizes the bounded post-action capture and OCR check.
-- Unknown instructions are rejected rather than executed as shell commands.
+- `voice` asks for L2 confirmation, records one utterance from the default microphone, segments speech with local Silero VAD, transcribes with local Faster-Whisper, then sends the transcript through the same deterministic router and normal safety checks as typed commands. If the transcript is unsupported, nothing is executed.\n- Unknown instructions are rejected rather than executed as shell commands.
 - `analyze screen`, `analyze screen for <app>`, and `click control <name> in <app> expect text <text>` require L2_CONFIRM (type `YES`). They use local RapidOCR/ONNX Runtime CPU; OCR text is shown in the CLI but is not stored in task details. The OCR model files are bundled in the installed package, so inference does not require a cloud service or runtime model download.
 
 ---
@@ -382,7 +382,7 @@ The test suite includes regression coverage for areas such as:
 - Application resolution and restricted application blocking.
 - Folder-name lookup, duplicate-folder selection, and cancellation.
 - Numbered file selection, invalid input, and cancellation.
-- V2 UIA observation, privacy-before-observation, browser URL fail-closed/fallback behavior, monitor crop clamping, DXcam cleanup, InvokePattern/click fallback, in-memory screen capture, offline OCR coordinate mapping, and visual frame-diff verification.
+- V2 UIA observation, privacy-before-observation, browser URL fail-closed/fallback behavior, monitor crop clamping, DXcam cleanup, InvokePattern/click fallback, in-memory screen capture, offline OCR coordinate mapping, and visual frame-diff verification.\n- Draft P0 generic input validation, stop checks, coordinate bounds, OCR ambiguity, and password-field privacy checks.\n- Draft P2 synthetic geometry detection and routing tests.\n- Draft P3 voice routing, local CPU transcription configuration, empty-audio handling, and empty-transcript handling.\n- Opt-in real-Windows acceptance tests under `tests/windows_integration/`; these are skipped unless explicitly enabled on an interactive Windows desktop.
 - A local-only unfamiliar registration-page acceptance test is documented in `tests/PHASE2_MANUAL_ACCEPTANCE.md`; it never submits data or creates an account.
 
 **Important:** the presence of tests does not mean they have passed on every machine. Run the suite locally and check the GitHub Actions workflow for the exact commit you are using. Manual Windows testing is also required for real application launching and filesystem behavior.
@@ -396,7 +396,7 @@ V2.0-alpha is deliberately limited.
 - Terminal interface only; there is no graphical overlay or visual selection panel.
 - Universal window discovery and explicit app targeting are implemented, but UIA support is still limited to controls exposed by each application and clicking uniquely named supported controls. Some apps (especially Electron/custom-rendered apps) expose little or no useful UIA metadata.
 - Offline screen text perception is available through RapidOCR + ONNX Runtime CPU. It returns recognized text, confidence scores, desktop-coordinate boxes, and a combined UIA snapshot. It is not a general-purpose visual-language model: it does not infer arbitrary object meaning, identify every icon/button visually, or understand intent from pixels.
-- No general autonomous multi-step Observe–Act–Verify planner yet. A bounded single-action flow is supported when the user supplies an expected OCR text postcondition.
+- No general autonomous multi-step Observe–Act–Verify planner yet. A bounded single-action flow is supported when the user supplies an expected OCR text postcondition.\n- P2 visual candidates are geometric OpenCV heuristics, not a trained detector; candidate scores are not probabilities and detections are not automatically clicked.\n- P0 input dispatch does not prove semantic success. Some UIA providers expose eager descendant enumeration that cannot be interrupted while blocked inside the provider.\n- P3 voice input is push-to-talk command dictation, not a continuous always-listening assistant or spoken-response/TTS system. It depends on a working microphone and optional local ML dependencies; CPU transcription can be slow. The transcript is routed deterministically, so unsupported wording is rejected.
 - The deterministic router supports a limited set of command patterns; arbitrary natural-language requests are not guaranteed to work.
 - Optional model-provider adapters exist, but the current CLI action flow is not a general LLM-driven desktop agent.
 - Opening an application or URL is not the same as verifying that the intended in-app task was completed.
@@ -445,3 +445,56 @@ These are roadmap intentions, not features available in V2.0-alpha.
 ---
 
 **Skyfall V2.0-alpha — Desktop observation and controlled UI Automation foundation.**
+
+
+---
+
+## Phase status, staged work, and validation
+
+This section separates code that is already on `main` from work that exists only in development branches. A draft PR is not a merged feature or a release.
+
+| Phase | Scope | Current repository status |
+|---|---|---|
+| V1 / V1.1 | Safe core, deterministic routing, Windows/file operations, SQLite, privacy and permission gates | Foundation on `main`. |
+| V2.0-alpha | UIA window discovery/inspection, privacy-gated DXcam capture, local OCR, frame comparison, confirmation-gated UIA clicks | Foundation on `main`; still limited to supported UIA and explicit commands. |
+| P0 | Generic input primitives, OCR text click, stop checks, bounded UIA traversal, password-field capture block | Draft PR #1; not merged. |
+| P1 | Opt-in real-Windows cross-application acceptance suite | Draft PR #3; not merged. This is an acceptance-test phase, not the autonomous planner. |
+| P2 | OpenCV geometric visual-control candidate detection | Draft PR #5; not merged. It does not understand icon meaning or automatically click detections. |
+| P3 | Local voice command input using Silero VAD + Faster-Whisper | Development branch `feat/p3-local-voice-assistant`; PR/CI review pending. |
+
+### Draft phase pull requests
+
+- P0: [PR #1 — generic desktop input and privacy hardening](https://github.com/Warrior1012/Skyfall/pull/1)
+- P1: [PR #3 — real Windows cross-application acceptance suite](https://github.com/Warrior1012/Skyfall/pull/3)
+- P2: [PR #5 — local visual control candidate detection](https://github.com/Warrior1012/Skyfall/pull/5)
+
+P1 is intentionally opt-in. It exercises actual interactive Windows applications and is not proven by ordinary GitHub-hosted unit-test CI. Additional apps must be listed explicitly with `SKYFALL_TEST_APP_TARGETS`; the browser scenario uses the local fixture page described in `tests/CROSS_APP_ACCEPTANCE.md`. Do not run the browser test against a real registration form or submit personal data.
+
+### P0 input behavior and limits
+
+P0 adds foreground-window text entry, keyboard combinations, bounded scrolling, coordinate clicks constrained to the selected window rectangle, and exact unique OCR-text clicks. New input actions require confirmation by default. Input dispatch is reported as dispatched, not semantically verified. The P0 branch also adds cooperative stop checkpoints and blocks screen capture when UIA explicitly identifies a password edit field. UIA providers that expose only eager descendant enumeration may still block inside the provider and cannot be interrupted by a Python deadline.
+
+### P2 visual candidate behavior and limits
+
+P2 uses local OpenCV edge/contour geometry to propose rectangular or compact regions that might be controls. It returns desktop-coordinate bounds, centers, and heuristic scores. It is not a trained object detector, a visual-language model, or a semantic understanding layer. Borders, cards, text boxes, and decorative shapes can produce false positives. Candidate detection is observation-only; a separate authorized action is required to click.
+
+### P3 voice behavior and limits
+
+P3 adds an explicit `voice` command. After the user confirms microphone access, Skyfall records one utterance, uses Silero VAD to detect speech and trailing silence, transcribes the in-memory audio with Faster-Whisper on CPU, and sends the transcript through the same deterministic router and permission gate as typed input.
+
+- Audio is not saved to disk or stored in SQLite.
+- No cloud speech API is called.
+- The default model is `base`; set `SKYFALL_WHISPER_MODEL` to choose another model or a local model directory.
+- The first use of a Whisper model may require downloading its weights; once cached, inference is local.
+- This is not an always-on wake-word system, continuous conversation, speech synthesis, or a general natural-language planner.
+- A transcript that does not match a supported command is rejected without execution.
+
+### Validation status
+
+Do not interpret a test file existing as evidence that it passed. The P2 CI run `50378974505` on the earlier P2 commit failed with 112 passed, 5 failed, and 6 skipped. The failures included a malformed CLI help string and a missing rejection for the protected `CTRL+ALT+DELETE` sequence; both are corrected on the P3 development branch. A fresh CI run for the current branch is still required before claiming the full suite passes.
+
+Real Windows integration tests require a local interactive desktop and must be run separately. The normal CI suite uses mocks for OS/UIA paths and cannot certify compatibility with every installed app, browser, GPU, microphone, or audio driver.
+
+---
+
+**Development snapshot: V2 foundation on main; P0–P3 remain staged until review, CI, and local Windows acceptance are complete.**
