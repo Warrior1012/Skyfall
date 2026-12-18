@@ -220,18 +220,22 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     selected = matches[0]
     selected_record = _element_record(selected)
     _stop(stop_check)
-    try:
-        invoke = getattr(selected, "invoke", None)
-        if callable(invoke):
+    invoke = getattr(selected, "invoke", None)
+    invoked = False
+    if callable(invoke):
+        try:
             invoke()
-        else:
-            if not _window_is_foreground(window):
-                raise DesktopAutomationError("UIA InvokePattern is unavailable and the target window is not foregrounded; refusing coordinate-based click.")
+            invoked = True
+        except Exception:
+            # Some wrappers expose invoke() even when the provider has no InvokePattern.
+            invoked = False
+    if not invoked:
+        if not _window_is_foreground(window):
+            raise DesktopAutomationError("UIA InvokePattern is unavailable and the target window is not foregrounded; refusing coordinate-based click.")
+        try:
             selected.click_input()
-    except DesktopAutomationError:
-        raise
-    except Exception as exc:
-        raise DesktopAutomationError(f"UI Automation invoke/click failed ({type(exc).__name__}).") from exc
+        except Exception as exc:
+            raise DesktopAutomationError(f"UI Automation click fallback failed ({type(exc).__name__}).") from exc
     _stop(stop_check)
     after_window, after_context = _context(safety_gate, target=window_target)
     if after_context["process_id"] != context["process_id"]:
