@@ -37,6 +37,7 @@ ACTION_LAYER = {
     "click_ocr_text": "VISUAL_INPUT",
     "detect_visual_controls": "VISUAL_AI",
     "detect_visual_controls_for_app": "VISUAL_AI",
+    "voice_input": "VOICE_LOCAL",
 }
 
 
@@ -147,7 +148,7 @@ def main():
 
     print(f"\nSkyfall V2.0-alpha | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
-    print('Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | detect visual controls [for <app>] | capture screen | click control <exact name> | type text "..." in <app> | press keys CTRL+S in <app> | scroll down 3 in <app> | click point x,y in <app> | click text "..." in <app> | open app/folder/file/URL | search files | stop | exit')
+    print('Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | detect visual controls [for <app>] | capture screen | click control <exact name> | type text "..." in <app> | press keys CTRL+S in <app> | scroll down 3 in <app> | click point x,y in <app> | click text "..." in <app> | open app/folder/file/URL | search files | voice | stop | exit')
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
@@ -169,6 +170,33 @@ def main():
 
             route = route_instruction(instruction)
             action = route["action"]
+            if action == "voice_input":
+                voice_confirmation = _prompt_confirmation(
+                    PermissionLevel.L2_CONFIRM, "voice_input", "local microphone"
+                )
+                from voice_input import listen_and_transcribe, VoiceInputError
+                try:
+                    safety.authorize_action(
+                        "voice_input", instruction="explicit local voice capture",
+                        confirmation=voice_confirmation, target="local microphone",
+                    )
+                    # A previous stop command should not poison this newly authorized capture.
+                    stop.reset()
+                    spoken_instruction = listen_and_transcribe(stop_check=stop.check)
+                except (SafetyError, VoiceInputError) as exc:
+                    print(f"Voice input failed: {exc}")
+                    continue
+                print(f"Heard: {spoken_instruction}")
+                instruction = spoken_instruction
+                route = route_instruction(instruction)
+                action = route["action"]
+                if action in {"unknown", "voice_input"}:
+                    print("The spoken instruction is not a supported Skyfall command. Nothing was executed.")
+                    continue
+                if action == "stop":
+                    stop.request_stop()
+                    print("Stop requested.")
+                    continue
             if action == "stop":
                 stop.request_stop()
                 print("Stop requested. Any active loop will cancel; run a new command to continue or type exit.")
