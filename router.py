@@ -17,6 +17,9 @@ def route_instruction(text: str):
     raw = (text or "").strip()
     low = _strip_trailing_punct(raw).casefold()
 
+    if low in {"voice", "start voice input", "listen for a command"}:
+        return {"action": "voice_input", "args": {}}
+
     if low in {"stop", "cancel", "abort", "emergency stop"}:
         return {"action": "stop", "args": {}}
     if low in {"list windows", "show windows", "list open windows"}:
