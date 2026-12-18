@@ -34,3 +34,7 @@ python -m pytest -v -m windows_integration tests/windows_integration
 ```
 
 See `tests/CROSS_APP_ACCEPTANCE.md` for multi-application and browser fixture setup.
+
+### CI hardening follow-up
+
+The staged P2 branch also carries the repaired CLI help quoting and protected Ctrl+Alt+Delete rejection from the P0 input hardening fixes. These are covered by the shared regression suite; this documentation does not change P2 detection behavior.
