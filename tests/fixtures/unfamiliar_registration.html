@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skyfall Local Registration Test</title>
+  <style>
+    body { font: 16px/1.5 Segoe UI, sans-serif; max-width: 720px; margin: 48px auto; padding: 0 24px; color: #202124; }
+    main { border: 1px solid #bbb; border-radius: 8px; padding: 24px; }
+    label { display: block; margin: 14px 0 4px; }
+    input { padding: 9px; width: min(100%, 360px); }
+    button { margin-top: 18px; padding: 10px 16px; cursor: pointer; }
+    #status { margin-top: 18px; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Local Registration Demo</h1>
+    <p>This is a local-only test page. It does not submit data or contact a server.</p>
+    <form id="registration">
+      <label for="full-name">Full name</label>
+      <input id="full-name" name="full-name" autocomplete="off">
+      <label for="email">Email address</label>
+      <input id="email" name="email" type="email" autocomplete="off">
+      <button type="button" id="preview">Preview registration</button>
+    </form>
+    <p id="status" role="status" aria-live="polite">Waiting for preview.</p>
+  </main>
+  <script>
+    document.getElementById("preview").addEventListener("click", () => {
+      document.getElementById("status").textContent = "Preview ready. Nothing was submitted.";
+    });
+  </script>
+</body>
+</html>
