@@ -10,6 +10,7 @@ import pytest
 
 import desktop_automation
 import visual_perception
+from visual_control_detection import detect_visual_controls
 from db import Database
 from safety import SafetyGate
 
@@ -58,6 +59,12 @@ def test_real_application_capture_and_local_ocr(target, safety_gate):
         )
         assert ocr["engine"] == "RapidOCR/ONNX Runtime CPU"
         assert 0 <= ocr["text_count"] <= 120
+        visual = detect_visual_controls(
+            frame, origin=metadata["frame_origin"], max_candidates=80
+        )
+        assert visual["engine"] == "OpenCV geometry heuristic"
+        assert visual["score_type"] == "heuristic_not_probability"
+        assert 0 <= visual["candidate_count"] <= 80
         for item in ocr["texts"]:
             assert len(item["bounds"]) == 4
             assert len(item["center"]) == 2
