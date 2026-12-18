@@ -57,7 +57,11 @@ def _context(safety_gate):
     url = _browser_url(window, process_name)
     # Privacy check runs before reading the UIA tree or acquiring a screen frame.
     safety_gate.assert_capture_allowed(title, process_name, url=url)
-    return window, {"title": title, "process_name": process_name, "process_id": pid, "url": url}
+    safe_origin = ""
+    if url:
+        parsed = urlparse(url)
+        safe_origin = f"{parsed.scheme}://{parsed.hostname}"
+    return window, {"title": title, "process_name": process_name, "process_id": pid, "url": safe_origin}
 
 def _stop(stop_check):
     if stop_check:
@@ -132,6 +136,7 @@ def click_control_exact(name: str, safety_gate, *, control_type: str = "", stop_
         raise DesktopAutomationError(f"No visible, enabled clickable control named '{wanted}' was found.")
     if len(matches) != 1:
         raise DesktopAutomationError(f"More than one clickable control is named '{wanted}'. Use a more specific control type.")
+    selected_record = _element_record(matches[0])
     _stop(stop_check)
     try:
         matches[0].click_input()
@@ -142,7 +147,7 @@ def click_control_exact(name: str, safety_gate, *, control_type: str = "", stop_
     changed = before["fingerprint"] != after["fingerprint"]
     return {
         "control_name": wanted,
-        "control_type": _element_record(matches[0])["control_type"],
+        "control_type": selected_record["control_type"],
         "before_fingerprint": before["fingerprint"],
         "after_fingerprint": after["fingerprint"],
         "verified": changed,
@@ -181,6 +186,8 @@ def compare_frames(previous, current, *, pixel_threshold: int = 24):
         raise DesktopAutomationError("Both frames are required for comparison.")
     if previous.shape != current.shape:
         return {"changed": True, "changed_ratio": 1.0, "mean_difference": None, "same_dimensions": False}
+    if previous.size == 0:
+        raise DesktopAutomationError("Frames must not be empty.")
     difference = cv2.absdiff(previous, current)
     gray = cv2.cvtColor(difference, cv2.COLOR_BGR2GRAY)
     ratio = float(np.count_nonzero(gray > max(0, int(pixel_threshold))) / gray.size)
