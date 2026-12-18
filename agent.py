@@ -145,7 +145,7 @@ def main():
 
     print(f"\nSkyfall V2.0-alpha | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
-    print("Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | capture screen | click control <exact name> | type text "..." in <app> | press keys CTRL+S in <app> | scroll down 3 in <app> | click point x,y in <app> | click text "..." in <app> | open app/folder/file/URL | search files | stop | exit")
+    print('Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | capture screen | click control <exact name> | type text "..." in <app> | press keys CTRL+S in <app> | scroll down 3 in <app> | click point x,y in <app> | click text "..." in <app> | open app/folder/file/URL | search files | stop | exit')
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
