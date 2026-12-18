@@ -374,3 +374,89 @@ def test_list_windows_reports_unconfirmed_browser_url(monkeypatch):
     assert result["window_count"] == 0
     assert result["skipped_count"] == 1
     assert result["skipped_by_reason"]["browser_url_unconfirmed"] == 1
+
+
+
+def test_analyze_screen_router_routes():
+    assert route_instruction("analyze screen") == {
+        "action": "analyze_screen", "args": {}
+    }
+    assert route_instruction("analyze screen for Chrome") == {
+        "action": "analyze_screen_for_app", "args": {"app": "Chrome"}
+    }
+
+
+def test_offline_ocr_returns_desktop_coordinate_boxes(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+    import visual_perception
+
+    fake_result = SimpleNamespace(
+        boxes=np.asarray([[[1, 2], [11, 2], [11, 8], [1, 8]]], dtype=float),
+        txts=("Save",),
+        scores=(0.96,),
+    )
+    monkeypatch.setattr(
+        visual_perception, "_get_ocr_engine",
+        lambda: (lambda _frame: fake_result),
+    )
+    frame = np.zeros((20, 30, 3), dtype=np.uint8)
+    result = visual_perception.recognize_text(frame, origin=(100, 200))
+    assert result["text_count"] == 1
+    assert result["texts"][0]["text"] == "Save"
+    assert result["texts"][0]["bounds"] == [101, 202, 111, 208]
+    assert result["texts"][0]["center"] == [106, 205]
+
+
+def test_offline_ocr_filters_low_confidence_and_caps_regions(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+    import visual_perception
+
+    boxes = np.asarray([
+        [[0, 0], [5, 0], [5, 5], [0, 5]],
+        [[10, 0], [15, 0], [15, 5], [10, 5]],
+    ], dtype=float)
+    fake_result = SimpleNamespace(boxes=boxes, txts=("weak", "strong"), scores=(0.2, 0.9))
+    monkeypatch.setattr(
+        visual_perception, "_get_ocr_engine",
+        lambda: (lambda _frame: fake_result),
+    )
+    frame = np.zeros((20, 30, 3), dtype=np.uint8)
+    result = visual_perception.recognize_text(frame, min_confidence=0.5, max_regions=1)
+    assert result["text_count"] == 1
+    assert result["texts"][0]["text"] == "strong"
+
+
+def test_analyze_screen_combines_ocr_and_uia_without_persisting_text(monkeypatch):
+    import numpy as np
+    import visual_perception
+
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    monkeypatch.setattr(
+        visual_perception, "capture_screen",
+        lambda *_args, **_kwargs: (frame, {
+            "window": {"title": "Notepad", "process_name": "notepad.exe"},
+            "width": 10, "height": 10, "stored": False,
+            "frame_origin": [50, 60],
+        }),
+    )
+    monkeypatch.setattr(
+        visual_perception, "recognize_text",
+        lambda *_args, **_kwargs: {
+            "texts": [{"text": "hello", "confidence": 0.99, "bounds": [50, 60, 55, 65]}],
+            "text_count": 1, "engine": "test",
+        },
+    )
+    monkeypatch.setattr(
+        visual_perception, "observe_active_window",
+        lambda *_args, **_kwargs: {
+            "elements": [{"name": "Save", "control_type": "Button"}],
+            "element_count": 1, "fingerprint": "abc",
+        },
+    )
+    result = visual_perception.analyze_screen(object())
+    assert result["ocr"]["texts"][0]["text"] == "hello"
+    assert result["ui"]["elements"][0]["name"] == "Save"
+    assert result["capture"]["stored"] is False
+    assert any("meaning" in item for item in result["limitations"])
