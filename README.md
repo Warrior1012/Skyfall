@@ -403,7 +403,7 @@ V2.0-alpha is deliberately limited.
 
 1. Windows UI Automation (UIA) active-window and selected-window inspection with bounded display metadata and full-tree target lookup.
 2. Per-Monitor V2 DPI-awareness request at startup.
-3. Cached `dxcam` capture selected by the target window's monitor, cropped to the window bounds, and released during shutdown.
+3. Cached `dxcam` capture mapped from the Windows monitor device name to the exact DXGI adapter/output pair, cropped to the window bounds, and released during shutdown.
 4. OpenCV frame comparison with changed-pixel ratio and mean difference.
 5. Exact-name UIA clicking prefers InvokePattern and uses `click_input()` only when the target window is foregrounded.
 6. Browser URL discovery supports known automation IDs plus a visible address/search Edit fallback; capture still fails closed when a URL cannot be confirmed.
