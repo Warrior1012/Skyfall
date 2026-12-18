@@ -7,6 +7,8 @@ import threading
 import time
 from urllib.parse import urlparse
 
+from safety import SafetyError
+
 BROWSER_PROCESSES = frozenset({"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"})
 BROWSER_ADDRESS_IDS = ("omnibox", "addressEditBox", "urlbar-input")
 _CAMERA_CACHE = {}
@@ -79,7 +81,7 @@ def _browser_url(window, process_name: str) -> str:
         except Exception:
             pass
     try:
-        for control in window.descendants():
+        for control in _iter_controls(window, max_nodes=3000, timeout_seconds=2.0):
             try:
                 info = control.element_info
                 if (getattr(info, "control_type", "") or "").casefold() != "edit":
@@ -134,6 +136,60 @@ def _stop(stop_check):
     if stop_check:
         stop_check()
 
+
+def _iter_controls(window, *, max_nodes=2000, timeout_seconds=2.0, stop_check=None, raise_on_limit=True):
+    """Lazily traverse UIA descendants with a node and wall-clock budget."""
+    iterator_factory = getattr(window, "iter_descendants", None)
+    if callable(iterator_factory):
+        iterator = iter(iterator_factory())
+    else:
+        # Compatibility fallback for wrappers without a lazy iterator. The
+        # fallback is node-limited after materialization, so it cannot protect
+        # against a provider that blocks inside descendants(); callers still
+        # get cooperative checks once the wrapper returns.
+        iterator = iter(window.descendants())
+    deadline = time.monotonic() + max(0.05, float(timeout_seconds))
+    visited = 0
+    limit = max(1, int(max_nodes))
+    while True:
+        _stop(stop_check)
+        if time.monotonic() >= deadline:
+            raise DesktopAutomationError("UI Automation traversal exceeded its time budget.")
+        try:
+            control = next(iterator)
+        except StopIteration:
+            return
+        if visited >= limit:
+            if raise_on_limit:
+                raise DesktopAutomationError("UI Automation traversal exceeded its node budget.")
+            return
+        visited += 1
+        yield control
+
+
+def _assert_no_password_fields(window, stop_check=None):
+    """Block screen capture/OCR when a password edit is exposed by UIA."""
+    for control in _iter_controls(
+        window, max_nodes=3000, timeout_seconds=2.0, stop_check=stop_check
+    ):
+        _stop(stop_check)
+        try:
+            info = control.element_info
+            control_type = str(getattr(info, "control_type", "") or "").casefold()
+            if control_type != "edit":
+                continue
+            is_password = getattr(info, "is_password", False)
+            if is_password is True:
+                raise SafetyError("E_PRIV_02", "Screen capture blocked because a password field is present.")
+            probe = getattr(control, "is_password", None)
+            if callable(probe) and probe() is True:
+                raise SafetyError("E_PRIV_02", "Screen capture blocked because a password field is present.")
+        except SafetyError:
+            raise
+        except Exception:
+            # Unknown password metadata is not interpreted as a positive match.
+            continue
+
 def _element_record(control):
     info = control.element_info
     try:
@@ -163,10 +219,11 @@ def _fingerprint(records):
 def _observe_window(window, context, *, max_elements: int = 80, stop_check=None):
     records = []
     try:
-        for index, control in enumerate(window.descendants()):
+        for control in _iter_controls(
+            window, max_nodes=max(1, min(int(max_elements), 200)),
+            timeout_seconds=1.5, stop_check=stop_check, raise_on_limit=False,
+        ):
             _stop(stop_check)
-            if index >= max(1, min(int(max_elements), 200)):
-                break
             try:
                 record = _element_record(control)
             except Exception:
@@ -205,7 +262,7 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     before = _observe_window(window, context, stop_check=stop_check)
     matches = []
     try:
-        for control in window.descendants():
+        for control in _iter_controls(window, max_nodes=5000, timeout_seconds=3.0, stop_check=stop_check):
             _stop(stop_check)
             try:
                 record = _element_record(control)
@@ -361,6 +418,7 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
         focus_target_window(target, safety_gate, stop_check=stop_check)
     window, context = _context(safety_gate, target=target)
     _stop(stop_check)
+    _assert_no_password_fields(window, stop_check=stop_check)
     try:
         import win32gui
         hwnd = int(context.get("hwnd") or window.handle())

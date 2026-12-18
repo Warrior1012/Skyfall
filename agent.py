@@ -11,6 +11,7 @@ from safety import PermissionLevel, SafetyError, SafetyGate, StopController
 import tools
 import desktop_automation
 import visual_perception
+import input_automation
 
 
 ACTION_LAYER = {
@@ -29,6 +30,11 @@ ACTION_LAYER = {
     "analyze_screen_for_app": "VISUAL_AI",
     "click_control_expect_text": "UIA",
     "click_control": "UIA",
+    "type_text": "INPUT",
+    "press_keys": "INPUT",
+    "scroll": "INPUT",
+    "click_point": "INPUT",
+    "click_ocr_text": "VISUAL_INPUT",
 }
 
 
@@ -139,7 +145,7 @@ def main():
 
     print(f"\nSkyfall V2.0-alpha | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
-    print("Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | capture screen | click control <exact name> | open app/folder/file/URL | search files | stop | exit")
+    print('Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | capture screen | click control <exact name> | type text "..." in <app> | press keys CTRL+S in <app> | scroll down 3 in <app> | click point x,y in <app> | click text "..." in <app> | open app/folder/file/URL | search files | stop | exit')
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
@@ -322,6 +328,46 @@ def main():
                         "height": metadata["height"],
                         "stored": False,
                     }
+                elif action == "type_text":
+                    input_result = input_automation.type_text(
+                        route["args"]["text"], safety, target=route["args"]["app"],
+                        stop_check=stop.check,
+                    )
+                    result = f"Dispatched {input_result['typed_characters']} text characters to {input_result['window']['title']}."
+                    verification = "not_checked"
+                    details = {"typed_characters": input_result["typed_characters"], "verification": input_result["verification"]}
+                elif action == "press_keys":
+                    input_result = input_automation.press_keys(
+                        route["args"]["keys"], safety, target=route["args"]["app"],
+                        stop_check=stop.check,
+                    )
+                    result = f"Dispatched {input_result['keys']} to {input_result['window']['title']}."
+                    verification = "not_checked"
+                    details = {"keys": input_result["keys"], "verification": input_result["verification"]}
+                elif action == "scroll":
+                    input_result = input_automation.scroll(
+                        route["args"]["direction"], route["args"]["amount"], safety,
+                        target=route["args"]["app"], stop_check=stop.check,
+                    )
+                    result = f"Scrolled {input_result['direction']} {input_result['amount']} steps in {input_result['window']['title']}."
+                    verification = "not_checked"
+                    details = {"direction": input_result["direction"], "amount": input_result["amount"], "verification": input_result["verification"]}
+                elif action == "click_ocr_text":
+                    input_result = input_automation.click_ocr_text(
+                        route["args"]["text"], safety, target=route["args"]["app"],
+                        stop_check=stop.check,
+                    )
+                    result = f"Clicked the unique OCR match {input_result['matched_text']!r} in {input_result['window']['title']}."
+                    verification = "not_checked"
+                    details = {"matched_text": input_result["matched_text"], "ocr_confidence": input_result["ocr_confidence"], "verification": input_result["verification"]}
+                elif action == "click_point":
+                    input_result = input_automation.click_point(
+                        route["args"]["x"], route["args"]["y"], safety,
+                        target=route["args"]["app"], stop_check=stop.check,
+                    )
+                    result = f"Clicked desktop coordinate ({input_result['x']}, {input_result['y']}) in {input_result['window']['title']}."
+                    verification = "not_checked"
+                    details = {"x": input_result["x"], "y": input_result["y"], "verification": input_result["verification"]}
                 elif action == "click_control":
                     click_result = desktop_automation.click_control_exact(
                         target, safety, stop_check=stop.check
