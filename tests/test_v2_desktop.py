@@ -163,6 +163,30 @@ def test_v2_password_edit_field_blocks_capture_before_dxcam(monkeypatch):
     monitor_lookup.assert_not_called()
 
 
+def test_v2_password_field_uses_standard_uia_property_id():
+    from types import SimpleNamespace
+
+    element = MagicMock()
+    element.GetCurrentPropertyValue.return_value = True
+    info = SimpleNamespace(control_type="Edit", element=element)
+    control = SimpleNamespace(element_info=info)
+
+    assert desktop_automation._is_password_edit_control(control, info) is True
+    element.GetCurrentPropertyValue.assert_called_once_with(30019)
+
+
+def test_v2_non_password_edit_uses_standard_uia_property_id():
+    from types import SimpleNamespace
+
+    element = MagicMock()
+    element.GetCurrentPropertyValue.return_value = False
+    info = SimpleNamespace(control_type="Edit", element=element)
+    control = SimpleNamespace(element_info=info)
+
+    assert desktop_automation._is_password_edit_control(control, info) is False
+    element.GetCurrentPropertyValue.assert_called_once_with(30019)
+
+
 def test_v2_unknown_password_metadata_fails_closed(monkeypatch):
     from types import SimpleNamespace
 
@@ -172,8 +196,8 @@ def test_v2_unknown_password_metadata_fails_closed(monkeypatch):
     window = FakeWindow([EditWithoutPasswordMetadata()], title="Local sign-in form")
     patch_window(monkeypatch, window)
 
-    with pytest.raises(SafetyError, match="metadata"):
-        desktop_automation._assert_no_password_fields(window)
+    with pytest.raises(SafetyError, match="password-field status"):
+        desktop_automation.capture_screen(FakeSafety())
 
 
 def test_v2_compare_frames_reports_changed_pixels():
