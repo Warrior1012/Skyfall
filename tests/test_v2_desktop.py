@@ -35,6 +35,9 @@ class FakeControl:
     def is_visible(self):
         return True
 
+    def invoke(self):
+        self._invoked = True
+
     def click_input(self):
         self._clicked = True
 
@@ -247,3 +250,57 @@ def test_target_resolution_supports_exact_hwnd_selector(monkeypatch):
     assert desktop_automation._resolve_window_target("hwnd:200")[0] is second
     with pytest.raises(desktop_automation.DesktopAutomationError, match="ambiguous"):
         desktop_automation._resolve_window_target("Code")
+
+
+def test_crop_to_window_clamps_bounds_to_monitor_and_frame(monkeypatch):
+    import numpy as np
+    frame = np.arange(100 * 100 * 3, dtype=np.uint8).reshape((100, 100, 3))
+    cropped = desktop_automation._crop_to_window(
+        frame,
+        window_bounds=(-20, 10, 80, 140),
+        monitor_bounds=(0, 0, 100, 100),
+    )
+    assert cropped.shape == (90, 80, 3)
+    assert np.array_equal(cropped, frame[10:100, 0:80])
+
+
+def test_release_cameras_releases_and_clears_cache():
+    first, second = MagicMock(), MagicMock()
+    desktop_automation._CAMERA_CACHE.clear()
+    desktop_automation._CAMERA_CACHE[(0, 0)] = first
+    desktop_automation._CAMERA_CACHE[(0, 1)] = second
+    desktop_automation.release_cameras()
+    first.release.assert_called_once_with()
+    second.release.assert_called_once_with()
+    assert desktop_automation._CAMERA_CACHE == {}
+
+
+def test_click_prefers_uia_invoke_pattern(monkeypatch):
+    control = FakeControl("Save")
+    window = FakeWindow([control])
+    patch_window(monkeypatch, window)
+    result = desktop_automation.click_control_exact("Save", FakeSafety())
+    assert control._invoked is True
+    assert not control._clicked
+    assert "verified" in result
+
+
+def test_click_input_fallback_requires_foreground_window(monkeypatch):
+    class ClickOnlyControl(FakeControl):
+        invoke = None
+    control = ClickOnlyControl("Save")
+    window = FakeWindow([control])
+    patch_window(monkeypatch, window)
+    monkeypatch.setattr(desktop_automation, "_window_is_foreground", lambda _window: True)
+    desktop_automation.click_control_exact("Save", FakeSafety())
+    assert control._clicked is True
+
+
+def test_click_input_fallback_refuses_background_window(monkeypatch):
+    class ClickOnlyControl(FakeControl):
+        invoke = None
+    window = FakeWindow([ClickOnlyControl("Save")])
+    patch_window(monkeypatch, window)
+    monkeypatch.setattr(desktop_automation, "_window_is_foreground", lambda _window: False)
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="not foregrounded"):
+        desktop_automation.click_control_exact("Save", FakeSafety())
