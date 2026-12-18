@@ -160,3 +160,43 @@ def test_non_password_edit_does_not_block_capture_guard():
             yield OrdinaryEdit()
 
     desktop_automation._assert_no_password_fields(OrdinaryWindow())
+
+
+def test_ocr_click_requires_one_exact_match_and_uses_desktop_center(monkeypatch):
+    import numpy as np
+    monkeypatch.setattr(input_automation, "_target_window", lambda *_a, **_k: (FakeWindow(), {"title": "Notepad"}))
+    monkeypatch.setattr(input_automation, "click_point", lambda x, y, *_a, **_k: {"x": x, "y": y, "window": {"title": "Notepad"}})
+    monkeypatch.setattr(
+        "desktop_automation.capture_screen",
+        lambda *_a, **_k: (np.zeros((10, 10, 3), dtype=np.uint8), {"frame_origin": [100, 200]}),
+    )
+    monkeypatch.setattr(
+        "visual_perception.recognize_text",
+        lambda *_a, **_k: {"texts": [{"text": "Save", "center": [120, 230], "confidence": 0.99}]},
+    )
+    result = input_automation.click_ocr_text("Save", object())
+    assert (result["x"], result["y"]) == (120, 230)
+    assert result["matched_text"] == "Save"
+
+
+def test_ocr_click_rejects_duplicate_matches(monkeypatch):
+    import numpy as np
+    monkeypatch.setattr(
+        "desktop_automation.capture_screen",
+        lambda *_a, **_k: (np.zeros((10, 10, 3), dtype=np.uint8), {"frame_origin": [0, 0]}),
+    )
+    monkeypatch.setattr(
+        "visual_perception.recognize_text",
+        lambda *_a, **_k: {"texts": [
+            {"text": "Save", "center": [10, 10], "confidence": 0.99},
+            {"text": "Save", "center": [20, 20], "confidence": 0.98},
+        ]},
+    )
+    with pytest.raises(input_automation.DesktopAutomationError, match="ambiguous"):
+        input_automation.click_ocr_text("Save", object())
+
+
+def test_router_exposes_ocr_click():
+    assert route_instruction('click text "Save" in Notepad') == {
+        "action": "click_ocr_text", "args": {"text": "Save", "app": "Notepad"}
+    }
