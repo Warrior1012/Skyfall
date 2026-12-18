@@ -466,3 +466,17 @@ def test_v111_open_folder_name_reports_ambiguity(tmp_path):
                 search_roots=[tmp_path / "Desktop", tmp_path / "Documents"],
             )
     mock_start.assert_not_called()
+
+
+def test_v111_folder_name_search_obeys_stop_signal(tmp_path):
+    def stop_now():
+        raise SafetyError("E_SEC_02", "cancelled")
+
+    with patch("os.startfile", create=True) as mock_start:
+        with pytest.raises(SafetyError) as exc:
+            tools.open_path(
+                "missing-folder", expected_kind="folder",
+                search_roots=[tmp_path], stop_check=stop_now,
+            )
+    assert exc.value.code == "E_SEC_02"
+    mock_start.assert_not_called()
