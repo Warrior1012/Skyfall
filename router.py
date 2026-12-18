@@ -15,6 +15,20 @@ def route_instruction(text: str):
     low = _strip_trailing_punct(raw).casefold()
     if low in {"stop", "cancel", "abort", "emergency stop"}:
         return {"action": "stop", "args": {}}
+    if low in {"list windows", "show windows", "list open windows"}:
+        return {"action": "list_windows", "args": {}}
+    match = re.match(r"^(?:inspect|observe)\s+app\s+(.+)$", raw, flags=re.IGNORECASE)
+    if match:
+        return {"action": "inspect_app", "args": {"app": _strip_quotes(match.group(1))}}
+    match = re.match(r"^focus\s+app\s+(.+)$", raw, flags=re.IGNORECASE)
+    if match:
+        return {"action": "focus_app", "args": {"app": _strip_quotes(match.group(1))}}
+    match = re.match(r"^capture\s+screen\s+for\s+(.+)$", raw, flags=re.IGNORECASE)
+    if match:
+        return {"action": "capture_screen_for_app", "args": {"app": _strip_quotes(match.group(1))}}
+    match = re.match(r"^click\s+control\s+(.+?)\s+in\s+(.+)$", raw, flags=re.IGNORECASE)
+    if match:
+        return {"action": "click_control_in_app", "args": {"target": _strip_quotes(match.group(1)), "app": _strip_quotes(match.group(2))}}
     if low in {"inspect window", "observe window", "inspect active window"}:
         return {"action": "inspect_window", "args": {}}
     if low in {"capture screen", "take screen capture", "observe screen"}:
