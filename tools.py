@@ -294,14 +294,6 @@ def search_files(target: str, roots=None, limit: int = 30, stop_check=None):
             if stop_check:
                 stop_check()
             dirnames[:] = [d for d in dirnames if d.casefold() not in SKIP_DIRS]
-            for dname in dirnames:
-                seen_count += 1
-                if stop_check and seen_count % 100 == 0:
-                    stop_check()
-                if query in dname.casefold():
-                    results.append(str(Path(dirpath) / dname))
-                    if len(results) >= capped_limit:
-                        return results
             for fname in filenames:
                 seen_count += 1
                 if stop_check and seen_count % 100 == 0:
