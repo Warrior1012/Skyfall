@@ -1,4 +1,4 @@
-"""Runtime configuration for Skydive-Lite V1.1."""
+"""Runtime configuration for Skyfall V2."""
 from dataclasses import dataclass
 from pathlib import Path
 import os
