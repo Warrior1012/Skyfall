@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$AppTargets = "notepad.exe,calc.exe"
+    [string]$AppTargets = "notepad.exe"
 )
 
 $ErrorActionPreference = "Stop"
