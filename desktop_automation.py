@@ -222,6 +222,15 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     selected = matches[0]
     selected_record = _element_record(selected)
     _stop(stop_check)
+
+    # Best-effort visual baseline. The privacy gate runs again inside capture_screen.
+    frame_before = None
+    visual_before_error = None
+    try:
+        frame_before, _ = capture_screen(safety_gate, stop_check=stop_check)
+    except Exception as exc:
+        visual_before_error = type(exc).__name__
+
     invoke = getattr(selected, "invoke", None)
     invoked = False
     if callable(invoke):
@@ -243,15 +252,35 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     if after_context["process_id"] != context["process_id"]:
         raise DesktopAutomationError("The active application changed after the click; post-action verification was skipped.")
     after = _observe_window(after_window, after_context, stop_check=stop_check)
-    changed = before["fingerprint"] != after["fingerprint"]
+    uia_changed = before["fingerprint"] != after["fingerprint"]
+
+    visual = {"available": False, "changed": False, "reason": visual_before_error or "capture_unavailable"}
+    frame_after = None
+    if frame_before is not None:
+        try:
+            frame_after, _ = capture_screen(safety_gate, stop_check=stop_check)
+            visual = {"available": True, **compare_frames(frame_before, frame_after)}
+        except Exception as exc:
+            visual = {"available": False, "changed": False, "reason": type(exc).__name__}
+        finally:
+            del frame_before
+            if frame_after is not None:
+                del frame_after
+
+    verified = uia_changed or bool(visual.get("changed"))
     return {
         "control_name": wanted,
         "control_type": selected_record["control_type"],
         "before_fingerprint": before["fingerprint"],
         "after_fingerprint": after["fingerprint"],
-        "verified": changed,
-        "verification": ("The UI Automation tree changed after the click." if changed
-                         else "No structural UI change was detected; the click may still have taken effect."),
+        "uia_changed": uia_changed,
+        "visual_verification": visual,
+        "verified": verified,
+        "verification": (
+            "The UIA tree or screen pixels changed after the click."
+            if verified else
+            "No UIA or visual change was detected; the click may still have taken effect."
+        ),
     }
 
 
