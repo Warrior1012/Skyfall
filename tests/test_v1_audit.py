@@ -454,18 +454,53 @@ def test_v111_open_folder_by_unique_name(tmp_path):
     mock_start.assert_called_once_with(str(folder.resolve()))
 
 
-def test_v111_open_folder_name_reports_ambiguity(tmp_path):
+def test_v111_open_folder_name_exposes_numbered_ambiguity_choices(tmp_path):
     first = tmp_path / "Desktop" / "tanishq"
     second = tmp_path / "Documents" / "tanishq"
     first.mkdir(parents=True)
     second.mkdir(parents=True)
     with patch("os.startfile", create=True) as mock_start:
-        with pytest.raises(tools.ToolError, match="More than one folder"):
+        with pytest.raises(tools.AmbiguousPathError) as exc:
             tools.open_path(
                 "tanishq", expected_kind="folder",
                 search_roots=[tmp_path / "Desktop", tmp_path / "Documents"],
             )
+    assert exc.value.matches == (str(first), str(second))
+    assert "[1]" in str(exc.value) and "[2]" in str(exc.value)
     mock_start.assert_not_called()
+
+
+def test_v111_downloads_duplicates_are_not_silently_auto_selected(tmp_path, monkeypatch):
+    user_root = tmp_path / "user"
+    preferred = user_root / "Downloads"
+    secondary = tmp_path / "other" / "Downloads"
+    preferred.mkdir(parents=True)
+    secondary.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: user_root))
+    with patch("os.startfile", create=True) as mock_start:
+        with pytest.raises(tools.AmbiguousPathError) as exc:
+            tools.open_path(
+                "Downloads", expected_kind="folder",
+                search_roots=[user_root, tmp_path / "other"],
+            )
+    assert exc.value.matches == (str(preferred), str(secondary))
+    mock_start.assert_not_called()
+
+
+def test_cli_folder_selector_accepts_number_and_cancel():
+    from agent import _prompt_path_choice
+    paths = [r"C:\\Users\\tester\\Downloads", r"D:\\Backup\\Downloads"]
+    with patch("builtins.input", return_value="2"):
+        assert _prompt_path_choice(paths) == paths[1]
+    with patch("builtins.input", return_value="0"):
+        assert _prompt_path_choice(paths) is None
+
+
+def test_cli_folder_selector_reprompts_on_invalid_choice():
+    from agent import _prompt_path_choice
+    paths = [r"C:\\one\\Projects", r"C:\\two\\Projects"]
+    with patch("builtins.input", side_effect=["9", "abc", "1"]):
+        assert _prompt_path_choice(paths) == paths[0]
 
 
 def test_v111_folder_name_search_obeys_stop_signal(tmp_path):
@@ -480,24 +515,6 @@ def test_v111_folder_name_search_obeys_stop_signal(tmp_path):
             )
     assert exc.value.code == "E_SEC_02"
     mock_start.assert_not_called()
-
-
-def test_v111_prefers_users_default_downloads_when_name_is_ambiguous(tmp_path, monkeypatch):
-    user_root = tmp_path / "user"
-    preferred = user_root / "Downloads"
-    secondary = tmp_path / "other" / "Downloads"
-    preferred.mkdir(parents=True)
-    secondary.mkdir(parents=True)
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: user_root))
-
-    with patch("os.startfile", create=True) as mock_start:
-        result = tools.open_path(
-            "Downloads", expected_kind="folder",
-            search_roots=[user_root, tmp_path / "other"],
-        )
-
-    assert result == f"Opened: {preferred.resolve()}"
-    mock_start.assert_called_once_with(str(preferred.resolve()))
 
 
 def test_v111_duplicate_nonstandard_folder_name_stays_ambiguous(tmp_path):
