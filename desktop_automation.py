@@ -137,7 +137,7 @@ def _stop(stop_check):
         stop_check()
 
 
-def _iter_controls(window, *, max_nodes=2000, timeout_seconds=2.0, stop_check=None):
+def _iter_controls(window, *, max_nodes=2000, timeout_seconds=2.0, stop_check=None, raise_on_limit=True):
     """Lazily traverse UIA descendants with a node and wall-clock budget."""
     iterator_factory = getattr(window, "iter_descendants", None)
     if callable(iterator_factory):
@@ -160,7 +160,9 @@ def _iter_controls(window, *, max_nodes=2000, timeout_seconds=2.0, stop_check=No
         except StopIteration:
             return
         if visited >= limit:
-            raise DesktopAutomationError("UI Automation traversal exceeded its node budget.")
+            if raise_on_limit:
+                raise DesktopAutomationError("UI Automation traversal exceeded its node budget.")
+            return
         visited += 1
         yield control
 
@@ -219,7 +221,7 @@ def _observe_window(window, context, *, max_elements: int = 80, stop_check=None)
     try:
         for control in _iter_controls(
             window, max_nodes=max(1, min(int(max_elements), 200)),
-            timeout_seconds=1.5, stop_check=stop_check,
+            timeout_seconds=1.5, stop_check=stop_check, raise_on_limit=False,
         ):
             _stop(stop_check)
             try:
