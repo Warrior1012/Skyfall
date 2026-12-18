@@ -107,8 +107,9 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
         )
         if stop_check:
             stop_check()
+        observed_target = target or f"hwnd:{capture['window']['hwnd']}"
         ui = observe_active_window(
-            safety_gate, target=target, max_elements=max_ui_elements,
+            safety_gate, target=observed_target, max_elements=max_ui_elements,
             stop_check=stop_check,
         )
         return {
