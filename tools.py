@@ -57,6 +57,10 @@ APP_INSTALL_PATHS = {
 class ToolError(RuntimeError):
     pass
 
+class SelectionCancelled(ToolError):
+    """Raised when the user explicitly cancels a choice."""
+
+
 class AmbiguousPathError(ToolError):
     """Raised when a name resolves to multiple safe folder candidates."""
 
