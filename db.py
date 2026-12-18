@@ -1,4 +1,4 @@
-"""Local-first SQLite DBMS layer for Skydive-Lite V1.1."""
+"""Local-first SQLite DBMS layer for Skyfall V2."""
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
