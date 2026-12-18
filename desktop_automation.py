@@ -337,8 +337,13 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
             raise DesktopAutomationError("No screen frame was returned by dxcam.")
         cropped = _crop_to_window(frame, window_bounds, monitor_bounds)
         height, width = cropped.shape[:2]
+        frame_origin = (max(monitor_bounds[0], window_bounds[0]),
+                        max(monitor_bounds[1], window_bounds[1]))
         return cropped, {"window": context, "width": int(width), "height": int(height),
-                         "stored": False, "monitor_device_idx": device_idx, "monitor_output_idx": output_idx, "cropped": True}
+                         "stored": False, "monitor_device_idx": device_idx,
+                         "monitor_output_idx": output_idx, "cropped": True,
+                         "frame_origin": [int(frame_origin[0]), int(frame_origin[1])],
+                         "window_bounds": [int(value) for value in window_bounds]}
     except DesktopAutomationError:
         raise
     except Exception as exc:
