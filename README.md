@@ -43,4 +43,4 @@ search files for resume
 - PRIVATE is the default privacy mode.
 - No screenshots, UI Automation, visual AI, or automatic cloud fallback exist in V1.1.
 - API keys are not stored in source files or SQLite; use Windows Credential Manager via keyring.
-- Folder-name lookup searches the user profile and current working directory. If multiple folders named Downloads are found, it prefers the user's standard ~/Downloads folder; other duplicate names still require a full path.nded to the current user profile/current working directory and skips system/dependency folders. Use a full path if multiple matches exist.
+- Folder-name lookup searches the user profile and current working directory, skipping system/dependency folders. If multiple folders named Downloads are found, it prefers the user's standard ~/Downloads folder; other duplicate names still require a full path.
