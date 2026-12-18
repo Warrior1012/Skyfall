@@ -73,7 +73,7 @@ When more than one folder has the requested name, Skyfall does not silently choo
 - Supports double-tap Escape as an additional stop gesture.
 - Long-running search loops receive cooperative stop checks.
 
-V2 adds read-only active-window inspection, privacy-gated in-memory screen capture, frame comparison primitives, and confirmation-gated exact-name UIA clicking. Arbitrary visual reasoning and autonomous multi-step planning are still not implemented.
+V2 adds generic top-level window discovery, target-based UIA inspection, app focusing, privacy-gated in-memory screen capture, frame comparison primitives, and confirmation-gated exact-name UIA clicking against a selected window. Target selection uses process name, window-title text, PID, or exact HWND. Arbitrary visual reasoning and autonomous multi-step planning are still not implemented.
 
 ---
 
@@ -191,7 +191,7 @@ The current codebase is split into small modules so safety, routing, model conne
 | `llm_provider.py` | Contains optional Ollama and cloud-provider adapters with privacy, endpoint, credential, and usage controls. |
 | `safety.py` | Defines privacy modes, permission levels, authorization checks, sensitive-context blocklists, and stop handling. |
 | `tools.py` | Performs bounded Windows app, path, URL, folder lookup, and file-search operations. |
-| `desktop_automation.py` | Performs privacy-gated active-window inspection, exact-name UIA clicks, in-memory `dxcam` capture, and OpenCV frame comparison. |
+| `desktop_automation.py` | Discovers visible top-level windows, resolves a selected target, performs privacy-gated target/active-window UIA inspection, focuses windows, exact-name UIA clicks, in-memory `dxcam` capture, and OpenCV frame comparison. |
 | `db.py` | Manages SQLite schema, migrations, task history, step records, settings, provider usage, artifacts, and security events. |
 | `config.py` | Loads application configuration and environment-based settings. |
 | `tests/` | Contains automated regression tests for routing, safety, database behavior, tools, and selection flows. |
@@ -205,7 +205,7 @@ The current codebase is split into small modules so safety, routing, model conne
 5. Stop checks are performed at supported checkpoints.
 6. The task outcome and step details are recorded in SQLite.
 7. If a selection is ambiguous, the user chooses a numbered candidate or cancels.
-8. V2 observation checks the active-window privacy context before traversing UIA controls or acquiring a screen frame; UIA clicks require confirmation and are followed by another observation.
+8. V2 can enumerate visible windows, resolve an app by process/title/PID/HWND, and inspect or click controls in a selected window without requiring the Skyfall terminal itself to be the target. Privacy checks run before UIA tree traversal or screen capture; UIA clicks require confirmation and are followed by another observation.
 
 The current CLI does **not** send every instruction to an LLM for free-form planning. The supported command patterns are intentionally limited.
 
@@ -330,6 +330,12 @@ open https://youtube.com
 
 search files for resume
 
+list windows
+inspect app Notepad
+focus app Chrome
+capture screen for Chrome
+click control "Save" in "Visual Studio Code"
+
 inspect window
 capture screen
 click control "Save"
@@ -379,8 +385,8 @@ The test suite includes regression coverage for areas such as:
 V1.1.2 is deliberately limited.
 
 - Terminal interface only; there is no graphical overlay or visual selection panel.
-- UIA support is limited to inspecting controls and clicking uniquely named supported controls.
-- No general screenshot understanding or visual AI model is connected yet.
+- Universal window discovery and explicit app targeting are implemented, but UIA support is still limited to controls exposed by each application and clicking uniquely named supported controls. Some apps (especially Electron/custom-rendered apps) expose little or no useful UIA metadata.
+- No general screenshot understanding or visual AI model is connected yet. Screen capture is still a raw in-memory frame, not AI visual analysis.
 - No autonomous Observe–Act–Verify planner or multi-step task execution yet.
 - No autonomous multi-step task planner in the current CLI.
 - The deterministic router supports a limited set of command patterns; arbitrary natural-language requests are not guaranteed to work.
