@@ -485,3 +485,41 @@ def test_click_uses_frame_diff_when_uia_tree_is_unchanged(monkeypatch):
     assert result["visual_verification"]["available"] is True
     assert result["visual_verification"]["changed"] is True
     assert result["verified"] is True
+
+
+
+def test_click_expect_text_router_route():
+    assert route_instruction(
+        'click control "Preview registration" in Chrome expect text "Preview ready. Nothing was submitted."'
+    ) == {
+        "action": "click_control_expect_text",
+        "args": {
+            "target": "Preview registration",
+            "app": "Chrome",
+            "expected_text": "Preview ready. Nothing was submitted.",
+        },
+    }
+
+
+def test_expected_text_postcondition_is_case_insensitive_and_whitespace_tolerant():
+    import visual_perception
+
+    observation = {
+        "ocr": {
+            "texts": [
+                {"text": "Preview ready."},
+                {"text": "Nothing was submitted."},
+            ]
+        }
+    }
+    assert visual_perception.expected_text_present(
+        observation, "preview ready. nothing was submitted."
+    )
+    assert not visual_perception.expected_text_present(
+        observation, "Registration completed."
+    )
+
+
+def test_click_expect_text_is_confirmation_gated(tmp_path):
+    gate = SafetyGate(Database(tmp_path / "expected_text_permissions.db"), "PRIVATE")
+    assert gate.classify_permission("click_control_expect_text") == PermissionLevel.L2_CONFIRM
