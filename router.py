@@ -86,6 +86,9 @@ def route_instruction(text: str):
     if match:
         return {"action": "click_control", "args": {"target": _strip_quotes(match.group(1))}}
 
+    # Resolve the well-known app alias before the generic "open file ..." pattern.
+    if re.match(r"^(?:open|launch|start)\s+(?:the\s+)?file\s+explorer$", raw, re.I):
+        return {"action": "open_app", "args": {"target": "file explorer"}}
     match = re.match(r"^(?:open|show)\s+(?:(?:a|the)\s+)?(folder|file)(?:\s+(?:named|called))?\s+(.+)$", raw, re.I)
     if match:
         kind = match.group(1).casefold()

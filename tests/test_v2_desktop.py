@@ -136,7 +136,7 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     assert captured.shape == (720, 1280, 3)
     assert metadata["stored"] is False
     assert metadata["cropped"] is True
-    fake_camera.grab.assert_called_once_with()
+    fake_camera.grab.assert_called_once_with(new_frame_only=False)
 
 
 def test_v2_capture_privacy_gate_runs_before_dxcam(monkeypatch):
@@ -540,3 +540,30 @@ def test_expected_text_postcondition_is_case_insensitive_and_whitespace_tolerant
 def test_click_expect_text_is_confirmation_gated(tmp_path):
     gate = SafetyGate(Database(tmp_path / "expected_text_permissions.db"), "PRIVATE")
     assert gate.classify_permission("click_control_expect_text") == PermissionLevel.L2_CONFIRM
+
+
+def test_active_window_context_accepts_integer_handle_attribute(monkeypatch):
+    window = FakeWindow([], title="Notepad")
+    window.handle = 5678
+    patch_window(monkeypatch, window)
+    resolved, context = desktop_automation._context(FakeSafety())
+    assert resolved is window
+    assert context["hwnd"] == 5678
+
+
+@pytest.mark.parametrize("instruction", [
+    "open file explorer",
+    "open the file explorer",
+    "launch file explorer",
+])
+def test_router_resolves_file_explorer_as_application(instruction):
+    assert route_instruction(instruction) == {
+        "action": "open_app", "args": {"target": "file explorer"}
+    }
+
+
+def test_router_still_accepts_explicit_file_named_explorer():
+    assert route_instruction("open a file named explorer") == {
+        "action": "open_path",
+        "args": {"target": "explorer", "expected_kind": "file"},
+    }
