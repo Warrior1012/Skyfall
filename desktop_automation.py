@@ -460,6 +460,8 @@ def list_windows(safety_gate, *, stop_check=None):
     for hwnd, window, title, process_name, pid in _enumerate_windows():
         _stop(stop_check)
         try:
+            # Reject title/process blocklist matches before reading browser UI for URL discovery.
+            safety_gate.assert_capture_allowed(title, process_name, url="")
             url = _browser_url(window, process_name)
             safety_gate.assert_capture_allowed(title, process_name, url=url)
         except Exception:
