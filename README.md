@@ -4,7 +4,7 @@
 
 Skyfall is an early-stage Windows desktop automation project. It is being built toward a desktop operator that can discover applications, inspect their state, perform bounded actions, verify outcomes, and accept user corrections.
 
-Skyfall is **not yet a general autonomous agent**. The command router is deterministic and allowlisted; the visual and voice capabilities described below are at different development stages. This README distinguishes what is on `main` from work that exists only in draft pull requests.
+Skyfall is **not yet a general autonomous agent**. The command router is deterministic and allowlisted. P0–P3 capabilities are now present on `main`, but they remain bounded tools with explicit limitations; they do not amount to autonomous multi-step planning.
 
 | Project detail | Current value |
 |---|---|
@@ -28,7 +28,7 @@ Skyfall is **not yet a general autonomous agent**. The command router is determi
 - [Requirements and installation](#requirements-and-installation)
 - [Run Skyfall](#run-skyfall)
 - [Command reference](#command-reference)
-- [Voice input setup](#voice-input-setup-p3-development-branch)
+- [Voice input setup](#voice-input-setup)
 - [Testing and acceptance](#testing-and-acceptance)
 - [Known limitations](#known-limitations)
 - [Roadmap](#roadmap)
@@ -40,33 +40,34 @@ Skyfall is **not yet a general autonomous agent**. The command router is determi
 
 ### What is on `main`
 
-The current `main` branch contains the V1 safe-core foundation and the V2.0-alpha desktop-observation foundation:
+The current `main` branch contains the V1 safe core, V2 desktop-observation foundation, and the merged P0–P3 capabilities:
 
 - Deterministic command routing; unsupported instructions are rejected rather than run as shell commands.
 - Windows application discovery and launch, URL opening, bounded folder lookup, file search, and numbered selection when results are ambiguous.
 - SQLite task, step, settings, provider-usage, artifact, and security-event persistence.
 - Privacy modes, permission levels, hard-block rules, and cooperative stop controls.
-- Windows UI Automation (UIA) window discovery and selected-window inspection.
+- Windows UI Automation (UIA) window discovery, bounded observation, and exact-name control clicking.
 - Privacy-gated, confirmation-gated DXcam capture cropped to the selected window and held in memory.
 - Local RapidOCR / ONNX Runtime CPU text recognition.
-- Exact-name UIA control clicking with post-action UIA and best-effort frame-change observation.
+- Generic foreground keyboard/mouse input, bounded coordinate actions, and exact unique OCR-grounded text clicking.
+- Opt-in Windows cross-application acceptance tests for UIA, capture, and OCR.
+- Local OpenCV geometric visual candidates, exposed through screen analysis and a dedicated command.
+- Optional, explicitly confirmed push-to-talk voice input using local VAD and CPU transcription.
 
-The V2 foundation is an early controlled automation layer. It does not yet plan and execute arbitrary multi-step tasks autonomously.
+These are controlled, bounded capabilities. Skyfall does not yet plan and execute arbitrary multi-step tasks autonomously.
 
-### Development phases (not merged into `main`)
-
-The following work is staged in draft pull requests. A feature in a draft PR is not part of the `main` branch or a stable release.
+### Implemented phases on `main`
 
 | Phase | Scope | GitHub status |
 |---|---|---|
 | V1 / V1.1 | Safe core, Windows/file tools, SQLite, privacy and permission hardening | On `main` |
 | V2.0-alpha | UIA observation, privacy-gated screen capture, OCR, controlled UIA clicks | On `main` |
-| P0 | Generic desktop input, OCR-grounded text click, traversal/stop/privacy hardening | [Draft PR #1](https://github.com/Warrior1012/Skyfall/pull/1) |
-| P1 | Opt-in real-Windows cross-application acceptance suite | [Draft PR #3](https://github.com/Warrior1012/Skyfall/pull/3) |
-| P2 | Local OpenCV geometric visual-control candidate detection | [Draft PR #5](https://github.com/Warrior1012/Skyfall/pull/5) |
-| P3 | Local push-to-talk voice command input | [Draft PR #6](https://github.com/Warrior1012/Skyfall/pull/6) |
+| P0 | Generic desktop input, OCR-grounded text click, traversal/stop/privacy hardening | Merged ([PR #1](https://github.com/Warrior1012/Skyfall/pull/1)) |
+| P1 | Opt-in real-Windows cross-application acceptance suite | Merged ([PR #7](https://github.com/Warrior1012/Skyfall/pull/7)) |
+| P2 | Local OpenCV geometric visual-control candidate detection | Merged ([PR #8](https://github.com/Warrior1012/Skyfall/pull/8)) |
+| P3 | Local push-to-talk voice command input | Merged ([PR #9](https://github.com/Warrior1012/Skyfall/pull/9)) |
 
-The development PRs are stacked and should be reviewed in order: P0 → P1 → P2 → P3. P1 is an acceptance-testing phase, **not** the autonomous task planner.
+P1 is an acceptance-testing phase, **not** the autonomous task planner. Hosted CI validates the automated suite; interactive desktop and physical microphone acceptance still require testing on a real Windows machine.
 
 ---
 
@@ -130,9 +131,9 @@ Implemented on `main`:
 
 A UIA or frame change is evidence that the interface changed; it does not prove that the user's broader goal was completed.
 
-### P0 — Generic input and privacy hardening (draft PR #1)
+### P0 — Generic input and privacy hardening (on main)
 
-Staged capabilities:
+Implemented capabilities:
 
 - Foreground-window text entry.
 - Validated key combinations, with protected Windows secure-attention sequence blocked.
@@ -144,9 +145,9 @@ Staged capabilities:
 
 Input dispatch is reported as dispatched, not as semantic success. Some UIA providers expose eager descendant enumeration that can block inside the provider before Python can enforce a timeout.
 
-### P1 — Real Windows acceptance suite (draft PR #3)
+### P1 — Real Windows acceptance suite (on main)
 
-Staged test framework for real, interactive desktop applications:
+Implemented opt-in test framework for real, interactive desktop applications:
 
 - Opt-in tests for actual app-window resolution, UIA observation, in-memory capture, and local OCR.
 - Configurable process targets via `SKYFALL_TEST_APP_TARGETS`.
@@ -155,9 +156,9 @@ Staged test framework for real, interactive desktop applications:
 
 These tests are deliberately separate from ordinary CI because a GitHub-hosted runner does not provide a dependable interactive user desktop. Calculator may be hosted by `ApplicationFrameHost.exe`; process names should be verified rather than assumed.
 
-### P2 — Visual control candidates (draft PR #5)
+### P2 — Visual control candidates (on main)
 
-Staged local OpenCV geometry analysis:
+Implemented local OpenCV geometry analysis:
 
 - Finds plausible rectangular or compact regions from image edges and contours.
 - Returns candidate bounds, center coordinates, and heuristic ranking scores.
@@ -166,9 +167,9 @@ Staged local OpenCV geometry analysis:
 
 This is **not** a trained object detector or a visual-language model. It does not know whether a candidate is a Save button, icon, card, or decoration. Scores are heuristics, not probabilities. Candidate detection is observation-only; it does not automatically click a candidate.
 
-### P3 — Local voice command input (draft PR #6)
+### P3 — Local voice command input (on main)
 
-Staged push-to-talk voice input:
+Implemented push-to-talk voice input:
 
 1. User types `voice` in the CLI.
 2. Skyfall asks for L2 confirmation before microphone capture.
@@ -194,7 +195,7 @@ Voice input is command dictation, not an always-listening assistant. There is no
 | `safety.py` | Privacy modes, permission levels, authorization, hard-block rules, and cooperative stop controller. |
 | `tools.py` | App discovery/launch, safe path opening, folder lookup, and file search. |
 | `desktop_automation.py` | Window targeting, UIA inspection/clicking, browser URL verification, DXcam capture, and frame comparison. |
-| `visual_perception.py` | Local OCR, screen analysis, and (on the P2 branch) geometric visual candidate integration. |
+| `visual_perception.py` | Local OCR, screen analysis, and geometric visual candidate integration. |
 | `input_automation.py` | P0 foreground text/key/mouse input primitives with bounds and stop checks. |
 | `visual_control_detection.py` | P2 OpenCV geometric candidate detection; not semantic object recognition. |
 | `voice_input.py` | P3 in-memory microphone capture, Silero VAD, and Faster-Whisper transcription. |
@@ -202,7 +203,7 @@ Voice input is command dictation, not an always-listening assistant. There is no
 | `config.py` | Application configuration and environment-based settings. |
 | `tests/` | Unit/regression tests and opt-in Windows acceptance instructions. |
 
-Some modules above exist only in the staged P0–P3 development branches and are not yet on `main`.
+All modules listed above are included in the current `main` codebase.
 
 ### SQLite data model
 
@@ -279,7 +280,7 @@ The safety layer blocks destructive operations such as drive formatting and atte
 - Sensitive windows/domains are checked against a privacy blocklist before screen capture.
 - Browser capture is refused if the current URL cannot be confirmed.
 - Capture is cropped to the selected window and held in memory.
-- Password-edit fields explicitly exposed by UIA cause capture to be blocked in the P0 branch.
+- Password-edit fields explicitly exposed by UIA cause capture to be blocked by the P0 privacy guard.
 - OCR output may contain sensitive visible text. It is returned to the CLI for the current operation and must not be copied into persistent task logs.
 - P3 microphone audio is held in memory and discarded after transcription; the voice module does not write audio recordings to disk.
 - Whisper model weights may be downloaded/cached on first use. This is model setup, not upload of microphone audio.
@@ -343,23 +344,16 @@ python -m pip check
 
 The core dependency file includes the Windows automation, capture, OCR, and database support packages. The optional voice packages are intentionally separate.
 
-### Get the P3 development branch
+### Update the current `main` branch
 
-P0–P3 are staged in stacked branches, not merged into `main`. To test the P3 branch (which includes its P2/P1/P0 base commits):
-
-```powershell
-git fetch origin
-git switch --track origin/feat/p3-local-voice-assistant
-```
-
-If you already created the local branch:
+After the phase PRs are merged, update your local checkout with:
 
 ```powershell
-git switch feat/p3-local-voice-assistant
-git pull --ff-only
+git switch main
+git pull origin main
 ```
 
-Do not switch to P3 and then assume those changes are already on `main`.
+This keeps your local work on the single integration branch. Optional voice dependencies are installed separately in the voice setup section below.
 
 ---
 
@@ -430,7 +424,7 @@ click control "Preview registration" in Brave expect text "Preview ready. Nothin
 
 The first form finds one uniquely named supported UIA control. The second adds an explicit OCR text postcondition after the click. A changed frame or UIA tree is not proof that the broader workflow succeeded.
 
-### P0 generic input (development branch)
+### P0 generic input (on main)
 
 ```text
 type text "Hello from Skyfall" in Notepad
@@ -440,9 +434,9 @@ click point 500,400 in Notepad
 click text "Save" in Notepad
 ```
 
-These actions require confirmation in the P0 branch. Coordinates are desktop coordinates and must fall inside the selected target window. OCR text clicking requires one exact unique text match. Input dispatch is not semantic verification.
+These actions pass through the safety gate and may require confirmation according to the action permission level. Coordinates are desktop coordinates and must fall inside the selected target window. OCR text clicking requires one exact unique text match. Input dispatch is not semantic verification.
 
-### P2 visual candidates (development branch)
+### P2 visual candidates (on main)
 
 ```text
 detect visual controls
@@ -451,7 +445,7 @@ detect visual controls for Brave
 
 This reports possible geometric control regions only. It does not click them.
 
-### P3 voice input (development branch)
+### P3 voice input (on main)
 
 ```text
 voice
@@ -468,7 +462,7 @@ exit
 
 ---
 
-## Voice input setup (P3 development branch)
+## Voice input setup
 
 Voice dependencies are optional and are not installed with the normal core requirements.
 
@@ -518,7 +512,7 @@ GitHub Actions runs the Windows regression suite for pull requests targeting `ma
 
 The suite covers voice command routing and local CPU transcription configuration with mocked model calls. It does **not** prove that a physical microphone, audio driver, Silero VAD runtime, or every installed Windows application works on your machine. Follow [tests/P3_VOICE_ACCEPTANCE.md](tests/P3_VOICE_ACCEPTANCE.md) for the separate microphone check.
 
-### Real Windows cross-app acceptance (P1 development branch)
+### Real Windows cross-app acceptance (P1 test suite on main)
 
 The opt-in procedure is documented in [tests/CROSS_APP_ACCEPTANCE.md](tests/CROSS_APP_ACCEPTANCE.md).
 
@@ -583,11 +577,11 @@ The frozen project direction is to improve generic automation without hardcoding
 - Privacy-gated in-memory capture.
 - Local OCR and frame-difference observation.
 - Controlled UIA clicks and explicit postconditions.
-- P0 generic keyboard/mouse primitives and P2 geometric candidates are staged for review.
+- P0 generic keyboard/mouse primitives and P2 geometric candidates are implemented on main.
 
 ### V3 — Voice and creator workflows
 
-- Voice track: local speech segmentation and transcription; current P3 branch provides push-to-talk command dictation.
+- Voice track: local speech segmentation and transcription; P3 on main provides push-to-talk command dictation.
 - Creator track: Blender `bpy` automation, HTML generation/preview, and FFmpeg workflows. This creator pipeline is **not implemented yet**.
 
 ### V4 — Guided and cross-app agent
@@ -616,4 +610,4 @@ A running OS action may not be instantly interruptible. Roadmap items are intent
 
 ---
 
-**Current snapshot:** V2.0-alpha is on `main`. P0–P3 are staged in draft PRs. P3's Windows unit/regression CI passed (121 passed, 6 skipped); real desktop integration and physical microphone acceptance remain separate checks.
+**Current snapshot:** V1/V2 and P0–P3 are integrated on `main`. Real interactive desktop coverage and physical microphone acceptance remain separate checks from hosted CI.
