@@ -134,6 +134,56 @@ def _stop(stop_check):
     if stop_check:
         stop_check()
 
+
+def _iter_controls(window, *, max_nodes=2000, timeout_seconds=2.0, stop_check=None):
+    """Lazily traverse UIA descendants with a node and wall-clock budget."""
+    iterator_factory = getattr(window, "iter_descendants", None)
+    if callable(iterator_factory):
+        iterator = iter(iterator_factory())
+    else:
+        # Compatibility fallback for wrappers without a lazy iterator. The
+        # fallback is node-limited after materialization, so it cannot protect
+        # against a provider that blocks inside descendants(); callers still
+        # get cooperative checks once the wrapper returns.
+        iterator = iter(window.descendants())
+    deadline = time.monotonic() + max(0.05, float(timeout_seconds))
+    visited = 0
+    while visited < max(1, int(max_nodes)):
+        _stop(stop_check)
+        if time.monotonic() >= deadline:
+            raise DesktopAutomationError("UI Automation traversal exceeded its time budget.")
+        try:
+            control = next(iterator)
+        except StopIteration:
+            return
+        visited += 1
+        yield control
+    raise DesktopAutomationError("UI Automation traversal exceeded its node budget.")
+
+
+def _assert_no_password_fields(window, stop_check=None):
+    """Block screen capture/OCR when a password edit is exposed by UIA."""
+    for control in _iter_controls(
+        window, max_nodes=3000, timeout_seconds=2.0, stop_check=stop_check
+    ):
+        _stop(stop_check)
+        try:
+            info = control.element_info
+            control_type = str(getattr(info, "control_type", "") or "").casefold()
+            if control_type != "edit":
+                continue
+            is_password = getattr(info, "is_password", False)
+            if is_password is True:
+                raise SafetyError("E_PRIV_02", "Screen capture blocked because a password field is present.")
+            probe = getattr(control, "is_password", None)
+            if callable(probe) and probe() is True:
+                raise SafetyError("E_PRIV_02", "Screen capture blocked because a password field is present.")
+        except SafetyError:
+            raise
+        except Exception:
+            # Unknown password metadata is not interpreted as a positive match.
+            continue
+
 def _element_record(control):
     info = control.element_info
     try:
@@ -361,6 +411,7 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
         focus_target_window(target, safety_gate, stop_check=stop_check)
     window, context = _context(safety_gate, target=target)
     _stop(stop_check)
+    _assert_no_password_fields(window, stop_check=stop_check)
     try:
         import win32gui
         hwnd = int(context.get("hwnd") or window.handle())
