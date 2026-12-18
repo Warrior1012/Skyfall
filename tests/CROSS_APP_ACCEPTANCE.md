@@ -86,7 +86,7 @@ a changed frame alone as proof of success.
 | Win32 (Notepad) | Resolve window, inspect UIA, capture, OCR | Automated opt-in |
 | Win32 / packaged app (Calculator) | Confirm actual process/window identity first | Manual; process can be ApplicationFrameHost |
 | Electron (VS Code) | UIA traversal completes within budget; capture/OCR works | Automated opt-in when installed/open |
-| Chromium browser | Verified local fixture origin; capture/OCR works | Browser-origin test + manual capture |
+| Chromium browser | Verified local fixture origin; exact UIA click; OCR postcondition | Automated local-fixture Observe-Act-Verify |
 | Complex custom UI (Blender) | UIA and OCR limitations recorded; no false universal claim | Automated opt-in when installed/open |
 
 ## 5. Report failures precisely
