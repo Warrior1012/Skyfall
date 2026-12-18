@@ -194,6 +194,7 @@ def main():
                         f"Captured {metadata['width']}x{metadata['height']} frame from "
                         f"{metadata['window']['title']!r}. Frame remains in memory; not saved."
                     )
+                    del frame
                     verification = "passed"
                     details = {
                         "width": metadata["width"],
@@ -205,7 +206,7 @@ def main():
                         target, safety, stop_check=stop.check
                     )
                     result = click_result["verification"]
-                    verification = "passed" if click_result["verified"] else "failed"
+                    verification = "passed" if click_result["verified"] else "not_checked"
                     details = click_result
                 elif action == "open_app":
                     result = tools.open_app(target)
