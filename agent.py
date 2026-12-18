@@ -1,6 +1,7 @@
 """CLI entry point for Skydive-Lite V1.1.1 (Safe Core)."""
 import sys
 import uuid
+from pathlib import Path
 from config import DB_PATH, load_config
 from db import Database
 from router import route_instruction
@@ -57,6 +58,33 @@ def _prompt_path_choice(matches, stop_check=None):
             answer = input(f"Choose a folder (0-{len(matches)}) > ").strip()
         except (KeyboardInterrupt, EOFError):
             print("\nFolder selection cancelled.")
+            return None
+        if stop_check:
+            stop_check()
+        if answer == "0":
+            return None
+        if answer.isdigit() and 1 <= int(answer) <= len(matches):
+            return matches[int(answer) - 1]
+        print(f"Enter a number from 0 to {len(matches)}.")
+
+
+def _prompt_file_choice(matches, stop_check=None):
+    """Display file search matches and return the selected path, or None to cancel."""
+    print("\nMatching files. Which one should I open?")
+    for index, item in enumerate(matches, 1):
+        path = Path(item)
+        suffix = path.suffix.lower() or "no extension"
+        print(f"  [{index}] {path.name} ({suffix})")
+        print(f"      {path}")
+    print("  [0] Cancel")
+
+    while True:
+        if stop_check:
+            stop_check()
+        try:
+            answer = input(f"Choose a file (0-{len(matches)}) > ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\nFile selection cancelled.")
             return None
         if stop_check:
             stop_check()
@@ -176,9 +204,49 @@ def main():
                     details = {"scheme": target.split(":", 1)[0].casefold()}
                 elif action == "search_files":
                     found = tools.search_files(target, stop_check=stop.check)
-                    result = "\n".join(found) if found else "No matching files found."
-                    verification = "passed"
-                    details = {"match_count": len(found)}
+                    if not found:
+                        result = "No matching files found."
+                        verification = "passed"
+                        details = {"match_count": 0}
+                    else:
+                        selected = _prompt_file_choice(found, stop_check=stop.check)
+                        if selected is None:
+                            raise tools.SelectionCancelled("File selection cancelled.")
+
+                        selected_path = Path(selected)
+                        selected_kind = "folder" if selected_path.is_dir() else "file"
+                        open_instruction = f"open {selected_kind} {selected}"
+                        open_level = safety.classify_permission(
+                            "open_path", instruction=open_instruction, target=selected
+                        )
+                        open_confirmation = None
+                        if open_level in (PermissionLevel.L2_CONFIRM, PermissionLevel.L3_EXPLICIT):
+                            open_confirmation = _prompt_confirmation(
+                                open_level, "open_path", selected
+                            )
+                        safety.authorize_action(
+                            "open_path",
+                            instruction=open_instruction,
+                            confirmation=open_confirmation,
+                            target=selected,
+                            task_id=task_id,
+                        )
+                        stop.check()
+                        result = tools.open_path(
+                            selected,
+                            expected_kind=selected_kind,
+                            allow_executable=(
+                                open_level == PermissionLevel.L3_EXPLICIT
+                                and open_confirmation == "APPROVE"
+                            ),
+                            stop_check=stop.check,
+                        )
+                        verification = "not_checked"
+                        details = {
+                            "match_count": len(found),
+                            "selected_path": str(selected_path),
+                            "selected_kind": selected_kind,
+                        }
                 else:
                     raise tools.ToolError("Unsupported action.")
 
