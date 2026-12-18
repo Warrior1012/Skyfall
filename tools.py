@@ -147,7 +147,8 @@ def open_app(name: str) -> str:
     key = _normalize_name(name)
     if not key:
         raise ToolError("Application name cannot be empty.")
-    if key in RESTRICTED_APPS:
+    restricted_prefixes = ("powershell ", "windows powershell ", "command prompt ", "windows terminal ")
+    if key in RESTRICTED_APPS or key.startswith(restricted_prefixes):
         raise SafetyError("E_SAFE_04", "This system/command application is restricted in V1.")
     resolved = _resolve_app_executable(name)
     os.startfile(resolved)
