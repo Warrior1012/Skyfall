@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import os
+import time
 from urllib.parse import urlparse
 
 BROWSER_PROCESSES = frozenset({"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"})
@@ -57,10 +58,14 @@ def _browser_url(window, process_name: str) -> str:
             continue
     raise DesktopAutomationError("Browser capture blocked: Skyfall could not safely identify the current URL.")
 
-def _context(safety_gate):
+def _context(safety_gate, target=None):
     if safety_gate is None or not callable(getattr(safety_gate, "assert_capture_allowed", None)):
         raise DesktopAutomationError("A privacy SafetyGate is required for desktop observation.")
-    window, title, process_name, pid = _active_window()
+    if target:
+        window, title, process_name, pid, hwnd = _resolve_window_target(target)
+    else:
+        window, title, process_name, pid = _active_window()
+        hwnd = None
     url = _browser_url(window, process_name)
     # Privacy check runs before reading the UIA tree or acquiring a screen frame.
     safety_gate.assert_capture_allowed(title, process_name, url=url)
@@ -68,7 +73,7 @@ def _context(safety_gate):
     if url:
         parsed = urlparse(url)
         safe_origin = f"{parsed.scheme}://{parsed.hostname}"
-    return window, {"title": title, "process_name": process_name, "process_id": pid, "url": safe_origin}
+    return window, {"title": title, "process_name": process_name, "process_id": pid, "url": safe_origin, "hwnd": hwnd}
 
 def _stop(stop_check):
     if stop_check:
@@ -117,19 +122,19 @@ def _observe_window(window, context, *, max_elements: int = 80, stop_check=None)
         raise DesktopAutomationError(f"UI Automation tree could not be read ({type(exc).__name__}).") from exc
     return {"window": context, "elements": records, "element_count": len(records), "fingerprint": _fingerprint(records)}
 
-def observe_active_window(safety_gate, *, max_elements: int = 80, stop_check=None):
+def observe_active_window(safety_gate, *, target=None, max_elements: int = 80, stop_check=None):
     """Return a bounded UIA snapshot. Sensitive contexts are rejected before tree traversal."""
     _stop(stop_check)
-    window, context = _context(safety_gate)
+    window, context = _context(safety_gate, target=target)
     return _observe_window(window, context, max_elements=max_elements, stop_check=stop_check)
 
-def click_control_exact(name: str, safety_gate, *, control_type: str = "", stop_check=None):
+def click_control_exact(name: str, safety_gate, *, window_target=None, control_type: str = "", stop_check=None):
     """Click one uniquely named, visible, enabled UIA control and re-observe the same process."""
     wanted = (name or "").strip()
     if not wanted:
         raise DesktopAutomationError("Control name cannot be empty.")
     _stop(stop_check)
-    window, context = _context(safety_gate)
+    window, context = _context(safety_gate, target=window_target)
     before = _observe_window(window, context, stop_check=stop_check)
     matches = []
     for control in window.descendants():
@@ -154,7 +159,7 @@ def click_control_exact(name: str, safety_gate, *, control_type: str = "", stop_
     except Exception as exc:
         raise DesktopAutomationError(f"UI Automation click failed ({type(exc).__name__}).") from exc
     _stop(stop_check)
-    after_window, after_context = _context(safety_gate)
+    after_window, after_context = _context(safety_gate, target=window_target)
     if after_context["process_id"] != context["process_id"]:
         raise DesktopAutomationError("The active application changed after the click; post-action verification was skipped.")
     after = _observe_window(after_window, after_context, stop_check=stop_check)
@@ -169,10 +174,12 @@ def click_control_exact(name: str, safety_gate, *, control_type: str = "", stop_
                          else "No structural UI change was detected; the click may still have taken effect."),
     }
 
-def capture_screen(safety_gate, *, stop_check=None):
+def capture_screen(safety_gate, *, target=None, stop_check=None):
     """Capture one in-memory frame only after privacy checks; never writes image data to disk."""
     _stop(stop_check)
-    _window, context = _context(safety_gate)
+    if target:
+        focus_target_window(target, safety_gate, stop_check=stop_check)
+    _window, context = _context(safety_gate, target=target)
     _stop(stop_check)
     try:
         import dxcam
@@ -208,3 +215,135 @@ def compare_frames(previous, current, *, pixel_threshold: int = 24):
     mean = float(np.mean(gray))
     return {"changed": ratio > 0.001, "changed_ratio": round(ratio, 6),
             "mean_difference": round(mean, 4), "same_dimensions": True}
+
+# Generic top-level window discovery and target resolution. No application-specific
+# automation code is required: matching is based on process name, title, or PID.
+_APP_ALIASES = {
+    "google chrome": "chrome.exe",
+    "chrome": "chrome.exe",
+    "microsoft edge": "msedge.exe",
+    "edge": "msedge.exe",
+    "vs code": "code.exe",
+    "visual studio code": "code.exe",
+    "notepad": "notepad.exe",
+    "file explorer": "explorer.exe",
+    "explorer": "explorer.exe",
+}
+
+
+def _enumerate_windows():
+    """Return visible top-level windows as (hwnd, wrapper, title, process, pid)."""
+    _require_windows()
+    try:
+        import psutil
+        import win32gui
+        from pywinauto import Desktop
+        desktop = Desktop(backend="uia")
+        handles = []
+
+        def collect(hwnd, _extra):
+            try:
+                if win32gui.IsWindowVisible(hwnd):
+                    title = (win32gui.GetWindowText(hwnd) or "").strip()
+                    if title:
+                        handles.append((int(hwnd), title))
+            except Exception:
+                pass
+            return True
+
+        win32gui.EnumWindows(collect, None)
+        results = []
+        seen = set()
+        for hwnd, title in handles:
+            if hwnd in seen:
+                continue
+            seen.add(hwnd)
+            try:
+                pid = int(win32gui.GetWindowThreadProcessId(hwnd)[1])
+                process = psutil.Process(pid).name()
+                wrapper = desktop.window(handle=hwnd).wrapper_object()
+                if pid > 0 and process and wrapper is not None:
+                    results.append((hwnd, wrapper, title, process, pid))
+            except Exception:
+                continue
+        return results
+    except Exception as exc:
+        raise DesktopAutomationError(
+            f"Windows could not enumerate desktop windows ({type(exc).__name__})."
+        ) from exc
+
+
+def _resolve_window_target(query: str):
+    wanted = (query or "").strip()
+    if not wanted:
+        raise DesktopAutomationError("Application target cannot be empty.")
+    windows = _enumerate_windows()
+    if wanted.casefold().startswith("pid:") and wanted[4:].isdigit():
+        matches = [item for item in windows if item[4] == int(wanted[4:])]
+    else:
+        alias = _APP_ALIASES.get(wanted.casefold())
+        process_query = (alias or wanted).casefold()
+        expected_exe = process_query if process_query.endswith(".exe") else process_query + ".exe"
+        matches = [
+            item for item in windows
+            if item[3].casefold() in {process_query, expected_exe}
+            or wanted.casefold() in item[2].casefold()
+        ]
+    if not matches:
+        raise DesktopAutomationError(
+            f"No visible application window matched '{wanted}'. Try 'list windows' to see available targets."
+        )
+    if len(matches) > 1:
+        choices = "; ".join(
+            f"{item[2]} ({item[3]}, PID {item[4]})" for item in matches[:8]
+        )
+        raise DesktopAutomationError(
+            f"Application target '{wanted}' is ambiguous. Matches: {choices}. Use pid:<number> to select one."
+        )
+    return matches[0][1], matches[0][2], matches[0][3], matches[0][4], matches[0][0]
+
+
+def list_windows(safety_gate, *, stop_check=None):
+    """List visible, non-blocklisted top-level windows without reading their UI trees."""
+    _stop(stop_check)
+    safe = []
+    for hwnd, window, title, process_name, pid in _enumerate_windows():
+        _stop(stop_check)
+        try:
+            url = _browser_url(window, process_name)
+            safety_gate.assert_capture_allowed(title, process_name, url=url)
+        except Exception:
+            continue
+        safe.append({
+            "title": title,
+            "process_name": process_name,
+            "process_id": pid,
+            "hwnd": hwnd,
+        })
+    return {"windows": safe, "window_count": len(safe)}
+
+
+def focus_target_window(target: str, safety_gate, *, stop_check=None):
+    """Restore and foreground a selected app window, then verify Windows accepted focus."""
+    _stop(stop_check)
+    _window, context = _context(safety_gate, target=target)
+    hwnd = context.get("hwnd")
+    if not hwnd:
+        raise DesktopAutomationError("The selected window handle is unavailable.")
+    try:
+        import win32gui
+        if win32gui.IsIconic(hwnd):
+            win32gui.ShowWindow(hwnd, 9)
+        win32gui.SetForegroundWindow(hwnd)
+        time.sleep(0.15)
+        actual = int(win32gui.GetForegroundWindow())
+        if actual != int(hwnd):
+            raise DesktopAutomationError(
+                "Windows did not grant foreground focus to the selected application. "
+                "Click its window manually, then retry."
+            )
+        return {"focused": True, "window": context}
+    except DesktopAutomationError:
+        raise
+    except Exception as exc:
+        raise DesktopAutomationError(f"Could not focus target window ({type(exc).__name__}).") from exc
