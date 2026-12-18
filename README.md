@@ -246,7 +246,7 @@ Dangerous system operations, such as disabling security protections or destructi
 - Sensitive application contexts are intended to be blocked before screen capture is introduced.
 - Cloud use must be opt-in; PRIVATE mode must not silently fall back to cloud.
 
-V2 performs screen capture only after identifying the target window and applying the privacy blocklist. The `capture_screen` and `capture_screen_for_app` commands, as well as `focus_app`, intentionally require `L2_CONFIRM` (type `YES`) before proceeding. Browser capture is denied if the current URL cannot be safely read. Frames are held in memory and are not written to disk or SQLite. The `list_windows` command reports aggregate skipped-window counts and reasons (privacy block, unconfirmed browser URL, or inspection error) without revealing the blocked windows' identifying details.
+V2 performs screen capture only after identifying the target window and applying the privacy blocklist. The `capture_screen`, `capture_screen_for_app`, `analyze_screen`, and `analyze_screen_for_app` commands, as well as `focus_app`, intentionally require `L2_CONFIRM` (type `YES`) before proceeding. Browser capture is denied if the current URL cannot be safely read. Frames are held in memory and are not written to disk or SQLite. The `list_windows` command reports aggregate skipped-window counts and reasons (privacy block, unconfirmed browser URL, or inspection error) without revealing the blocked windows' identifying details.
 
 ---
 
