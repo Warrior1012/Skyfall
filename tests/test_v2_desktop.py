@@ -1,0 +1,129 @@
+from unittest.mock import MagicMock
+import sys
+import pytest
+
+import desktop_automation
+from router import route_instruction
+from safety import SafetyError
+
+
+class FakeSafety:
+    def __init__(self):
+        self.calls = []
+
+    def assert_capture_allowed(self, title, process_name="", url="", task_id=None):
+        self.calls.append((title, process_name, url))
+        if "bank" in title.casefold():
+            raise SafetyError("E_PRIV_02", "blocked")
+
+
+class FakeControl:
+    def __init__(self, name, control_type="Button", automation_id=""):
+        self.element_info = MagicMock()
+        self.element_info.name = name
+        self.element_info.control_type = control_type
+        self.element_info.automation_id = automation_id
+        self._clicked = False
+
+    def rectangle(self):
+        return MagicMock(left=0, top=0, right=100, bottom=30)
+
+    def is_enabled(self):
+        return True
+
+    def is_visible(self):
+        return True
+
+    def click_input(self):
+        self._clicked = True
+
+
+class FakeWindow:
+    def __init__(self, controls, title="Notepad"):
+        self._controls = controls
+        self._title = title
+        self._reads = 0
+
+    def descendants(self):
+        self._reads += 1
+        return self._controls
+
+    def window_text(self):
+        return self._title
+
+    def process_id(self):
+        return 1234
+
+
+def patch_window(monkeypatch, window, process="notepad.exe"):
+    monkeypatch.setattr(
+        desktop_automation, "_active_window",
+        lambda: (window, window._title, process, 1234),
+    )
+
+
+def test_v2_router_recognizes_observe_capture_and_exact_click():
+    assert route_instruction("inspect window")["action"] == "inspect_window"
+    assert route_instruction("capture screen")["action"] == "capture_screen"
+    assert route_instruction('click control "Save"') == {
+        "action": "click_control", "args": {"target": "Save"}
+    }
+
+
+def test_v2_observation_privacy_check_happens_before_tree_traversal(monkeypatch):
+    window = FakeWindow([FakeControl("Save")], title="Online Bank")
+    patch_window(monkeypatch, window)
+    with pytest.raises(SafetyError) as exc:
+        desktop_automation.observe_active_window(FakeSafety())
+    assert exc.value.code == "E_PRIV_02"
+    assert window._reads == 0
+
+
+def test_v2_observation_returns_bounded_control_metadata(monkeypatch):
+    window = FakeWindow([FakeControl("Save"), FakeControl("Cancel")])
+    patch_window(monkeypatch, window)
+    result = desktop_automation.observe_active_window(FakeSafety(), max_elements=1)
+    assert result["element_count"] == 1
+    assert result["elements"][0]["name"] == "Save"
+    assert result["window"]["process_name"] == "notepad.exe"
+
+
+def test_v2_exact_click_observes_before_and_after(monkeypatch):
+    control = FakeControl("Subscribe")
+    window = FakeWindow([control], title="YouTube")
+    patch_window(monkeypatch, window)
+    result = desktop_automation.click_control_exact("Subscribe", FakeSafety())
+    assert control._clicked is True
+    assert result["control_name"] == "Subscribe"
+    assert "verified" in result
+    assert window._reads >= 3
+
+
+def test_v2_ambiguous_click_is_rejected(monkeypatch):
+    window = FakeWindow([FakeControl("Save"), FakeControl("Save")])
+    patch_window(monkeypatch, window)
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="More than one"):
+        desktop_automation.click_control_exact("Save", FakeSafety())
+
+
+def test_v2_browser_capture_fails_closed_when_url_cannot_be_read(monkeypatch):
+    window = FakeWindow([], title="New Tab")
+    patch_window(monkeypatch, window, process="chrome.exe")
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="current URL"):
+        desktop_automation.observe_active_window(FakeSafety())
+
+
+def test_v2_capture_never_writes_a_screenshot(monkeypatch):
+    window = FakeWindow([], title="Notepad")
+    patch_window(monkeypatch, window)
+    fake_frame = MagicMock()
+    fake_frame.shape = (720, 1280, 3)
+    fake_camera = MagicMock()
+    fake_camera.grab.return_value = fake_frame
+    fake_dxcam = MagicMock()
+    fake_dxcam.create.return_value = fake_camera
+    monkeypatch.setitem(sys.modules, "dxcam", fake_dxcam)
+    frame, metadata = desktop_automation.capture_screen(FakeSafety())
+    assert frame is fake_frame
+    assert metadata["stored"] is False
+    fake_camera.grab.assert_called_once_with()
