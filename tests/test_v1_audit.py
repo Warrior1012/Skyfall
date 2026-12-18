@@ -480,3 +480,37 @@ def test_v111_folder_name_search_obeys_stop_signal(tmp_path):
             )
     assert exc.value.code == "E_SEC_02"
     mock_start.assert_not_called()
+
+
+def test_v111_prefers_users_default_downloads_when_name_is_ambiguous(tmp_path, monkeypatch):
+    user_root = tmp_path / "user"
+    preferred = user_root / "Downloads"
+    secondary = tmp_path / "other" / "Downloads"
+    preferred.mkdir(parents=True)
+    secondary.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: user_root))
+
+    with patch("os.startfile", create=True) as mock_start:
+        result = tools.open_path(
+            "Downloads", expected_kind="folder",
+            search_roots=[user_root, tmp_path / "other"],
+        )
+
+    assert result == f"Opened: {preferred.resolve()}"
+    mock_start.assert_called_once_with(str(preferred.resolve()))
+
+
+def test_v111_duplicate_nonstandard_folder_name_stays_ambiguous(tmp_path):
+    first = tmp_path / "one" / "Projects"
+    second = tmp_path / "two" / "Projects"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+
+    with patch.object(Path, "home", return_value=tmp_path / "user"):
+        with patch("os.startfile", create=True) as mock_start:
+            with pytest.raises(tools.ToolError, match="More than one folder"):
+                tools.open_path(
+                    "Projects", expected_kind="folder",
+                    search_roots=[tmp_path / "one", tmp_path / "two"],
+                )
+    mock_start.assert_not_called()
