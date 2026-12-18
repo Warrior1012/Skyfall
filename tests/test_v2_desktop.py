@@ -165,6 +165,8 @@ def test_v2_observation_is_read_only_but_capture_and_click_require_confirmation(
     assert gate.classify_permission("inspect_window") == PermissionLevel.L1_AUTO
     assert gate.classify_permission("capture_screen") == PermissionLevel.L2_CONFIRM
     assert gate.classify_permission("click_control") == PermissionLevel.L2_CONFIRM
+    assert gate.classify_permission("analyze_screen") == PermissionLevel.L2_CONFIRM
+    assert gate.classify_permission("analyze_screen_for_app") == PermissionLevel.L2_CONFIRM
 
 
 def test_active_window_uses_windows_foreground_handle(monkeypatch):
