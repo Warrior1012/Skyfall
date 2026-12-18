@@ -15,7 +15,7 @@ Windows-first, local-first safe-core scaffold implementing the frozen V1.0 bluep
 - Seeds privacy blocklist entries for banking, UPI, password managers, and private browsing.
 - Uses fail-closed permission classification and hard-block patterns for dangerous system operations.
 - Uses closing SQLite connections, writer locking, WAL, constraints, indexes, retention cleanup, and privacy-mode snapshots.
-- Uses os.walk with error skipping, excludes generated/dependency folders, and supports cooperative stop checks.
+- Uses os.walk with error skipping, excludes generated/dependency folders, and supports cooperative stop checks. File search displays numbered matches with full paths; select a number to open the chosen file in its Windows default app, or 0 to cancel. Executables still require explicit approval.
 - Includes UTF-8 console handling, safe DB logging, execution telemetry, and global stop hotkey cleanup.
 
 ## Setup (Windows PowerShell)
@@ -37,6 +37,7 @@ open a folder tanishq
 open folder "C:\Users\YourName\Desktop\tanishq"
 open https://youtube.com
 search files for resume
+# Choose a numbered result to open it; enter 0 to cancel.
 ```
 
 ## Notes
