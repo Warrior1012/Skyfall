@@ -1,6 +1,5 @@
-"""Deterministic local router for Skydive-Lite V1.1. Unknown instructions are not executed."""
+"""Deterministic local router for Skyfall V2. Unknown instructions are never executed."""
 import re
-
 
 def _strip_quotes(text: str) -> str:
     cleaned = text.strip()
@@ -8,23 +7,24 @@ def _strip_quotes(text: str) -> str:
         return cleaned[1:-1].strip()
     return cleaned
 
-
 def _strip_trailing_punct(text: str) -> str:
-    # Preserve trailing backslash for drive roots such as C:\
     return text.rstrip(" \t.,;:!?")
-
 
 def route_instruction(text: str):
     raw = (text or "").strip()
     low = _strip_trailing_punct(raw).casefold()
-
     if low in {"stop", "cancel", "abort", "emergency stop"}:
         return {"action": "stop", "args": {}}
-
+    if low in {"inspect window", "observe window", "inspect active window"}:
+        return {"action": "inspect_window", "args": {}}
+    if low in {"capture screen", "take screen capture", "observe screen"}:
+        return {"action": "capture_screen", "args": {}}
+    match = re.match(r"^click control\s+(.+)$", raw, flags=re.IGNORECASE)
+    if match:
+        return {"action": "click_control", "args": {"target": _strip_quotes(match.group(1))}}
     match = re.match(
         r"^(?:open|show)\s+(?:(?:a|the)\s+)?(folder|file)(?:\s+(?:named|called))?\s+(.+)$",
-        raw,
-        flags=re.IGNORECASE,
+        raw, flags=re.IGNORECASE,
     )
     if match:
         kind = match.group(1).casefold()
@@ -32,17 +32,14 @@ def route_instruction(text: str):
         if not target.endswith(("\\", "/")):
             target = target.rstrip(" \t;,")
         return {"action": "open_path", "args": {"target": target, "expected_kind": kind}}
-
     match = re.match(r"^(?:open|visit)\s+(https?://\S+)\s*$", raw, flags=re.IGNORECASE)
     if match:
         url = _strip_quotes(match.group(1)).rstrip(".,;:!?")
         return {"action": "open_url", "args": {"target": url}}
-
     match = re.match(r"^(?:search files for|find files named)\s+(.+)$", raw, flags=re.IGNORECASE)
     if match:
         query = _strip_trailing_punct(_strip_quotes(match.group(1)))
         return {"action": "search_files", "args": {"target": query}}
-
     match = re.match(r"^(?:open|launch|start)\s+(?:the\s+)?(.+)$", raw, flags=re.IGNORECASE)
     if match:
         app = _strip_trailing_punct(_strip_quotes(match.group(1)))
