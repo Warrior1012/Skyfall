@@ -355,6 +355,18 @@ def test_B07_search_files_survives_permission_error_and_stops(tmp_path):
     assert exc.value.code == "E_SEC_02"
 
 
+def test_B07_search_files_returns_files_not_matching_directories(tmp_path):
+    (tmp_path / "resume-folder").mkdir()
+    (tmp_path / "resume.pdf").write_text("pdf", encoding="utf-8")
+    (tmp_path / "notes_resume.txt").write_text("txt", encoding="utf-8")
+
+    results = tools.search_files("resume", roots=[tmp_path])
+
+    assert str(tmp_path / "resume.pdf") in results
+    assert str(tmp_path / "notes_resume.txt") in results
+    assert str(tmp_path / "resume-folder") not in results
+
+
 # --- B-10: StopController escape tap & cleanup ---
 def test_B10_stop_controller_double_tap_and_cleanup():
     stop = StopController()
@@ -501,6 +513,25 @@ def test_cli_folder_selector_reprompts_on_invalid_choice():
     paths = [r"C:\\one\\Projects", r"C:\\two\\Projects"]
     with patch("builtins.input", side_effect=["9", "abc", "1"]):
         assert _prompt_path_choice(paths) == paths[0]
+
+
+def test_file_selector_accepts_number_and_cancel():
+    from agent import _prompt_file_choice
+    paths = [
+        r"C:\\Users\\tester\\Resume.pdf",
+        r"C:\\Users\\tester\\Resume.docx",
+    ]
+    with patch("builtins.input", return_value="2"):
+        assert _prompt_file_choice(paths) == paths[1]
+    with patch("builtins.input", return_value="0"):
+        assert _prompt_file_choice(paths) is None
+
+
+def test_file_selector_reprompts_on_invalid_choice():
+    from agent import _prompt_file_choice
+    paths = [r"C:\\one\\a.txt", r"C:\\two\\b.xlsx"]
+    with patch("builtins.input", side_effect=["7", "wrong", "1"]):
+        assert _prompt_file_choice(paths) == paths[0]
 
 
 def test_v111_folder_name_search_obeys_stop_signal(tmp_path):
