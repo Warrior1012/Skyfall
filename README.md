@@ -7,7 +7,7 @@ Windows-first, local-first safe-core scaffold implementing the frozen V1.0 bluep
 - Discovers other installed desktop apps by matching their Start Menu shortcut or an executable in trusted installation locations on PATH. User input is never passed to a shell.
 - Keeps command shells and powerful system utilities restricted in V1 (for example Command Prompt, PowerShell, Windows Terminal, Registry Editor, and DiskPart).
 - Understands "open a folder <name>", "open the folder <name>", "open folder named <name>", and absolute-path syntax.
-- Resolves folder names by searching the user profile and current working directory with depth and directory exclusions. Multiple matches are reported instead of guessed.
+- Resolves folder names by searching the user profile and current working directory with depth and directory exclusions. If multiple folders share a name, the terminal displays numbered full paths and asks which one to open; 0 cancels. The structured ambiguity exception also exposes the candidate list so a future voice/visual UI can render selectable folder cards instead of guessing.
 
 ## V1.1 security and reliability
 - Blocks UNC/device paths and executable/script files unless explicitly approved at L3.
@@ -43,4 +43,4 @@ search files for resume
 - PRIVATE is the default privacy mode.
 - No screenshots, UI Automation, visual AI, or automatic cloud fallback exist in V1.1.
 - API keys are not stored in source files or SQLite; use Windows Credential Manager via keyring.
-- Folder-name lookup searches the user profile and current working directory, skipping system/dependency folders. If multiple folders named Downloads are found, it prefers the user's standard ~/Downloads folder; other duplicate names still require a full path.
+- Folder-name lookup searches the user profile and current working directory, skipping system/dependency folders. Duplicate names are never silently auto-selected: choose a numbered path in the terminal or cancel.
