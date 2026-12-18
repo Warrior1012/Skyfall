@@ -45,7 +45,7 @@ Run these commands:
 list windows
 inspect app Chrome
 analyze screen for Chrome
-click control "Preview registration" in Chrome
+click control "Preview registration" in Chrome expect text "Preview ready. Nothing was submitted."
 analyze screen for Chrome
 ```
 
@@ -53,7 +53,7 @@ Type `YES` when Skyfall requests confirmation for screen analysis or clicking.
 
 Expected result:
 - `analyze screen` reports OCR text with confidence and desktop-coordinate bounds, plus UIA controls when Chrome exposes them.
-- The click report includes UIA and best-effort screen-frame verification.
+- The click report includes UIA and best-effort screen-frame change detection, then checks the explicit expected OCR text postcondition.
 - The final analysis contains the text: `Preview ready. Nothing was submitted.`
 - The local page remains open and no registration request is sent.
 
