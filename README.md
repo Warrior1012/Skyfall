@@ -191,6 +191,7 @@ The current codebase is split into small modules so safety, routing, model conne
 | `llm_provider.py` | Contains optional Ollama and cloud-provider adapters with privacy, endpoint, credential, and usage controls. |
 | `safety.py` | Defines privacy modes, permission levels, authorization checks, sensitive-context blocklists, and stop handling. |
 | `tools.py` | Performs bounded Windows app, path, URL, folder lookup, and file-search operations. |
+| `desktop_automation.py` | Performs privacy-gated active-window inspection, exact-name UIA clicks, in-memory `dxcam` capture, and OpenCV frame comparison. |
 | `db.py` | Manages SQLite schema, migrations, task history, step records, settings, provider usage, artifacts, and security events. |
 | `config.py` | Loads application configuration and environment-based settings. |
 | `tests/` | Contains automated regression tests for routing, safety, database behavior, tools, and selection flows. |
@@ -204,6 +205,7 @@ The current codebase is split into small modules so safety, routing, model conne
 5. Stop checks are performed at supported checkpoints.
 6. The task outcome and step details are recorded in SQLite.
 7. If a selection is ambiguous, the user chooses a numbered candidate or cancels.
+8. V2 observation checks the active-window privacy context before traversing UIA controls or acquiring a screen frame; UIA clicks require confirmation and are followed by another observation.
 
 The current CLI does **not** send every instruction to an LLM for free-form planning. The supported command patterns are intentionally limited.
 
