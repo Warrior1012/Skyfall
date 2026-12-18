@@ -134,6 +134,8 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     if not wanted:
         raise DesktopAutomationError("Control name cannot be empty.")
     _stop(stop_check)
+    if window_target:
+        focus_target_window(window_target, safety_gate, stop_check=stop_check)
     window, context = _context(safety_gate, target=window_target)
     before = _observe_window(window, context, stop_check=stop_check)
     matches = []
@@ -237,6 +239,7 @@ def _enumerate_windows():
     try:
         import psutil
         import win32gui
+        import win32process
         from pywinauto import Desktop
         desktop = Desktop(backend="uia")
         handles = []
@@ -259,7 +262,7 @@ def _enumerate_windows():
                 continue
             seen.add(hwnd)
             try:
-                pid = int(win32gui.GetWindowThreadProcessId(hwnd)[1])
+                pid = int(win32process.GetWindowThreadProcessId(hwnd)[1])
                 process = psutil.Process(pid).name()
                 wrapper = desktop.window(handle=hwnd).wrapper_object()
                 if pid > 0 and process and wrapper is not None:
@@ -278,7 +281,9 @@ def _resolve_window_target(query: str):
     if not wanted:
         raise DesktopAutomationError("Application target cannot be empty.")
     windows = _enumerate_windows()
-    if wanted.casefold().startswith("pid:") and wanted[4:].isdigit():
+    if wanted.casefold().startswith("hwnd:") and wanted[5:].isdigit():
+        matches = [item for item in windows if item[0] == int(wanted[5:])]
+    elif wanted.casefold().startswith("pid:") and wanted[4:].isdigit():
         matches = [item for item in windows if item[4] == int(wanted[4:])]
     else:
         alias = _APP_ALIASES.get(wanted.casefold())
@@ -298,7 +303,7 @@ def _resolve_window_target(query: str):
             f"{item[2]} ({item[3]}, PID {item[4]})" for item in matches[:8]
         )
         raise DesktopAutomationError(
-            f"Application target '{wanted}' is ambiguous. Matches: {choices}. Use pid:<number> to select one."
+            f"Application target '{wanted}' is ambiguous. Matches: {choices}. Use hwnd:<number> from list windows to select one exact window."
         )
     return matches[0][1], matches[0][2], matches[0][3], matches[0][4], matches[0][0]
 
