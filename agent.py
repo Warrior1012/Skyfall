@@ -155,7 +155,7 @@ def main():
                 continue
 
             task_id = str(uuid.uuid4())
-            target = route["args"].get("target", "")
+            target = route["args"].get("target") or route["args"].get("app", "")
             layer = ACTION_LAYER.get(action, "PYTHON_SCRIPT")
             level = PermissionLevel.L2_CONFIRM
             task_created = False
