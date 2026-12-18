@@ -187,3 +187,50 @@ def test_active_window_rejects_missing_foreground_handle(monkeypatch):
 
     with pytest.raises(desktop_automation.DesktopAutomationError, match="No active desktop window"):
         desktop_automation._active_window()
+
+
+def test_router_supports_universal_window_target_commands():
+    assert route_instruction("list windows")["action"] == "list_windows"
+    assert route_instruction('inspect app "Notepad"') == {
+        "action": "inspect_app", "args": {"app": "Notepad"}
+    }
+    assert route_instruction("focus app Chrome")["args"]["app"] == "Chrome"
+    assert route_instruction("capture screen for Blender")["args"]["app"] == "Blender"
+    assert route_instruction('click control "Save" in "Visual Studio Code"') == {
+        "action": "click_control_in_app",
+        "args": {"target": "Save", "app": "Visual Studio Code"},
+    }
+
+
+def test_target_resolution_is_generic_and_supports_process_name(monkeypatch):
+    window = FakeWindow([FakeControl("Save")], title="Untitled - Notepad")
+    monkeypatch.setattr(
+        desktop_automation, "_enumerate_windows",
+        lambda: [(5678, window, "Untitled - Notepad", "Notepad.exe", 1234)],
+    )
+    resolved = desktop_automation._resolve_window_target("Notepad")
+    assert resolved == (window, "Untitled - Notepad", "Notepad.exe", 1234, 5678)
+
+
+def test_target_resolution_supports_pid_and_rejects_ambiguous_windows(monkeypatch):
+    first = FakeWindow([], title="Document A")
+    second = FakeWindow([], title="Document B")
+    windows = [
+        (100, first, "Document A", "Code.exe", 111),
+        (200, second, "Document B", "Code.exe", 222),
+    ]
+    monkeypatch.setattr(desktop_automation, "_enumerate_windows", lambda: windows)
+    assert desktop_automation._resolve_window_target("pid:222")[0] is second
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="ambiguous"):
+        desktop_automation._resolve_window_target("Code")
+
+
+def test_inspect_target_app_applies_privacy_before_tree_read(monkeypatch):
+    window = FakeWindow([FakeControl("Save")], title="Online Bank")
+    monkeypatch.setattr(
+        desktop_automation, "_resolve_window_target",
+        lambda _target: (window, "Online Bank", "bank.exe", 1234, 5678),
+    )
+    with pytest.raises(SafetyError):
+        desktop_automation.observe_active_window(FakeSafety(), target="Online Bank")
+    assert window._reads == 0
