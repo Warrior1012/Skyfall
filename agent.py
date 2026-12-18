@@ -1,5 +1,6 @@
-"""CLI entry point for Skydive-Lite V1.1.1 (Safe Core)."""
+"""CLI entry point for Skyfall V2 desktop automation."""
 import sys
+import json
 import uuid
 from pathlib import Path
 from config import DB_PATH, load_config
@@ -7,6 +8,7 @@ from db import Database
 from router import route_instruction
 from safety import PermissionLevel, SafetyError, SafetyGate, StopController
 import tools
+import desktop_automation
 
 
 ACTION_LAYER = {
@@ -14,6 +16,9 @@ ACTION_LAYER = {
     "open_path": "WIN_API",
     "open_url": "WIN_API",
     "search_files": "PYTHON_SCRIPT",
+    "inspect_window": "UIA",
+    "capture_screen": "VISUAL_AI",
+    "click_control": "UIA",
 }
 
 
@@ -99,7 +104,7 @@ def main():
     _configure_utf8_console()
 
     if sys.platform != "win32":
-        print("Skydive-Lite V1.1 currently requires Windows 10/11.")
+        print("Skyfall V2 currently requires Windows 10/11.")
         return
 
     config = load_config()
@@ -112,14 +117,14 @@ def main():
     stop = StopController()
     hotkey_ok = stop.start_global_hotkey(enable_esc_double_tap=True)
 
-    print(f"\nSkydive-Lite V1.1.1 | {safety.privacy_mode.value} MODE")
+    print(f"\nSkyfall V2.0-alpha | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
-    print("Commands: open Notepad/Chrome/VS Code | open a folder <name> or open folder <path> | open file <path> | open https://... | search files for <name> | stop | exit")
+    print("Commands: inspect window | capture screen | click control <exact name> | open Notepad/Chrome/VS Code | open folder <name> | open file <path> | open https://... | search files for <name> | stop | exit")
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
         print(f"Global hotkey unavailable ({stop.hotkey_error}); use the stop command or Ctrl+C.")
-    print("V1.1.1 has no screen capture, no visual AI and no automatic cloud fallback.\n")
+    print("V2 desktop observation is privacy-gated. Screen frames stay in memory and are not saved.\n")
 
     try:
         while True:
@@ -174,7 +179,35 @@ def main():
                 )
                 stop.check()
 
-                if action == "open_app":
+                if action == "inspect_window":
+                    observation = desktop_automation.observe_active_window(safety, stop_check=stop.check)
+                    result = json.dumps(observation, ensure_ascii=False, indent=2)
+                    verification = "passed"
+                    details = {
+                        "window_title": observation["window"]["title"],
+                        "process_name": observation["window"]["process_name"],
+                        "element_count": observation["element_count"],
+                    }
+                elif action == "capture_screen":
+                    frame, metadata = desktop_automation.capture_screen(safety, stop_check=stop.check)
+                    result = (
+                        f"Captured {metadata['width']}x{metadata['height']} frame from "
+                        f"{metadata['window']['title']!r}. Frame remains in memory; not saved."
+                    )
+                    verification = "passed"
+                    details = {
+                        "width": metadata["width"],
+                        "height": metadata["height"],
+                        "stored": False,
+                    }
+                elif action == "click_control":
+                    click_result = desktop_automation.click_control_exact(
+                        target, safety, stop_check=stop.check
+                    )
+                    result = click_result["verification"]
+                    verification = "passed" if click_result["verified"] else "failed"
+                    details = click_result
+                elif action == "open_app":
                     result = tools.open_app(target)
                     verification = "not_checked"
                     details = {"app": target.casefold()}
