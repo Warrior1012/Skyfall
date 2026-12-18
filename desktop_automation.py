@@ -81,7 +81,7 @@ def _browser_url(window, process_name: str) -> str:
         except Exception:
             pass
     try:
-        for control in window.descendants():
+        for control in _iter_controls(window, max_nodes=3000, timeout_seconds=2.0):
             try:
                 info = control.element_info
                 if (getattr(info, "control_type", "") or "").casefold() != "edit":
@@ -217,10 +217,11 @@ def _fingerprint(records):
 def _observe_window(window, context, *, max_elements: int = 80, stop_check=None):
     records = []
     try:
-        for index, control in enumerate(window.descendants()):
+        for control in _iter_controls(
+            window, max_nodes=max(1, min(int(max_elements), 200)),
+            timeout_seconds=1.5, stop_check=stop_check,
+        ):
             _stop(stop_check)
-            if index >= max(1, min(int(max_elements), 200)):
-                break
             try:
                 record = _element_record(control)
             except Exception:
@@ -259,7 +260,7 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     before = _observe_window(window, context, stop_check=stop_check)
     matches = []
     try:
-        for control in window.descendants():
+        for control in _iter_controls(window, max_nodes=5000, timeout_seconds=3.0, stop_check=stop_check):
             _stop(stop_check)
             try:
                 record = _element_record(control)
