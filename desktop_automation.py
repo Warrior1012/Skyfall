@@ -73,7 +73,9 @@ def _browser_url(window, process_name: str) -> str:
     candidates = []
     for automation_id in BROWSER_ADDRESS_IDS:
         try:
-            candidates.append(window.child_window(auto_id=automation_id, control_type="Edit").wrapper_object())
+            address = window.child_window(auto_id=automation_id, control_type="Edit").wrapper_object()
+            if address.is_visible() and address.is_enabled():
+                candidates.append(address)
         except Exception:
             pass
     try:
