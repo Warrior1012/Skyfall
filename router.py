@@ -31,6 +31,19 @@ def route_instruction(text: str):
     match = re.match(r"^capture\s+screen\s+for\s+(.+)$", raw, flags=re.IGNORECASE)
     if match:
         return {"action": "capture_screen_for_app", "args": {"app": _strip_quotes(match.group(1))}}
+    match = re.match(
+        r"^click\\s+control\\s+(.+?)\\s+in\\s+(.+?)\\s+expect(?:ing)?\\s+text\\s+(.+)$",
+        raw, flags=re.IGNORECASE,
+    )
+    if match:
+        return {
+            "action": "click_control_expect_text",
+            "args": {
+                "target": _strip_quotes(match.group(1)),
+                "app": _strip_quotes(match.group(2)),
+                "expected_text": _strip_quotes(match.group(3)),
+            },
+        }
     match = re.match(r"^click\s+control\s+(.+?)\s+in\s+(.+)$", raw, flags=re.IGNORECASE)
     if match:
         return {"action": "click_control_in_app", "args": {"target": _strip_quotes(match.group(1)), "app": _strip_quotes(match.group(2))}}
