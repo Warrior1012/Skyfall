@@ -4,7 +4,7 @@ Windows-first, local-first safe-core scaffold implementing the frozen V1.0 bluep
 
 ## V1.1.1 usability changes
 - Opens Chrome, Edge, Firefox, VS Code, Discord, Spotify, Blender, and common Windows apps through explicit executable resolution.
-- Discovers other installed desktop apps by matching their Start Menu shortcut or an executable on PATH. User input is never passed to a shell.
+- Discovers other installed desktop apps by matching their Start Menu shortcut or an executable in trusted installation locations on PATH. User input is never passed to a shell.
 - Keeps command shells and powerful system utilities restricted in V1 (for example Command Prompt, PowerShell, Windows Terminal, Registry Editor, and DiskPart).
 - Understands "open a folder <name>", "open the folder <name>", "open folder named <name>", and absolute-path syntax.
 - Resolves folder names by searching the user profile and current working directory with depth and directory exclusions. Multiple matches are reported instead of guessed.
