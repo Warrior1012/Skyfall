@@ -1,6 +1,7 @@
 """CLI entry point for Skyfall V2 desktop automation."""
 import sys
 import json
+import ctypes
 import uuid
 from pathlib import Path
 from config import DB_PATH, load_config
@@ -105,7 +106,17 @@ def _prompt_file_choice(matches, stop_check=None):
         print(f"Enter a number from 0 to {len(matches)}.")
 
 
+def _set_per_monitor_dpi_awareness():
+    """Request Per-Monitor V2 coordinates before UIA or DXcam initialization."""
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except Exception:
+        # Older Windows builds or an already-established awareness context may reject it.
+        pass
+
+
 def main():
+    _set_per_monitor_dpi_awareness()
     _configure_utf8_console()
 
     if sys.platform != "win32":
@@ -151,7 +162,7 @@ def main():
                 print("Stop requested. Any active loop will cancel; run a new command to continue or type exit.")
                 continue
             if action == "unknown":
-                print("I don't have a safe V1.1 tool for that instruction. Nothing was executed.")
+                print("I don't have a supported Skyfall V2.0-alpha tool for that instruction. Nothing was executed.")
                 continue
 
             task_id = str(uuid.uuid4())
@@ -374,6 +385,7 @@ def main():
                 _safe_db(db.log_security_event, code, "error", type(exc).__name__, task_id=task_id if task_created else None)
                 print(f"Task failed [{code}]: {exc}")
     finally:
+        desktop_automation.release_cameras()
         stop.cleanup()
 
 
