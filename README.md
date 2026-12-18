@@ -374,7 +374,7 @@ The test suite includes regression coverage for areas such as:
 - Application resolution and restricted application blocking.
 - Folder-name lookup, duplicate-folder selection, and cancellation.
 - Numbered file selection, invalid input, and cancellation.
-- V2 UIA observation, privacy-before-observation, browser URL fail-closed behavior, exact-name click ambiguity, and in-memory screen capture.
+- V2 UIA observation, privacy-before-observation, browser URL fail-closed/fallback behavior, monitor crop clamping, DXcam cleanup, InvokePattern/click fallback, and in-memory screen capture.
 
 **Important:** the presence of tests does not mean they have passed on every machine. Run the suite locally and check the GitHub Actions workflow for the exact commit you are using. Manual Windows testing is also required for real application launching and filesystem behavior.
 
@@ -401,11 +401,12 @@ V2.0-alpha is deliberately limited.
 
 **V2.0-alpha foundation implemented:**
 
-1. Windows UI Automation (UIA) active-window inspection with bounded control metadata.
-2. Privacy-gated screen capture using `dxcam`; frames remain in memory and are not saved.
-3. OpenCV frame comparison with changed-pixel ratio and mean difference.
-4. Exact-name UIA clicking for supported controls, with confirmation and post-click observation.
-5. Browser capture fails closed when the current URL cannot be identified for domain privacy checks.
+1. Windows UI Automation (UIA) active-window and selected-window inspection with bounded display metadata and full-tree target lookup.
+2. Per-Monitor V2 DPI-awareness request at startup.
+3. Cached `dxcam` capture selected by the target window's monitor, cropped to the window bounds, and released during shutdown.
+4. OpenCV frame comparison with changed-pixel ratio and mean difference.
+5. Exact-name UIA clicking prefers InvokePattern and uses `click_input()` only when the target window is foregrounded.
+6. Browser URL discovery supports known automation IDs plus a visible address/search Edit fallback; capture still fails closed when a URL cannot be confirmed.
 
 **Still to build:** visual AI interpretation, robust state-based verification, unfamiliar-site workflows, multi-step planning, real-time user steering, and broader recovery behavior.
 
