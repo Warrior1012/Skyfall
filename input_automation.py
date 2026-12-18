@@ -84,6 +84,8 @@ def press_keys(keys: str, safety_gate, *, target=None, stop_check=None):
         raise DesktopAutomationError("Keys must be a + separated combination such as CTRL+S.")
     if len(tokens) > 4 or any(token not in _ALLOWED_KEYS and len(token) != 1 for token in tokens):
         raise DesktopAutomationError("Unsupported key or key combination.")
+    if {"CTRL", "ALT", "DELETE"}.issubset(tokens):
+        raise DesktopAutomationError("CTRL+ALT+DELETE is a protected system sequence and is not permitted.")
     if len(set(tokens)) != len(tokens):
         raise DesktopAutomationError("Duplicate keys are not allowed.")
     _check(stop_check)
