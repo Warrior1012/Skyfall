@@ -134,3 +134,17 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
         }
     finally:
         del frame
+
+
+
+def expected_text_present(observation, expected_text):
+    """Check an explicit postcondition against OCR output without persisting the text."""
+    expected = " ".join(str(expected_text or "").casefold().split())
+    if not expected:
+        return False
+    lines = observation.get("ocr", {}).get("texts", [])
+    observed = " ".join(
+        " ".join(str(item.get("text", "")).casefold().split())
+        for item in lines
+    )
+    return expected in observed
