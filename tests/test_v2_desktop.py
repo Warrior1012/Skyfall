@@ -234,3 +234,16 @@ def test_inspect_target_app_applies_privacy_before_tree_read(monkeypatch):
     with pytest.raises(SafetyError):
         desktop_automation.observe_active_window(FakeSafety(), target="Online Bank")
     assert window._reads == 0
+
+
+def test_target_resolution_supports_exact_hwnd_selector(monkeypatch):
+    first = FakeWindow([], title="Document A")
+    second = FakeWindow([], title="Document B")
+    windows = [
+        (100, first, "Document A", "Code.exe", 111),
+        (200, second, "Document B", "Code.exe", 111),
+    ]
+    monkeypatch.setattr(desktop_automation, "_enumerate_windows", lambda: windows)
+    assert desktop_automation._resolve_window_target("hwnd:200")[0] is second
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="ambiguous"):
+        desktop_automation._resolve_window_target("Code")
