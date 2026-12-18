@@ -357,7 +357,7 @@ Notes:
 - Executable/script files are subject to explicit approval.
 - `click control <name> in <app> expect text <text>` adds an explicit OCR postcondition. It clicks one unique UIA control, then checks whether the expected text appeared on screen. The same `YES` confirmation authorizes the bounded post-action capture and OCR check.
 - Unknown instructions are rejected rather than executed as shell commands.
-- `analyze screen` and `analyze screen for <app>` require L2_CONFIRM (type `YES`). They use local RapidOCR/ONNX Runtime CPU; OCR text is shown in the CLI but is not stored in task details. The OCR model files are bundled in the installed package, so inference does not require a cloud service or runtime model download.
+- `analyze screen`, `analyze screen for <app>`, and `click control <name> in <app> expect text <text>` require L2_CONFIRM (type `YES`). They use local RapidOCR/ONNX Runtime CPU; OCR text is shown in the CLI but is not stored in task details. The OCR model files are bundled in the installed package, so inference does not require a cloud service or runtime model download.
 
 ---
 
@@ -394,7 +394,7 @@ V2.0-alpha is deliberately limited.
 - Terminal interface only; there is no graphical overlay or visual selection panel.
 - Universal window discovery and explicit app targeting are implemented, but UIA support is still limited to controls exposed by each application and clicking uniquely named supported controls. Some apps (especially Electron/custom-rendered apps) expose little or no useful UIA metadata.
 - Offline screen text perception is available through RapidOCR + ONNX Runtime CPU. It returns recognized text, confidence scores, desktop-coordinate boxes, and a combined UIA snapshot. It is not a general-purpose visual-language model: it does not infer arbitrary object meaning, identify every icon/button visually, or understand intent from pixels.
-- No autonomous Observe–Act–Verify planner or multi-step task execution yet.
+- No general autonomous multi-step Observe–Act–Verify planner yet. A bounded single-action flow is supported when the user supplies an expected OCR text postcondition.
 - The deterministic router supports a limited set of command patterns; arbitrary natural-language requests are not guaranteed to work.
 - Optional model-provider adapters exist, but the current CLI action flow is not a general LLM-driven desktop agent.
 - Opening an application or URL is not the same as verifying that the intended in-app task was completed.
@@ -414,8 +414,8 @@ V2.0-alpha is deliberately limited.
 4. OpenCV frame comparison with changed-pixel ratio and mean difference.
 5. Offline RapidOCR + ONNX Runtime CPU perception: recognized text, confidence, and desktop-coordinate bounding boxes, combined with UIA control metadata.
 6. `analyze screen [for <app>]` performs a privacy-gated, confirmation-gated capture and returns the OCR/UIA report without persisting screenshot pixels or OCR text.
-5. Exact-name UIA clicking prefers InvokePattern and uses `click_input()` only when the target window is foregrounded.
-6. Browser URL discovery supports known automation IDs plus a visible address/search Edit fallback; capture still fails closed when a URL cannot be confirmed.
+7. Exact-name UIA clicking prefers InvokePattern and uses `click_input()` only when the target window is foregrounded; post-click frame comparison supplements UIA change detection.
+8. Browser URL discovery supports known automation IDs plus a visible address/search Edit fallback; capture still fails closed when a URL cannot be confirmed.
 
 **Still to build:** a general visual-language model/object detector, autonomous multi-step planning, real-time user steering, and broader recovery behavior. The local unfamiliar-registration acceptance scenario is provided in `tests/PHASE2_MANUAL_ACCEPTANCE.md`. Expected-text clicking now supports a bounded Observe–Act–Verify cycle, but this is not yet a general multi-step planner.
 
