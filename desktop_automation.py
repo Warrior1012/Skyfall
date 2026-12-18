@@ -20,9 +20,16 @@ def _active_window():
     try:
         from pywinauto import Desktop
         import psutil
-        window = Desktop(backend="uia").get_active()
-        if window is None:
+        import win32gui
+
+        # pywinauto Desktop has no get_active() method. Ask Windows for the
+        # foreground HWND, then wrap that exact handle with the UIA backend.
+        hwnd = int(win32gui.GetForegroundWindow())
+        if hwnd <= 0:
             raise DesktopAutomationError("No active desktop window was found.")
+        window = Desktop(backend="uia").window(handle=hwnd).wrapper_object()
+        if window is None:
+            raise DesktopAutomationError("Could not wrap the active desktop window.")
         title = (window.window_text() or "").strip()
         pid = int(window.process_id())
         if pid <= 0:
