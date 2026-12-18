@@ -280,7 +280,7 @@ class SafetyGate:
             if match_type == "title_contains":
                 # Match complete words/phrases so "upi" does not match "Jupiter"
                 # or "Stupid", while retaining support for multi-word titles.
-                title_pattern = rf"(?<!\\w){re.escape(pattern)}(?!\\w)"
+                title_pattern = rf"(?<!\w){re.escape(pattern)}(?!\w)"
                 if re.search(title_pattern, title):
                     self._safe_log("E_PRIV_02", "info", f"Capture blocked by title_contains:{pattern}", task_id=task_id)
                     raise SafetyError("E_PRIV_02", "Capture blocked by privacy blocklist.")
