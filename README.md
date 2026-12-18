@@ -287,6 +287,8 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 ```powershell
 python -m pip install --upgrade pip
+# Remove the previous GUI OpenCV wheel before switching to the headless build.
+pip uninstall -y opencv-python opencv-contrib-python opencv-contrib-python-headless opencv-python-headless
 pip install -r requirements.txt
 pip install -r requirements-dev.txt
 ```
