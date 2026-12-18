@@ -1,6 +1,24 @@
-# Phase 2 manual acceptance test (Windows)
+# Phase 2 / V2 end-to-end acceptance (Windows)
 
 This is a local-only registration-form test. It uses fake data, does not create an account, and does not submit anything to the internet.
+
+## Recommended: run the complete acceptance suite together
+
+Open Notepad and any additional applications you want included in the cross-app run. From the repository root, run:
+
+```powershell
+.\tests\run_v2_acceptance.ps1 -AppTargets "notepad.exe,Code.exe"
+```
+
+Use only application process names that are installed and already open. The script starts a local HTTP server, opens the local registration fixture in your default browser, runs all unit/regression tests, and then runs the real Windows integration tests. Leave the fixture tab open until the script finishes. The expected browser action is harmless: it only changes local page text to `Preview ready. Nothing was submitted.`
+
+For a Notepad-only pass:
+
+```powershell
+.\tests\run_v2_acceptance.ps1
+```
+
+The one-command runner is the preferred final V2 check. The manual steps below remain available for diagnosing individual failures.
 
 ## 1. Update and install
 
@@ -8,12 +26,12 @@ From PowerShell:
 
 ```powershell
 cd "$HOME\Desktop\tanishq\coding\Skyfall-Latest"
+git switch main
 git pull origin main
 python -m pip install --upgrade pip
-# Remove the old GUI OpenCV wheel to avoid conflicting cv2 files.
-pip uninstall -y opencv-python opencv-contrib-python opencv-contrib-python-headless opencv-python-headless
-pip install -r requirements.txt
-pip install -r requirements-dev.txt
+python -m pip uninstall -y opencv-python opencv-contrib-python opencv-contrib-python-headless opencv-python-headless
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python -m pip check
 python -m pytest -q
 ```
 
@@ -22,7 +40,7 @@ python -m pytest -q
 Open a second PowerShell window in the repository root:
 
 ```powershell
-python -m http.server 8765 --directory tests/fixtures
+python -m http.server 8765 --bind 127.0.0.1 --directory tests/fixtures
 ```
 
 In Chrome, open:
@@ -56,16 +74,18 @@ Type `YES` when Skyfall requests confirmation for screen analysis or clicking.
 Expected result:
 - `analyze screen` reports OCR text with confidence and desktop-coordinate bounds, plus UIA controls when Chrome exposes them.
 - The click report includes UIA and best-effort screen-frame change detection, then checks the explicit expected OCR text postcondition.
-- The final analysis contains the text: `Preview ready. Nothing was submitted.`
+- The final analysis contains `Preview ready. Nothing was submitted.`
 - The local page remains open and no registration request is sent.
 
-If Chrome does not expose the button through UIA, this test should report that it could not find the exact control. Do not loosen the exact-name/ambiguity checks; inspect the returned UIA metadata and use the OCR coordinates as diagnostic evidence instead.
+If Chrome does not expose the button through UIA, this test should report that it could not find the exact control. Do not loosen exact-name/ambiguity checks; inspect the returned UIA metadata and use the OCR coordinates as diagnostic evidence instead.
 
 ## 4. Privacy and fail-closed checks
 
 - Open a sensitive app/window from the seeded privacy blocklist and confirm screen analysis is blocked before capture.
 - Open a browser new-tab page with no confirmed URL and confirm capture is refused.
 - Confirm `list windows` reports only aggregate skipped counts/reasons, not blocked window titles.
+- Confirm a visible UIA Edit control with password status true blocks capture before DXcam is initialized.
+- Confirm missing password-field metadata on an Edit control also blocks capture.
 - Confirm `PRIVATE` mode never contacts a cloud provider.
 
 ## 5. Cleanup
