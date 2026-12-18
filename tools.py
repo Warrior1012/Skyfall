@@ -1,4 +1,4 @@
-"""Safe Windows application and filesystem tools for Skydive-Lite V1.1."""
+"""Safe Windows application and filesystem tools for Skyfall V2."""
 from pathlib import Path
 import os
 import re
