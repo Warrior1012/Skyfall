@@ -73,7 +73,7 @@ When more than one folder has the requested name, Skyfall does not silently choo
 - Supports double-tap Escape as an additional stop gesture.
 - Long-running search loops receive cooperative stop checks.
 
-V2 adds generic top-level window discovery, target-based UIA inspection, app focusing, privacy-gated in-memory screen capture, frame comparison primitives, and confirmation-gated exact-name UIA clicking against a selected window. Target selection uses process name, window-title text, PID, or exact HWND. Arbitrary visual reasoning and autonomous multi-step planning are still not implemented.
+V2 adds generic top-level window discovery, target-based UIA inspection, app focusing, privacy-gated in-memory screen capture, local OCR text perception, frame comparison, and confirmation-gated exact-name UIA clicking against a selected window. Target selection uses process name, window-title text, PID, or exact HWND. General visual-language reasoning and autonomous multi-step planning are still not implemented.
 
 ---
 
@@ -333,6 +333,8 @@ search files for resume
 list windows
 inspect app Notepad
 focus app Chrome
+analyze screen
+analyze screen for Notepad
 capture screen for Chrome
 click control "Save" in "Visual Studio Code"
 
@@ -352,6 +354,7 @@ Notes:
 - Enter `0` to cancel either selection.
 - Executable/script files are subject to explicit approval.
 - Unknown instructions are rejected rather than executed as shell commands.
+- `analyze screen` and `analyze screen for <app>` require L2_CONFIRM (type `YES`). They use local RapidOCR/ONNX Runtime CPU; OCR text is shown in the CLI but is not stored in task details. The OCR model files are bundled in the installed package, so inference does not require a cloud service or runtime model download.
 
 ---
 
@@ -386,7 +389,7 @@ V2.0-alpha is deliberately limited.
 
 - Terminal interface only; there is no graphical overlay or visual selection panel.
 - Universal window discovery and explicit app targeting are implemented, but UIA support is still limited to controls exposed by each application and clicking uniquely named supported controls. Some apps (especially Electron/custom-rendered apps) expose little or no useful UIA metadata.
-- No general screenshot understanding or visual AI model is connected yet. Screen capture is still a raw in-memory frame, not AI visual analysis.
+- Offline screen text perception is available through RapidOCR + ONNX Runtime CPU. It returns recognized text, confidence scores, desktop-coordinate boxes, and a combined UIA snapshot. It is not a general-purpose visual-language model: it does not infer arbitrary object meaning, identify every icon/button visually, or understand intent from pixels.
 - No autonomous Observe–Act–Verify planner or multi-step task execution yet.
 - The deterministic router supports a limited set of command patterns; arbitrary natural-language requests are not guaranteed to work.
 - Optional model-provider adapters exist, but the current CLI action flow is not a general LLM-driven desktop agent.
@@ -405,10 +408,12 @@ V2.0-alpha is deliberately limited.
 2. Per-Monitor V2 DPI-awareness request at startup.
 3. Cached `dxcam` capture mapped from the Windows monitor device name to the exact DXGI adapter/output pair, cropped to the window bounds, and released during shutdown.
 4. OpenCV frame comparison with changed-pixel ratio and mean difference.
+5. Offline RapidOCR + ONNX Runtime CPU perception: recognized text, confidence, and desktop-coordinate bounding boxes, combined with UIA control metadata.
+6. `analyze screen [for <app>]` performs a privacy-gated, confirmation-gated capture and returns the OCR/UIA report without persisting screenshot pixels or OCR text.
 5. Exact-name UIA clicking prefers InvokePattern and uses `click_input()` only when the target window is foregrounded.
 6. Browser URL discovery supports known automation IDs plus a visible address/search Edit fallback; capture still fails closed when a URL cannot be confirmed.
 
-**Still to build:** visual AI interpretation, robust state-based verification, unfamiliar-site workflows, multi-step planning, real-time user steering, and broader recovery behavior.
+**Still to build:** a general visual-language model/object detector, robust cross-modal state verification, an automated unfamiliar-site registration test harness, autonomous multi-step planning, real-time user steering, and broader recovery behavior. Exact-name UIA clicking already performs a bounded pre/post UIA observation; this is not yet a general multi-step Observe–Act–Verify planner.
 
 The objective is not simply to click coordinates. Skyfall should inspect the current state, choose a grounded action, execute it, and verify the resulting state before continuing.
 
