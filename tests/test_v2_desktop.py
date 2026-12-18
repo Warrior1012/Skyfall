@@ -310,3 +310,16 @@ def test_click_input_fallback_refuses_background_window(monkeypatch):
     monkeypatch.setattr(desktop_automation, "_window_is_foreground", lambda _window: False)
     with pytest.raises(desktop_automation.DesktopAutomationError, match="not foregrounded"):
         desktop_automation.click_control_exact("Save", FakeSafety())
+
+
+
+def test_click_falls_back_when_invoke_pattern_raises(monkeypatch):
+    class BrokenInvokeControl(FakeControl):
+        def invoke(self):
+            raise RuntimeError("InvokePattern unavailable")
+    control = BrokenInvokeControl("Save")
+    window = FakeWindow([control])
+    patch_window(monkeypatch, window)
+    monkeypatch.setattr(desktop_automation, "_window_is_foreground", lambda _window: True)
+    desktop_automation.click_control_exact("Save", FakeSafety())
+    assert control._clicked is True
