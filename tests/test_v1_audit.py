@@ -395,3 +395,70 @@ def test_B14_open_app_and_config_env(monkeypatch):
          patch("os.startfile", create=True) as mock_start:
         tools.open_app("notepad")
         mock_start.assert_called_once_with(r"C:\Windows\System32\notepad.exe")
+
+
+# --- V1.1.1: broader safe app discovery and folder-name resolution ---
+@pytest.mark.parametrize("command", [
+    "open a folder tanishq",
+    "open the folder tanishq",
+    "open folder named tanishq",
+    "show a folder called tanishq",
+])
+def test_v111_router_understands_folder_phrasing(command):
+    route = route_instruction(command)
+    assert route == {
+        "action": "open_path",
+        "args": {"target": "tanishq", "expected_kind": "folder"},
+    }
+
+
+def test_v111_chrome_is_resolved_without_generic_allowlist():
+    with patch.object(tools, "_resolve_app_executable", return_value=r"C:\Program Files\Google\Chrome\Application\chrome.exe"), \\
+         patch("os.startfile", create=True) as mock_start:
+        result = tools.open_app("Chrome")
+    assert result == "Opened chrome."
+    mock_start.assert_called_once_with(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+
+
+def test_v111_generic_installed_app_can_resolve_from_start_menu():
+    shortcut = r"C:\Users\tester\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Example Editor.lnk"
+    with patch.object(tools, "_find_start_menu_shortcut", return_value=shortcut), \\
+         patch("shutil.which", return_value=None), \\
+         patch("os.startfile", create=True) as mock_start:
+        result = tools.open_app("Example Editor")
+    assert result == "Opened example editor."
+    mock_start.assert_called_once_with(shortcut)
+
+
+@pytest.mark.parametrize("name", [
+    "cmd", "powershell", "pwsh", "windows terminal", "regedit", "diskpart", "wscript",
+])
+def test_v111_restricted_system_apps_remain_blocked(name):
+    with patch("os.startfile", create=True) as mock_start:
+        with pytest.raises(SafetyError) as exc:
+            tools.open_app(name)
+    assert exc.value.code == "E_SAFE_04"
+    mock_start.assert_not_called()
+
+
+def test_v111_open_folder_by_unique_name(tmp_path):
+    folder = tmp_path / "tanishq"
+    folder.mkdir()
+    with patch("os.startfile", create=True) as mock_start:
+        result = tools.open_path("tanishq", expected_kind="folder", search_roots=[tmp_path])
+    assert result == f"Opened: {folder.resolve()}"
+    mock_start.assert_called_once_with(str(folder.resolve()))
+
+
+def test_v111_open_folder_name_reports_ambiguity(tmp_path):
+    first = tmp_path / "Desktop" / "tanishq"
+    second = tmp_path / "Documents" / "tanishq"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    with patch("os.startfile", create=True) as mock_start:
+        with pytest.raises(tools.ToolError, match="More than one folder"):
+            tools.open_path(
+                "tanishq", expected_kind="folder",
+                search_roots=[tmp_path / "Desktop", tmp_path / "Documents"],
+            )
+    mock_start.assert_not_called()
