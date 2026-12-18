@@ -93,10 +93,7 @@ def _fingerprint(records):
     stable = [(r["name"], r["control_type"], r["automation_id"], r["enabled"], r["visible"]) for r in records]
     return hashlib.sha256(repr(stable).encode("utf-8")).hexdigest()
 
-def observe_active_window(safety_gate, *, max_elements: int = 80, stop_check=None):
-    """Return a bounded UIA snapshot. Sensitive contexts are rejected before tree traversal."""
-    _stop(stop_check)
-    window, context = _context(safety_gate)
+def _observe_window(window, context, *, max_elements: int = 80, stop_check=None):
     records = []
     try:
         for index, control in enumerate(window.descendants()):
@@ -113,13 +110,20 @@ def observe_active_window(safety_gate, *, max_elements: int = 80, stop_check=Non
         raise DesktopAutomationError(f"UI Automation tree could not be read ({type(exc).__name__}).") from exc
     return {"window": context, "elements": records, "element_count": len(records), "fingerprint": _fingerprint(records)}
 
+def observe_active_window(safety_gate, *, max_elements: int = 80, stop_check=None):
+    """Return a bounded UIA snapshot. Sensitive contexts are rejected before tree traversal."""
+    _stop(stop_check)
+    window, context = _context(safety_gate)
+    return _observe_window(window, context, max_elements=max_elements, stop_check=stop_check)
+
 def click_control_exact(name: str, safety_gate, *, control_type: str = "", stop_check=None):
-    """Click one uniquely named, visible, enabled UIA control and re-observe the window."""
+    """Click one uniquely named, visible, enabled UIA control and re-observe the same process."""
     wanted = (name or "").strip()
     if not wanted:
         raise DesktopAutomationError("Control name cannot be empty.")
-    before = observe_active_window(safety_gate, stop_check=stop_check)
-    window, _context_data = _context(safety_gate)
+    _stop(stop_check)
+    window, context = _context(safety_gate)
+    before = _observe_window(window, context, stop_check=stop_check)
     matches = []
     for control in window.descendants():
         _stop(stop_check)
@@ -143,7 +147,10 @@ def click_control_exact(name: str, safety_gate, *, control_type: str = "", stop_
     except Exception as exc:
         raise DesktopAutomationError(f"UI Automation click failed ({type(exc).__name__}).") from exc
     _stop(stop_check)
-    after = observe_active_window(safety_gate, stop_check=stop_check)
+    after_window, after_context = _context(safety_gate)
+    if after_context["process_id"] != context["process_id"]:
+        raise DesktopAutomationError("The active application changed after the click; post-action verification was skipped.")
+    after = _observe_window(after_window, after_context, stop_check=stop_check)
     changed = before["fingerprint"] != after["fingerprint"]
     return {
         "control_name": wanted,
