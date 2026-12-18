@@ -342,3 +342,35 @@ def test_browser_url_falls_back_to_visible_address_edit_control():
             return self._value
     window = FakeWindow([AddressEdit("example.com/path")])
     assert desktop_automation._browser_url(window, "chrome.exe") == "https://example.com/path"
+
+
+def test_list_windows_reports_privacy_skips_without_leaking_blocked_window(monkeypatch):
+    blocked = FakeWindow([], title="Online Bank - Private Account")
+    allowed = FakeWindow([], title="Notepad")
+    monkeypatch.setattr(
+        desktop_automation, "_enumerate_windows",
+        lambda: [
+            (1, blocked, blocked._title, "browser.exe", 111),
+            (2, allowed, allowed._title, "notepad.exe", 222),
+        ],
+    )
+    result = desktop_automation.list_windows(FakeSafety())
+    assert result["window_count"] == 1
+    assert result["skipped_count"] == 1
+    assert result["skipped_by_reason"]["privacy_blocked"] == 1
+    assert result["skipped_by_reason"]["browser_url_unconfirmed"] == 0
+    assert result["windows"][0]["title"] == "Notepad"
+    assert "Online Bank" not in str(result["skipped_by_reason"])
+
+
+def test_list_windows_reports_unconfirmed_browser_url(monkeypatch):
+    browser = FakeWindow([], title="New Tab")
+    monkeypatch.setattr(
+        desktop_automation, "_enumerate_windows",
+        lambda: [(3, browser, browser._title, "chrome.exe", 333)],
+    )
+    result = desktop_automation.list_windows(FakeSafety())
+    assert result["windows"] == []
+    assert result["window_count"] == 0
+    assert result["skipped_count"] == 1
+    assert result["skipped_by_reason"]["browser_url_unconfirmed"] == 1
