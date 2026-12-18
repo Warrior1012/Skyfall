@@ -23,6 +23,11 @@ def route_instruction(text: str):
     match = re.match(r"^focus\s+app\s+(.+)$", raw, flags=re.IGNORECASE)
     if match:
         return {"action": "focus_app", "args": {"app": _strip_quotes(match.group(1))}}
+    match = re.match(r"^analyze\s+screen\s+for\s+(.+)$", raw, flags=re.IGNORECASE)
+    if match:
+        return {"action": "analyze_screen_for_app", "args": {"app": _strip_quotes(match.group(1))}}
+    if low in {"analyze screen", "read screen", "understand screen"}:
+        return {"action": "analyze_screen", "args": {}}
     match = re.match(r"^capture\s+screen\s+for\s+(.+)$", raw, flags=re.IGNORECASE)
     if match:
         return {"action": "capture_screen_for_app", "args": {"app": _strip_quotes(match.group(1))}}
