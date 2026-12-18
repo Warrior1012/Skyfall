@@ -1,38 +1,72 @@
-"""Allow-listed Windows tools for Skydive-Lite V1.1. No arbitrary shell execution."""
-from difflib import get_close_matches
-import os
+"""Safe Windows application and filesystem tools for Skydive-Lite V1.1."""
 from pathlib import Path
+import os
+import re
 import shutil
 from urllib.parse import urlparse
 import webbrowser
+
 from safety import SafetyError, has_executable_extension, is_unc_or_device_path
 
 KNOWN_APPS = {
-    "notepad": "notepad.exe",
-    "calculator": "calc.exe",
-    "paint": "mspaint.exe",
-    "file explorer": "explorer.exe",
-    "explorer": "explorer.exe",
-    "task manager": "taskmgr.exe",
+    "notepad": "notepad.exe", "calculator": "calc.exe", "paint": "mspaint.exe",
+    "file explorer": "explorer.exe", "explorer": "explorer.exe", "task manager": "taskmgr.exe",
+    "chrome": "chrome.exe", "google chrome": "chrome.exe",
+    "microsoft edge": "msedge.exe", "edge": "msedge.exe", "firefox": "firefox.exe",
+    "vs code": "code.exe", "vscode": "code.exe", "visual studio code": "code.exe",
+    "discord": "Discord.exe", "spotify": "Spotify.exe", "blender": "blender.exe",
 }
-
-SKIP_DIRS = frozenset({
-    ".git", "node_modules", ".venv", "venv", "__pycache__",
-    "$recycle.bin", "system volume information",
+RESTRICTED_APPS = frozenset({
+    "cmd", "command prompt", "cmd.exe", "powershell", "powershell ise", "pwsh",
+    "windows terminal", "terminal", "registry editor", "regedit", "regedit.exe",
+    "diskpart", "disk management", "computer management", "wscript", "cscript",
+    "mshta", "rundll32", "regsvr32", "schtasks", "taskkill", "shutdown", "bcdedit", "wmic",
 })
+SKIP_DIRS = frozenset({
+    ".git", "node_modules", ".venv", "venv", "__pycache__", "$recycle.bin",
+    "system volume information", "appdata", "windows", "program files", "program files (x86)",
+})
+APP_INSTALL_PATHS = {
+    "chrome.exe": (
+        ("PROGRAMFILES", "Google", "Chrome", "Application", "chrome.exe"),
+        ("PROGRAMFILES(X86)", "Google", "Chrome", "Application", "chrome.exe"),
+        ("LOCALAPPDATA", "Google", "Chrome", "Application", "chrome.exe"),
+    ),
+    "msedge.exe": (
+        ("PROGRAMFILES(X86)", "Microsoft", "Edge", "Application", "msedge.exe"),
+        ("PROGRAMFILES", "Microsoft", "Edge", "Application", "msedge.exe"),
+    ),
+    "firefox.exe": (
+        ("PROGRAMFILES", "Mozilla Firefox", "firefox.exe"),
+        ("PROGRAMFILES(X86)", "Mozilla Firefox", "firefox.exe"),
+    ),
+    "code.exe": (
+        ("LOCALAPPDATA", "Programs", "Microsoft VS Code", "Code.exe"),
+        ("PROGRAMFILES", "Microsoft VS Code", "Code.exe"),
+    ),
+    "discord.exe": (("LOCALAPPDATA", "Discord", "Update.exe"),),
+    "spotify.exe": (
+        ("LOCALAPPDATA", "Microsoft", "WindowsApps", "Spotify.exe"),
+        ("PROGRAMFILES", "Spotify", "Spotify.exe"),
+    ),
+    "blender.exe": (("PROGRAMFILES", "Blender Foundation", "Blender", "blender.exe"),),
+}
 
 
 class ToolError(RuntimeError):
     pass
 
 
+def _normalize_name(value: str) -> str:
+    cleaned = (value or "").strip().strip('"').strip("'").casefold()
+    if cleaned.endswith(".exe"):
+        cleaned = cleaned[:-4]
+    return re.sub(r"\\s+", " ", cleaned)
+
+
 def _resolve_system_app(exe_name: str) -> str:
     sys_root = os.environ.get("SystemRoot") or r"C:\Windows"
-    candidates = [
-        Path(sys_root) / "System32" / exe_name,
-        Path(sys_root) / exe_name,
-    ]
-    for candidate in candidates:
+    for candidate in (Path(sys_root) / "System32" / exe_name, Path(sys_root) / exe_name):
         if candidate.is_file():
             return str(candidate)
     resolved = shutil.which(exe_name)
@@ -41,31 +75,139 @@ def _resolve_system_app(exe_name: str) -> str:
     raise ToolError(f"Could not locate {exe_name} in System32 or PATH.")
 
 
+def _start_menu_roots():
+    roots = []
+    for variable in ("PROGRAMDATA", "APPDATA"):
+        base = os.environ.get(variable)
+        if base:
+            roots.append(Path(base) / "Microsoft" / "Windows" / "Start Menu" / "Programs")
+    return roots
+
+
+def _find_start_menu_shortcut(app_name: str):
+    wanted = _normalize_name(app_name)
+    for root in _start_menu_roots():
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
+            depth = len(Path(dirpath).relative_to(root).parts)
+            if depth >= 5:
+                dirnames[:] = []
+            else:
+                dirnames[:] = [d for d in dirnames if d.casefold() not in SKIP_DIRS]
+            for filename in filenames:
+                if Path(filename).suffix.casefold() == ".lnk" and _normalize_name(Path(filename).stem) == wanted:
+                    return str(Path(dirpath) / filename)
+    return None
+
+
+def _resolve_app_executable(app_name: str) -> str:
+    key = _normalize_name(app_name)
+    exe_name = KNOWN_APPS.get(key)
+    if not exe_name:
+        if not key or any(ch in key for ch in r"\\/:") or any(ch in key for ch in "&|<>"):
+            raise ToolError("Enter an application name, not a command or executable path.")
+        exe_name = key if key.endswith(".exe") else f"{key}.exe"
+
+    if exe_name.casefold() in {"notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe"}:
+        return _resolve_system_app(exe_name)
+
+    for env_parts in APP_INSTALL_PATHS.get(exe_name.casefold(), ()):
+        base = os.environ.get(env_parts[0])
+        if base:
+            candidate = Path(base).joinpath(*env_parts[1:])
+            if candidate.is_file():
+                return str(candidate)
+
+    found = shutil.which(exe_name)
+    if found and Path(found).suffix.casefold() == ".exe":
+        return str(Path(found).resolve())
+
+    shortcut = _find_start_menu_shortcut(app_name)
+    if shortcut:
+        return shortcut
+    raise ToolError(
+        f"Couldn't find an installed application named '{app_name}'. "
+        "Try its exact Start Menu name or executable name."
+    )
+
+
 def open_app(name: str) -> str:
-    key = (name or "").strip().casefold()
-    if key not in KNOWN_APPS:
-        matches = get_close_matches(key, KNOWN_APPS.keys(), n=3, cutoff=0.55)
-        hint = f" Known apps: {', '.join(matches)}." if matches else ""
-        raise ToolError("App is not in the V1 allow-list." + hint)
-    exe_path = _resolve_system_app(KNOWN_APPS[key])
-    os.startfile(exe_path)
+    key = _normalize_name(name)
+    if not key:
+        raise ToolError("Application name cannot be empty.")
+    if key in RESTRICTED_APPS:
+        raise SafetyError("E_SAFE_04", "This system/command application is restricted in V1.")
+    resolved = _resolve_app_executable(name)
+    os.startfile(resolved)
     return f"Opened {key}."
 
 
-def open_path(target: str, expected_kind: str = None, allow_executable: bool = False) -> str:
-    raw = (target or "").strip()
+def _find_named_folders(name: str, roots=None, max_depth: int = 6, max_matches: int = 10):
+    wanted = (name or "").strip().strip('"').strip("'").casefold()
+    if not wanted:
+        return []
+    if roots is None:
+        roots = [Path.home(), Path.cwd()]
+
+    unique_roots, seen_roots = [], set()
+    for root in roots:
+        try:
+            resolved = Path(root).expanduser().resolve()
+        except (OSError, RuntimeError):
+            continue
+        marker = str(resolved).casefold()
+        if resolved.is_dir() and marker not in seen_roots:
+            unique_roots.append(resolved)
+            seen_roots.add(marker)
+
+    matches, seen_matches = [], set()
+
+    def _ignore_os_error(_err):
+        return None
+
+    for root in unique_roots:
+        for dirpath, dirnames, _filenames in os.walk(
+            root, topdown=True, onerror=_ignore_os_error, followlinks=False
+        ):
+            current = Path(dirpath)
+            depth = len(current.relative_to(root).parts)
+            if depth >= max_depth:
+                dirnames[:] = []
+            else:
+                dirnames[:] = [d for d in dirnames if d.casefold() not in SKIP_DIRS]
+            for dirname in dirnames:
+                if dirname.casefold() == wanted:
+                    candidate = str(current / dirname)
+                    marker = candidate.casefold()
+                    if marker not in seen_matches:
+                        matches.append(candidate)
+                        seen_matches.add(marker)
+                        if len(matches) >= max_matches:
+                            return matches
+    return matches
+
+
+def open_path(target: str, expected_kind: str = None, allow_executable: bool = False, search_roots=None) -> str:
+    raw = (target or "").strip().strip('"').strip("'")
     if not raw:
         raise ToolError("Path cannot be empty.")
-
-    # Check UNC / device paths BEFORE exists()/resolve() to prevent SMB/NTLM leaks.
     if is_unc_or_device_path(raw):
         raise SafetyError("E_SEC_03", "UNC and device paths are blocked.")
-
     if has_executable_extension(raw) and not allow_executable:
         raise SafetyError("E_SAFE_03", "Executable or script files require explicit L3 approval.")
 
     path = Path(raw).expanduser()
-    if not path.exists():
+    if not path.exists() and expected_kind == "folder" and not any(sep in raw for sep in ("/", "\\")):
+        matches = _find_named_folders(raw, roots=search_roots)
+        if len(matches) == 1:
+            path = Path(matches[0])
+        elif len(matches) > 1:
+            choices = "\\n".join(f"  - {item}" for item in matches[:5])
+            raise ToolError(f"More than one folder named '{raw}' was found. Use its full path:\\n{choices}")
+        else:
+            raise ToolError(f"No folder named '{raw}' was found in your user profile or current folder.")
+    elif not path.exists():
         raise ToolError("That file or folder does not exist.")
 
     resolved = path.resolve()
@@ -74,12 +216,10 @@ def open_path(target: str, expected_kind: str = None, allow_executable: bool = F
         raise SafetyError("E_SEC_03", "Resolved target points to a blocked UNC/device path.")
     if has_executable_extension(resolved_str) and not allow_executable:
         raise SafetyError("E_SAFE_03", "Resolved target is an executable/script requiring explicit L3 approval.")
-
     if expected_kind == "folder" and not resolved.is_dir():
         raise ToolError("Target exists, but it is not a folder.")
     if expected_kind == "file" and not resolved.is_file():
         raise ToolError("Target exists, but it is not a file.")
-
     os.startfile(resolved_str)
     return f"Opened: {resolved}"
 
@@ -106,12 +246,9 @@ def search_files(target: str, roots=None, limit: int = 30, stop_check=None):
         raise ToolError("Search query cannot be empty.")
     capped_limit = max(1, min(int(limit), 100))
     roots = roots if roots is not None else [
-        Path.home() / "Desktop",
-        Path.home() / "Documents",
-        Path.home() / "Downloads",
+        Path.home() / "Desktop", Path.home() / "Documents", Path.home() / "Downloads",
     ]
-    results = []
-    seen_count = 0
+    results, seen_count = [], 0
 
     def _ignore_os_error(_err):
         return None
@@ -123,16 +260,12 @@ def search_files(target: str, roots=None, limit: int = 30, stop_check=None):
                 continue
         except (PermissionError, OSError):
             continue
-
         for dirpath, dirnames, filenames in os.walk(
             root_path, topdown=True, onerror=_ignore_os_error, followlinks=False
         ):
             if stop_check:
                 stop_check()
-            dirnames[:] = [
-                d for d in dirnames if d.casefold() not in SKIP_DIRS
-            ]
-            # Match folder names too (mirrors previous rglob behavior safely).
+            dirnames[:] = [d for d in dirnames if d.casefold() not in SKIP_DIRS]
             for dname in dirnames:
                 seen_count += 1
                 if stop_check and seen_count % 100 == 0:
