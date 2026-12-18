@@ -34,6 +34,7 @@ ACTION_LAYER = {
     "press_keys": "INPUT",
     "scroll": "INPUT",
     "click_point": "INPUT",
+    "click_ocr_text": "VISUAL_INPUT",
 }
 
 
@@ -144,7 +145,7 @@ def main():
 
     print(f"\nSkyfall V2.0-alpha | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
-    print("Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | capture screen | click control <exact name> | type text "..." in <app> | press keys CTRL+S in <app> | scroll down 3 in <app> | click point x,y in <app> | open app/folder/file/URL | search files | stop | exit")
+    print("Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | capture screen | click control <exact name> | type text "..." in <app> | press keys CTRL+S in <app> | scroll down 3 in <app> | click point x,y in <app> | click text "..." in <app> | open app/folder/file/URL | search files | stop | exit")
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
@@ -351,6 +352,14 @@ def main():
                     result = f"Scrolled {input_result['direction']} {input_result['amount']} steps in {input_result['window']['title']}."
                     verification = "not_checked"
                     details = {"direction": input_result["direction"], "amount": input_result["amount"], "verification": input_result["verification"]}
+                elif action == "click_ocr_text":
+                    input_result = input_automation.click_ocr_text(
+                        route["args"]["text"], safety, target=route["args"]["app"],
+                        stop_check=stop.check,
+                    )
+                    result = f"Clicked the unique OCR match {input_result['matched_text']!r} in {input_result['window']['title']}."
+                    verification = "not_checked"
+                    details = {"matched_text": input_result["matched_text"], "ocr_confidence": input_result["ocr_confidence"], "verification": input_result["verification"]}
                 elif action == "click_point":
                     input_result = input_automation.click_point(
                         route["args"]["x"], route["args"]["y"], safety,
