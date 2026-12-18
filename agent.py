@@ -1,4 +1,4 @@
-"""CLI entry point for Skydive-Lite V1.1 (Safe Core)."""
+"""CLI entry point for Skydive-Lite V1.1.1 (Safe Core)."""
 import sys
 import uuid
 from config import DB_PATH, load_config
@@ -60,14 +60,14 @@ def main():
     stop = StopController()
     hotkey_ok = stop.start_global_hotkey(enable_esc_double_tap=True)
 
-    print(f"\nSkydive-Lite V1.1 | {safety.privacy_mode.value} MODE")
+    print(f"\nSkydive-Lite V1.1.1 | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
     print("Commands: open Notepad/Chrome/VS Code | open a folder <name> or open folder <path> | open file <path> | open https://... | search files for <name> | stop | exit")
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
         print(f"Global hotkey unavailable ({stop.hotkey_error}); use the stop command or Ctrl+C.")
-    print("V1.1 has no screen capture, no visual AI and no automatic cloud fallback.\n")
+    print("V1.1.1 has no screen capture, no visual AI and no automatic cloud fallback.\n")
 
     try:
         while True:
