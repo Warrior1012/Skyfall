@@ -37,6 +37,7 @@ ACTION_LAYER = {
     "click_ocr_text": "VISUAL_INPUT",
     "detect_visual_controls": "VISUAL_AI",
     "detect_visual_controls_for_app": "VISUAL_AI",
+    "voice_input": "VOICE_LOCAL",
 }
 
 
@@ -169,6 +170,31 @@ def main():
 
             route = route_instruction(instruction)
             action = route["action"]
+            if action == "voice_input":
+                voice_confirmation = _prompt_confirmation(
+                    PermissionLevel.L2_CONFIRM, "voice_input", "local microphone"
+                )
+                try:
+                    safety.authorize_action(
+                        "voice_input", instruction="explicit local voice capture",
+                        confirmation=voice_confirmation, target="local microphone",
+                    )
+                    from voice_input import listen_and_transcribe, VoiceInputError
+                    spoken_instruction = listen_and_transcribe(stop_check=stop.check)
+                except (SafetyError, VoiceInputError) as exc:
+                    print(f"Voice input failed: {exc}")
+                    continue
+                print(f"Heard: {spoken_instruction}")
+                instruction = spoken_instruction
+                route = route_instruction(instruction)
+                action = route["action"]
+                if action in {"unknown", "voice_input"}:
+                    print("The spoken instruction is not a supported Skyfall command. Nothing was executed.")
+                    continue
+                if action == "stop":
+                    stop.request_stop()
+                    print("Stop requested.")
+                    continue
             if action == "stop":
                 stop.request_stop()
                 print("Stop requested. Any active loop will cancel; run a new command to continue or type exit.")
