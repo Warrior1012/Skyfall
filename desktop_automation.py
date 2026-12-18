@@ -199,27 +199,87 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     }
 
 
+def _monitor_for_window(hwnd):
+    """Return monitor bounds and its display-enumeration ordinal for DXcam output selection."""
+    import win32api
+    import win32con
+    import win32gui
+    monitor = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
+    info = win32api.GetMonitorInfo(monitor)
+    monitors = []
+    win32gui.EnumDisplayMonitors(None, None, lambda hmon, _hdc, _rect, _data: monitors.append(hmon))
+    try:
+        output_idx = monitors.index(monitor)
+    except ValueError as exc:
+        raise DesktopAutomationError("Could not map the target window monitor to a capture output.") from exc
+    left, top, right, bottom = info["Monitor"]
+    return output_idx, (int(left), int(top), int(right), int(bottom))
+
+
+def _get_camera(device_idx, output_idx):
+    key = (int(device_idx), int(output_idx))
+    with _CAMERA_LOCK:
+        camera = _CAMERA_CACHE.get(key)
+        if camera is None:
+            import dxcam
+            camera = dxcam.create(device_idx=key[0], output_idx=key[1], output_color="BGR")
+            if camera is None:
+                raise DesktopAutomationError("dxcam could not initialize the selected monitor.")
+            _CAMERA_CACHE[key] = camera
+        return camera
+
+
+def release_cameras():
+    """Release all cached DXcam instances; safe to call more than once."""
+    with _CAMERA_LOCK:
+        cameras = list(_CAMERA_CACHE.values())
+        _CAMERA_CACHE.clear()
+    for camera in cameras:
+        try:
+            camera.release()
+        except Exception:
+            pass
+
+
+def _crop_to_window(frame, window_bounds, monitor_bounds):
+    """Crop physical desktop coordinates to the target window, clamped to monitor/frame."""
+    import numpy as np
+    ml, mt, mr, mb = monitor_bounds
+    wl, wt, wr, wb = window_bounds
+    left = max(0, min(int(max(ml, wl) - ml), frame.shape[1]))
+    top = max(0, min(int(max(mt, wt) - mt), frame.shape[0]))
+    right = max(left, min(int(min(mr, wr) - ml), frame.shape[1]))
+    bottom = max(top, min(int(min(mb, wb) - mt), frame.shape[0]))
+    if right <= left or bottom <= top:
+        raise DesktopAutomationError("Target window does not intersect the captured monitor frame.")
+    return np.ascontiguousarray(frame[top:bottom, left:right])
+
+
 def capture_screen(safety_gate, *, target=None, stop_check=None):
-    """Capture one in-memory frame only after privacy checks; never writes image data to disk."""
+    """Capture and crop the selected window from its containing monitor; frame remains in memory."""
     _stop(stop_check)
     if target:
         focus_target_window(target, safety_gate, stop_check=stop_check)
-    _window, context = _context(safety_gate, target=target)
+    window, context = _context(safety_gate, target=target)
     _stop(stop_check)
     try:
-        import dxcam
-        camera = dxcam.create(output_color="BGR")
-        if camera is None:
-            raise DesktopAutomationError("dxcam could not initialize a screen capture device.")
+        import win32gui
+        hwnd = int(context.get("hwnd") or window.handle())
+        output_idx, monitor_bounds = _monitor_for_window(hwnd)
+        window_bounds = win32gui.GetWindowRect(hwnd)
+        camera = _get_camera(0, output_idx)
         frame = camera.grab()
         if frame is None:
             raise DesktopAutomationError("No screen frame was returned by dxcam.")
-        height, width = frame.shape[:2]
-        return frame, {"window": context, "width": int(width), "height": int(height), "stored": False}
+        cropped = _crop_to_window(frame, window_bounds, monitor_bounds)
+        height, width = cropped.shape[:2]
+        return cropped, {"window": context, "width": int(width), "height": int(height),
+                         "stored": False, "monitor_output_idx": output_idx, "cropped": True}
     except DesktopAutomationError:
         raise
     except Exception as exc:
         raise DesktopAutomationError(f"Screen capture failed ({type(exc).__name__}).") from exc
+
 
 def compare_frames(previous, current, *, pixel_threshold: int = 24):
     """Compare two in-memory BGR frames and report the changed-pixel ratio."""
