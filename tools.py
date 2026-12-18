@@ -155,7 +155,7 @@ def open_app(name: str) -> str:
     return f"Opened {key}."
 
 
-def _find_named_folders(name: str, roots=None, max_depth: int = 6, max_matches: int = 10):
+def _find_named_folders(name: str, roots=None, max_depth: int = 6, max_matches: int = 10, stop_check=None, max_dirs: int = 20000):
     wanted = (name or "").strip().strip('"').strip("'").casefold()
     if not wanted:
         return []
@@ -178,10 +178,16 @@ def _find_named_folders(name: str, roots=None, max_depth: int = 6, max_matches: 
     def _ignore_os_error(_err):
         return None
 
+    visited_dirs = 0
     for root in unique_roots:
         for dirpath, dirnames, _filenames in os.walk(
             root, topdown=True, onerror=_ignore_os_error, followlinks=False
         ):
+            if stop_check:
+                stop_check()
+            visited_dirs += 1
+            if visited_dirs > max_dirs:
+                raise ToolError("Folder search reached its safety limit. Use the full folder path.")
             current = Path(dirpath)
             depth = len(current.relative_to(root).parts)
             if depth >= max_depth:
@@ -200,7 +206,7 @@ def _find_named_folders(name: str, roots=None, max_depth: int = 6, max_matches: 
     return matches
 
 
-def open_path(target: str, expected_kind: str = None, allow_executable: bool = False, search_roots=None) -> str:
+def open_path(target: str, expected_kind: str = None, allow_executable: bool = False, search_roots=None, stop_check=None) -> str:
     raw = (target or "").strip().strip('"').strip("'")
     if not raw:
         raise ToolError("Path cannot be empty.")
@@ -211,7 +217,7 @@ def open_path(target: str, expected_kind: str = None, allow_executable: bool = F
 
     path = Path(raw).expanduser()
     if not path.exists() and expected_kind == "folder" and not any(sep in raw for sep in ("/", "\\")):
-        matches = _find_named_folders(raw, roots=search_roots)
+        matches = _find_named_folders(raw, roots=search_roots, stop_check=stop_check)
         if len(matches) == 1:
             path = Path(matches[0])
         elif len(matches) > 1:
