@@ -58,6 +58,9 @@ class FakeWindow:
     def process_id(self):
         return 1234
 
+    def handle(self):
+        return 5678
+
 
 def patch_window(monkeypatch, window, process="notepad.exe"):
     monkeypatch.setattr(
@@ -97,7 +100,7 @@ def test_v2_exact_click_observes_before_and_after(monkeypatch):
     window = FakeWindow([control], title="YouTube")
     patch_window(monkeypatch, window)
     result = desktop_automation.click_control_exact("Subscribe", FakeSafety())
-    assert control._clicked is True
+    assert control._invoked is True
     assert result["control_name"] == "Subscribe"
     assert "verified" in result
     assert window._reads >= 3
@@ -118,18 +121,21 @@ def test_v2_browser_capture_fails_closed_when_url_cannot_be_read(monkeypatch):
 
 
 def test_v2_capture_never_writes_a_screenshot(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
     window = FakeWindow([], title="Notepad")
     patch_window(monkeypatch, window)
-    fake_frame = MagicMock()
-    fake_frame.shape = (720, 1280, 3)
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     fake_camera = MagicMock()
-    fake_camera.grab.return_value = fake_frame
-    fake_dxcam = MagicMock()
-    fake_dxcam.create.return_value = fake_camera
-    monkeypatch.setitem(sys.modules, "dxcam", fake_dxcam)
-    frame, metadata = desktop_automation.capture_screen(FakeSafety())
-    assert frame is fake_frame
+    fake_camera.grab.return_value = frame
+    monkeypatch.setattr(desktop_automation, "_monitor_for_window", lambda _hwnd: (0, (0, 0, 1280, 720)))
+    monkeypatch.setattr(desktop_automation, "_get_camera", lambda _device, _output: fake_camera)
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(GetWindowRect=lambda _hwnd: (0, 0, 1280, 720)))
+    desktop_automation._CAMERA_CACHE.clear()
+    captured, metadata = desktop_automation.capture_screen(FakeSafety())
+    assert captured.shape == (720, 1280, 3)
     assert metadata["stored"] is False
+    assert metadata["cropped"] is True
     fake_camera.grab.assert_called_once_with()
 
 
