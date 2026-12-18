@@ -406,12 +406,17 @@ def main():
                     raise tools.ToolError("Unsupported action.")
 
                 stop.check()
+                step_status = "failed" if verification == "failed" else "ok"
+                task_status = "failed" if verification == "failed" else "completed"
                 _safe_db(
                     db.log_step,
                     task_id, 1, action, layer, level.value, verification,
-                    status="ok", details=details,
+                    status=step_status, details=details,
                 )
-                _safe_db(db.update_task, task_id, "completed", checkpoint={"completed_action": action})
+                _safe_db(
+                    db.update_task, task_id, task_status,
+                    checkpoint={"completed_action": action},
+                )
                 print(result)
             except tools.SelectionCancelled as exc:
                 if task_created:
