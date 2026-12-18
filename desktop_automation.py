@@ -1,0 +1,189 @@
+"""Privacy-gated Windows desktop observation and UI Automation primitives for Skyfall V2."""
+from __future__ import annotations
+import hashlib
+import os
+from urllib.parse import urlparse
+
+BROWSER_PROCESSES = frozenset({"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"})
+BROWSER_ADDRESS_IDS = ("omnibox", "addressEditBox", "urlbar-input")
+CLICKABLE_CONTROL_TYPES = frozenset({"Button", "Hyperlink", "TabItem", "MenuItem", "CheckBox", "RadioButton"})
+
+class DesktopAutomationError(RuntimeError):
+    """Raised when a desktop observation or UIA action cannot be completed."""
+
+def _require_windows():
+    if os.name != "nt":
+        raise DesktopAutomationError("Skyfall V2 desktop automation requires Windows 10/11.")
+
+def _active_window():
+    _require_windows()
+    try:
+        from pywinauto import Desktop
+        import psutil
+        window = Desktop(backend="uia").get_active()
+        if window is None:
+            raise DesktopAutomationError("No active desktop window was found.")
+        title = (window.window_text() or "").strip()
+        pid = int(window.process_id())
+        if pid <= 0:
+            raise DesktopAutomationError("Could not identify the active window process.")
+        process_name = psutil.Process(pid).name()
+        if not title or not process_name:
+            raise DesktopAutomationError("Active window context is incomplete; refusing to inspect it.")
+        return window, title, process_name, pid
+    except DesktopAutomationError:
+        raise
+    except Exception as exc:
+        raise DesktopAutomationError(f"Could not inspect the active Windows window ({type(exc).__name__}).") from exc
+
+def _browser_url(window, process_name: str) -> str:
+    if process_name.casefold() not in BROWSER_PROCESSES:
+        return ""
+    for automation_id in BROWSER_ADDRESS_IDS:
+        try:
+            address = window.child_window(auto_id=automation_id, control_type="Edit").wrapper_object()
+            value = (address.get_value() or "").strip()
+            parsed = urlparse(value)
+            if parsed.scheme.casefold() in {"http", "https"} and parsed.hostname:
+                return value
+        except Exception:
+            continue
+    raise DesktopAutomationError("Browser capture blocked: Skyfall could not safely identify the current URL.")
+
+def _context(safety_gate):
+    if safety_gate is None or not callable(getattr(safety_gate, "assert_capture_allowed", None)):
+        raise DesktopAutomationError("A privacy SafetyGate is required for desktop observation.")
+    window, title, process_name, pid = _active_window()
+    url = _browser_url(window, process_name)
+    # Privacy check runs before reading the UIA tree or acquiring a screen frame.
+    safety_gate.assert_capture_allowed(title, process_name, url=url)
+    return window, {"title": title, "process_name": process_name, "process_id": pid, "url": url}
+
+def _stop(stop_check):
+    if stop_check:
+        stop_check()
+
+def _element_record(control):
+    info = control.element_info
+    try:
+        rect = control.rectangle()
+        bounds = [int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)]
+    except Exception:
+        bounds = None
+    try:
+        enabled = bool(control.is_enabled())
+    except Exception:
+        enabled = False
+    try:
+        visible = bool(control.is_visible())
+    except Exception:
+        visible = False
+    return {
+        "name": (getattr(info, "name", "") or "").strip(),
+        "control_type": (getattr(info, "control_type", "") or "").strip(),
+        "automation_id": (getattr(info, "automation_id", "") or "").strip(),
+        "enabled": enabled, "visible": visible, "bounds": bounds,
+    }
+
+def _fingerprint(records):
+    stable = [(r["name"], r["control_type"], r["automation_id"], r["enabled"], r["visible"]) for r in records]
+    return hashlib.sha256(repr(stable).encode("utf-8")).hexdigest()
+
+def observe_active_window(safety_gate, *, max_elements: int = 80, stop_check=None):
+    """Return a bounded UIA snapshot. Sensitive contexts are rejected before tree traversal."""
+    _stop(stop_check)
+    window, context = _context(safety_gate)
+    records = []
+    try:
+        for index, control in enumerate(window.descendants()):
+            _stop(stop_check)
+            if index >= max(1, min(int(max_elements), 200)):
+                break
+            try:
+                record = _element_record(control)
+            except Exception:
+                continue
+            if record["name"] or record["control_type"]:
+                records.append(record)
+    except Exception as exc:
+        raise DesktopAutomationError(f"UI Automation tree could not be read ({type(exc).__name__}).") from exc
+    return {"window": context, "elements": records, "element_count": len(records), "fingerprint": _fingerprint(records)}
+
+def click_control_exact(name: str, safety_gate, *, control_type: str = "", stop_check=None):
+    """Click one uniquely named, visible, enabled UIA control and re-observe the window."""
+    wanted = (name or "").strip()
+    if not wanted:
+        raise DesktopAutomationError("Control name cannot be empty.")
+    before = observe_active_window(safety_gate, stop_check=stop_check)
+    window, _context_data = _context(safety_gate)
+    matches = []
+    for control in window.descendants():
+        _stop(stop_check)
+        try:
+            record = _element_record(control)
+        except Exception:
+            continue
+        if (record["name"].casefold() == wanted.casefold()
+            and record["control_type"] in CLICKABLE_CONTROL_TYPES
+            and (not control_type or record["control_type"].casefold() == control_type.casefold())
+            and record["enabled"] and record["visible"]):
+            matches.append(control)
+    if not matches:
+        raise DesktopAutomationError(f"No visible, enabled clickable control named '{wanted}' was found.")
+    if len(matches) != 1:
+        raise DesktopAutomationError(f"More than one clickable control is named '{wanted}'. Use a more specific control type.")
+    _stop(stop_check)
+    try:
+        matches[0].click_input()
+    except Exception as exc:
+        raise DesktopAutomationError(f"UI Automation click failed ({type(exc).__name__}).") from exc
+    _stop(stop_check)
+    after = observe_active_window(safety_gate, stop_check=stop_check)
+    changed = before["fingerprint"] != after["fingerprint"]
+    return {
+        "control_name": wanted,
+        "control_type": _element_record(matches[0])["control_type"],
+        "before_fingerprint": before["fingerprint"],
+        "after_fingerprint": after["fingerprint"],
+        "verified": changed,
+        "verification": ("The UI Automation tree changed after the click." if changed
+                         else "No structural UI change was detected; the click may still have taken effect."),
+    }
+
+def capture_screen(safety_gate, *, stop_check=None):
+    """Capture one in-memory frame only after privacy checks; never writes image data to disk."""
+    _stop(stop_check)
+    _window, context = _context(safety_gate)
+    _stop(stop_check)
+    try:
+        import dxcam
+        camera = dxcam.create(output_color="BGR")
+        if camera is None:
+            raise DesktopAutomationError("dxcam could not initialize a screen capture device.")
+        frame = camera.grab()
+        if frame is None:
+            raise DesktopAutomationError("No screen frame was returned by dxcam.")
+        height, width = frame.shape[:2]
+        return frame, {"window": context, "width": int(width), "height": int(height), "stored": False}
+    except DesktopAutomationError:
+        raise
+    except Exception as exc:
+        raise DesktopAutomationError(f"Screen capture failed ({type(exc).__name__}).") from exc
+
+def compare_frames(previous, current, *, pixel_threshold: int = 24):
+    """Compare two in-memory BGR frames and report the changed-pixel ratio."""
+    try:
+        import cv2
+        import numpy as np
+    except Exception as exc:
+        raise DesktopAutomationError("OpenCV and NumPy are required for frame comparison.") from exc
+    if previous is None or current is None:
+        raise DesktopAutomationError("Both frames are required for comparison.")
+    if previous.shape != current.shape:
+        return {"changed": True, "changed_ratio": 1.0, "mean_difference": None, "same_dimensions": False}
+    difference = cv2.absdiff(previous, current)
+    gray = cv2.cvtColor(difference, cv2.COLOR_BGR2GRAY)
+    ratio = float(np.count_nonzero(gray > max(0, int(pixel_threshold))) / gray.size)
+    mean = float(np.mean(gray))
+    return {"changed": ratio > 0.001, "changed_ratio": round(ratio, 6),
+            "mean_difference": round(mean, 4), "same_dimensions": True}
