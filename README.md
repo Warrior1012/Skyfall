@@ -4,11 +4,11 @@
 
 Skyfall is an early-stage Windows desktop automation project. Its goal is to grow from a predictable, safety-gated command-line tool into a desktop agent that can understand a task, interact with Windows applications, observe what happened, verify results, and respond to user corrections.
 
-The repository currently contains the **V1.1.2 safe-core milestone**. It is not yet the full visual desktop agent described in the long-term roadmap.
+The repository now contains the **V2.0-alpha desktop automation foundation**, built on the V1.1.2 safe core. V2 introduces privacy-gated Windows UI Automation and in-memory screen capture primitives; it is an early milestone, not yet a general autonomous agent.
 
 - **Platform:** Windows 10/11
 - **Language:** Python
-- **Current interface:** Terminal / command line
+- **Current interface:** Terminal / command line with Windows UI Automation commands
 - **Default privacy posture:** PRIVATE
 - **Database:** SQLite
 - **Repository:** https://github.com/Warrior1012/Skyfall
@@ -33,11 +33,11 @@ The repository currently contains the **V1.1.2 safe-core milestone**. It is not 
 
 ## Project status
 
-**Current milestone: V1.1.2 — Safe-core usability and selection improvements**
+**Current milestone: V2.0-alpha — Desktop observation and controlled UI Automation**
 
 V1 is the foundation: deterministic routing, Windows actions, safety checks, persistence, and optional model-provider infrastructure. The V1.1 series hardened that foundation and improved day-to-day usability.
 
-V1.1.2 remains a CLI application. It does not yet see the screen, understand arbitrary application layouts, or autonomously complete multi-step GUI workflows.
+The CLI remains the interface. V2 can inspect UI Automation controls in the active window, capture a frame in memory after privacy checks, compare frames, and click one uniquely named supported UIA control after confirmation. It does not yet understand arbitrary screenshots or autonomously complete multi-step workflows.
 
 The version history below describes the progression of the project milestones. It is not a claim that every milestone has a separate Git tag or formal release artifact.
 
@@ -73,7 +73,7 @@ When more than one folder has the requested name, Skyfall does not silently choo
 - Supports double-tap Escape as an additional stop gesture.
 - Long-running search loops receive cooperative stop checks.
 
-These are bounded V1 capabilities. They should not be confused with visual, mouse-driven automation, which is planned for V2.
+V2 adds read-only active-window inspection, privacy-gated in-memory screen capture, frame comparison primitives, and confirmation-gated exact-name UIA clicking. Arbitrary visual reasoning and autonomous multi-step planning are still not implemented.
 
 ---
 
@@ -244,7 +244,7 @@ Dangerous system operations, such as disabling security protections or destructi
 - Sensitive application contexts are intended to be blocked before screen capture is introduced.
 - Cloud use must be opt-in; PRIVATE mode must not silently fall back to cloud.
 
-V1.1.2 does not yet perform screen capture. The privacy blocklist and capture policy are groundwork for future visual capabilities.
+V2 performs screen capture only after identifying the active window and applying the privacy blocklist. Browser capture is denied if the current URL cannot be safely read. Frames are held in memory and are not written to disk or SQLite.
 
 ---
 
@@ -328,6 +328,10 @@ open https://youtube.com
 
 search files for resume
 
+inspect window
+capture screen
+click control "Save"
+
 stop
 exit
 ```
@@ -362,6 +366,7 @@ The test suite includes regression coverage for areas such as:
 - Application resolution and restricted application blocking.
 - Folder-name lookup, duplicate-folder selection, and cancellation.
 - Numbered file selection, invalid input, and cancellation.
+- V2 UIA observation, privacy-before-observation, browser URL fail-closed behavior, exact-name click ambiguity, and in-memory screen capture.
 
 **Important:** the presence of tests does not mean they have passed on every machine. Run the suite locally and check the GitHub Actions workflow for the exact commit you are using. Manual Windows testing is also required for real application launching and filesystem behavior.
 
@@ -372,9 +377,9 @@ The test suite includes regression coverage for areas such as:
 V1.1.2 is deliberately limited.
 
 - Terminal interface only; there is no graphical overlay or visual selection panel.
-- No screen capture, screenshot understanding, or visual AI.
-- No UI Automation or mouse/keyboard control of arbitrary application interfaces.
-- No Observe–Act–Verify loop for GUI workflows.
+- UIA support is limited to inspecting controls and clicking uniquely named supported controls.
+- No general screenshot understanding or visual AI model is connected yet.
+- No autonomous Observe–Act–Verify planner or multi-step task execution yet.
 - No autonomous multi-step task planner in the current CLI.
 - The deterministic router supports a limited set of command patterns; arbitrary natural-language requests are not guaranteed to work.
 - Optional model-provider adapters exist, but the current CLI action flow is not a general LLM-driven desktop agent.
@@ -387,14 +392,15 @@ V1.1.2 is deliberately limited.
 
 ### V2 — Visual desktop automation
 
-Planned work:
+**V2.0-alpha foundation implemented:**
 
-1. Windows UI Automation (UIA) for structured application controls.
-2. Screen capture integration using `dxcam`.
-3. Frame comparison and change detection using OpenCV.
-4. An Observe → Act → Verify execution loop.
-5. Support for unfamiliar websites and desktop interfaces.
-6. Safety checks and stop handling throughout the interaction loop.
+1. Windows UI Automation (UIA) active-window inspection with bounded control metadata.
+2. Privacy-gated screen capture using `dxcam`; frames remain in memory and are not saved.
+3. OpenCV frame comparison with changed-pixel ratio and mean difference.
+4. Exact-name UIA clicking for supported controls, with confirmation and post-click observation.
+5. Browser capture fails closed when the current URL cannot be identified for domain privacy checks.
+
+**Still to build:** visual AI interpretation, robust state-based verification, unfamiliar-site workflows, multi-step planning, real-time user steering, and broader recovery behavior.
 
 The objective is not simply to click coordinates. Skyfall should inspect the current state, choose a grounded action, execute it, and verify the resulting state before continuing.
 
@@ -419,4 +425,4 @@ These are roadmap intentions, not features available in V1.1.2.
 
 ---
 
-**Skyfall V1.1.2 — Safe-core milestone. V2 development begins from this foundation.**
+**Skyfall V2.0-alpha — Desktop observation and controlled UI Automation foundation.**
