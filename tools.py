@@ -221,10 +221,23 @@ def open_path(target: str, expected_kind: str = None, allow_executable: bool = F
         if len(matches) == 1:
             path = Path(matches[0])
         elif len(matches) > 1:
-            choices = "\n".join(f"  - {item}" for item in matches[:5])
-            raise ToolError(f"More than one folder named '{raw}' was found. Use its full path:\n{choices}")
-        else:
-            raise ToolError(f"No folder named '{raw}' was found in your user profile or current folder.")
+            # Prefer the user's conventional Downloads folder for this exact
+            # request. Other duplicate folder names remain ambiguous.
+            preferred = None
+            if raw.casefold() == "downloads":
+                try:
+                    preferred_path = (Path.home() / "Downloads").resolve()
+                    preferred = next(
+                        (Path(item) for item in matches if Path(item).resolve() == preferred_path),
+                        None,
+                    )
+                except (OSError, RuntimeError):
+                    preferred = None
+            if preferred is not None:
+                path = preferred
+            else:
+                choices = "\\n".join(f"  - {item}" for item in matches[:5])
+                raise ToolError(f"More than one folder named '{raw}' was found. Use its full path:\\n{choices}")
     elif not path.exists():
         raise ToolError("That file or folder does not exist.")
 
