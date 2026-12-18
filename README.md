@@ -466,7 +466,7 @@ This section separates code that is already on `main` from work that exists only
 
 - P0: [PR #1 — generic desktop input and privacy hardening](https://github.com/Warrior1012/Skyfall/pull/1)
 - P1: [PR #3 — real Windows cross-application acceptance suite](https://github.com/Warrior1012/Skyfall/pull/3)
-- P2: [PR #5 — local visual control candidate detection](https://github.com/Warrior1012/Skyfall/pull/5)
+- P2: [PR #5 — local visual control candidate detection](https://github.com/Warrior1012/Skyfall/pull/5)\n- P3: [PR #6 — local push-to-talk voice command input](https://github.com/Warrior1012/Skyfall/pull/6)
 
 P1 is intentionally opt-in. It exercises actual interactive Windows applications and is not proven by ordinary GitHub-hosted unit-test CI. Additional apps must be listed explicitly with `SKYFALL_TEST_APP_TARGETS`; the browser scenario uses the local fixture page described in `tests/CROSS_APP_ACCEPTANCE.md`. Do not run the browser test against a real registration form or submit personal data.
 
@@ -493,7 +493,7 @@ P3 adds an explicit `voice` command. After the user confirms microphone access, 
 
 Do not interpret a test file existing as evidence that it passed. The P2 CI run `50378974505` on the earlier P2 commit failed with 112 passed, 5 failed, and 6 skipped. The failures included a malformed CLI help string and a missing rejection for the protected `CTRL+ALT+DELETE` sequence; both are corrected on the P3 development branch. A fresh CI run for the current branch is still required before claiming the full suite passes.
 
-Real Windows integration tests require a local interactive desktop and must be run separately. The normal CI suite uses mocks for OS/UIA paths and cannot certify compatibility with every installed app, browser, GPU, microphone, or audio driver.
+Voice-specific manual steps are in `tests/P3_VOICE_ACCEPTANCE.md`. Real Windows integration tests require a local interactive desktop and must be run separately. The normal CI suite uses mocks for OS/UIA paths and cannot certify compatibility with every installed app, browser, GPU, microphone, or audio driver.
 
 ---
 
