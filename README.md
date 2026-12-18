@@ -141,7 +141,7 @@ Implemented capabilities:
 - Coordinate clicks restricted to the selected window's bounds.
 - Exact unique OCR-text matching before a coordinate click.
 - Cooperative stop checks around input dispatch.
-- Bounded UIA traversal and fail-closed capture blocking when an Edit control is identified as a password field or its password metadata cannot be verified.
+- Bounded UIA traversal and capture blocking when the standard UIA IsPassword property marks an Edit control as a password; unavailable/erroring metadata fails closed.
 
 Input dispatch is reported as dispatched, not as semantic success. Some UIA providers expose eager descendant enumeration that can block inside the provider before Python can enforce a timeout.
 
@@ -281,7 +281,7 @@ The safety layer blocks destructive operations such as drive formatting and atte
 - Sensitive windows/domains are checked against a privacy blocklist before screen capture.
 - Browser capture is refused if the current URL cannot be confirmed.
 - Capture is cropped to the selected window and held in memory.
-- Capture is blocked if UIA identifies a password edit field or cannot provide a boolean password status for an Edit control.
+- Capture queries the Windows UI Automation IsPassword property for Edit controls and blocks on TRUE or query failure. Some custom/native providers may still report incomplete accessibility metadata.
 - OCR output may contain sensitive visible text. It is returned to the CLI for the current operation and must not be copied into persistent task logs.
 - P3 microphone audio is held in memory and discarded after transcription; the voice module does not write audio recordings to disk.
 - Whisper model weights may be downloaded/cached on first use. This is model setup, not upload of microphone audio.
