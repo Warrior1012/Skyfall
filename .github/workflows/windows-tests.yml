@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feat/universal-automation-p0-p2]
+    branches: [main]
 
 jobs:
   tests:
