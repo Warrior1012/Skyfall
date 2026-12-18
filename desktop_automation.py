@@ -232,6 +232,9 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     try:
         frame_before, _ = capture_screen(safety_gate, stop_check=stop_check)
     except Exception as exc:
+        # A privacy denial is not a recoverable visual-verification miss.
+        if str(getattr(exc, "code", "")).startswith("E_PRIV"):
+            raise
         visual_before_error = type(exc).__name__
 
     invoke = getattr(selected, "invoke", None)
