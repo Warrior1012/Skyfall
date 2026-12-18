@@ -171,6 +171,8 @@ def main():
             route = route_instruction(instruction)
             action = route["action"]
             if action == "voice_input":
+                # Clear a previous stop before starting a new, explicitly requested command.
+                stop.reset()
                 voice_confirmation = _prompt_confirmation(
                     PermissionLevel.L2_CONFIRM, "voice_input", "local microphone"
                 )
@@ -180,8 +182,8 @@ def main():
                         "voice_input", instruction="explicit local voice capture",
                         confirmation=voice_confirmation, target="local microphone",
                     )
-                    # A previous stop command should not poison this newly authorized capture.
-                    stop.reset()
+                    # A stop pressed during the confirmation prompt must prevent microphone capture.
+                    stop.check()
                     spoken_instruction = listen_and_transcribe(stop_check=stop.check)
                 except (SafetyError, VoiceInputError) as exc:
                     print(f"Voice input failed: {exc}")
