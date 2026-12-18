@@ -195,10 +195,6 @@ def main():
                 if action in {"unknown", "voice_input"}:
                     print("The spoken instruction is not a supported Skyfall command. Nothing was executed.")
                     continue
-                if action == "stop":
-                    stop.request_stop()
-                    print("Stop requested.")
-                    continue
             if action == "stop":
                 stop.request_stop()
                 print("Stop requested. Any active loop will cancel; run a new command to continue or type exit.")

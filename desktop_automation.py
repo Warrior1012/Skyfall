@@ -110,6 +110,21 @@ def _browser_url(window, process_name: str) -> str:
             continue
     raise DesktopAutomationError("Browser capture blocked: Skyfall could not safely identify the current URL.")
 
+def _window_handle(window):
+    """Read a pywinauto HWND whether the wrapper exposes handle as a method or int."""
+    try:
+        handle_attr = getattr(window, "handle")
+        handle = handle_attr() if callable(handle_attr) else handle_attr
+        if isinstance(handle, bool):
+            raise TypeError("Boolean is not a valid HWND.")
+        hwnd = int(handle)
+        if hwnd <= 0:
+            raise ValueError("HWND must be positive.")
+        return hwnd
+    except Exception as exc:
+        raise DesktopAutomationError("Could not identify the active window handle.") from exc
+
+
 def _context(safety_gate, target=None):
     if safety_gate is None or not callable(getattr(safety_gate, "assert_capture_allowed", None)):
         raise DesktopAutomationError("A privacy SafetyGate is required for desktop observation.")
@@ -117,10 +132,7 @@ def _context(safety_gate, target=None):
         window, title, process_name, pid, hwnd = _resolve_window_target(target)
     else:
         window, title, process_name, pid = _active_window()
-        try:
-            hwnd = int(window.handle())
-        except Exception as exc:
-            raise DesktopAutomationError("Could not identify the active window handle.") from exc
+        hwnd = _window_handle(window)
     # Apply title/process privacy rules before reading browser UI for its URL.
     safety_gate.assert_capture_allowed(title, process_name, url="")
     url = _browser_url(window, process_name)
@@ -421,13 +433,17 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
     _assert_no_password_fields(window, stop_check=stop_check)
     try:
         import win32gui
-        hwnd = int(context.get("hwnd") or window.handle())
+        hwnd = int(context.get("hwnd") or _window_handle(window))
         device_idx, output_idx, monitor_bounds = _monitor_for_window(hwnd)
         window_bounds = win32gui.GetWindowRect(hwnd)
         camera = _get_camera(device_idx, output_idx)
-        frame = camera.grab()
+        # DXcam returns None in its default one-shot mode when the desktop has
+        # not changed. Reuse the last frame for this output/region instead.
+        frame = camera.grab(new_frame_only=False)
         if frame is None:
-            raise DesktopAutomationError("No screen frame was returned by dxcam.")
+            raise DesktopAutomationError(
+                "No screen frame is available from dxcam yet. Ensure the display is active and retry."
+            )
         cropped = _crop_to_window(frame, window_bounds, monitor_bounds)
         height, width = cropped.shape[:2]
         frame_origin = (max(monitor_bounds[0], window_bounds[0]),

@@ -277,9 +277,13 @@ class SafetyGate:
             pattern = (entry["pattern"] or "").strip().casefold()
             if not pattern:
                 continue
-            if match_type == "title_contains" and pattern in title:
-                self._safe_log("E_PRIV_02", "info", f"Capture blocked by title_contains:{pattern}", task_id=task_id)
-                raise SafetyError("E_PRIV_02", "Capture blocked by privacy blocklist.")
+            if match_type == "title_contains":
+                # Match complete words/phrases so "upi" does not match "Jupiter"
+                # or "Stupid", while retaining support for multi-word titles.
+                title_pattern = rf"(?<!\w){re.escape(pattern)}(?!\w)"
+                if re.search(title_pattern, title):
+                    self._safe_log("E_PRIV_02", "info", f"Capture blocked by title_contains:{pattern}", task_id=task_id)
+                    raise SafetyError("E_PRIV_02", "Capture blocked by privacy blocklist.")
             if match_type == "process_name" and ntpath.basename(pattern) == process and process:
                 self._safe_log("E_PRIV_02", "info", f"Capture blocked by process_name:{pattern}", task_id=task_id)
                 raise SafetyError("E_PRIV_02", "Capture blocked by privacy blocklist.")

@@ -562,3 +562,18 @@ def test_v111_duplicate_nonstandard_folder_name_stays_ambiguous(tmp_path):
                     search_roots=[tmp_path / "one", tmp_path / "two"],
                 )
     mock_start.assert_not_called()
+
+
+
+def test_B04_upi_title_match_uses_word_boundaries(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+
+    # These words contain the substring "upi" but are not UPI-related titles.
+    gate.assert_capture_allowed("Jupiter notebook - browser", "chrome.exe")
+    gate.assert_capture_allowed("Stupid movie review - browser", "chrome.exe")
+
+    # A standalone UPI word remains a privacy-blocked title.
+    for title in ("UPI payment", "My UPI app - Dashboard", "Pay with UPI"):
+        with pytest.raises(SafetyError) as exc:
+            gate.assert_capture_allowed(title, "chrome.exe")
+        assert exc.value.code == "E_PRIV_02"
