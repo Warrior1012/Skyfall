@@ -127,3 +127,24 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     assert frame is fake_frame
     assert metadata["stored"] is False
     fake_camera.grab.assert_called_once_with()
+
+
+def test_v2_capture_privacy_gate_runs_before_dxcam(monkeypatch):
+    window = FakeWindow([], title="Online Bank")
+    patch_window(monkeypatch, window)
+    fake_dxcam = MagicMock()
+    monkeypatch.setitem(sys.modules, "dxcam", fake_dxcam)
+    with pytest.raises(SafetyError):
+        desktop_automation.capture_screen(FakeSafety())
+    fake_dxcam.create.assert_not_called()
+
+
+def test_v2_compare_frames_reports_changed_pixels():
+    import numpy as np
+    before = np.zeros((20, 20, 3), dtype=np.uint8)
+    after = before.copy()
+    after[0:10, 0:10] = 255
+    result = desktop_automation.compare_frames(before, after)
+    assert result["changed"] is True
+    assert result["changed_ratio"] > 0.2
+    assert result["same_dimensions"] is True
