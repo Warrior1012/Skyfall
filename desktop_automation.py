@@ -254,20 +254,28 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
 
 
 def _monitor_for_window(hwnd):
-    """Return monitor bounds and its display-enumeration ordinal for DXcam output selection."""
+    """Resolve HWND monitor identity to DXcam's exact (device_idx, output_idx) pair."""
     import win32api
     import win32con
-    import win32gui
+    import dxcam
     monitor = win32api.MonitorFromWindow(hwnd, win32con.MONITOR_DEFAULTTONEAREST)
     info = win32api.GetMonitorInfo(monitor)
-    monitors = []
-    win32gui.EnumDisplayMonitors(None, None, lambda hmon, _hdc, _rect, _data: monitors.append(hmon))
-    try:
-        output_idx = monitors.index(monitor)
-    except ValueError as exc:
-        raise DesktopAutomationError("Could not map the target window monitor to a capture output.") from exc
-    left, top, right, bottom = info["Monitor"]
-    return output_idx, (int(left), int(top), int(right), int(bottom))
+    monitor_device = str(info.get("Device", "")).casefold()
+    if not monitor_device:
+        raise DesktopAutomationError("Windows did not provide a monitor device name for the target window.")
+    # DXcam output indices are local to each DXGI adapter. Match the monitor
+    # device identity instead of assuming GDI enumeration order equals DXGI order.
+    factory = getattr(dxcam, "__factory", None)
+    outputs_by_device = getattr(factory, "outputs", None)
+    if outputs_by_device is None:
+        raise DesktopAutomationError("This DXcam version does not expose output identity mapping; refusing an uncertain monitor capture.")
+    for device_idx, outputs in enumerate(outputs_by_device):
+        for output_idx, output in enumerate(outputs):
+            name = getattr(output, "devicename", None) or getattr(output, "device_name", None)
+            if str(name or "").casefold() == monitor_device:
+                left, top, right, bottom = info["Monitor"]
+                return device_idx, output_idx, (int(left), int(top), int(right), int(bottom))
+    raise DesktopAutomationError(f"Could not map Windows monitor {info.get('Device')} to a DXcam output.")
 
 
 def _get_camera(device_idx, output_idx):
@@ -319,16 +327,16 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
     try:
         import win32gui
         hwnd = int(context.get("hwnd") or window.handle())
-        output_idx, monitor_bounds = _monitor_for_window(hwnd)
+        device_idx, output_idx, monitor_bounds = _monitor_for_window(hwnd)
         window_bounds = win32gui.GetWindowRect(hwnd)
-        camera = _get_camera(0, output_idx)
+        camera = _get_camera(device_idx, output_idx)
         frame = camera.grab()
         if frame is None:
             raise DesktopAutomationError("No screen frame was returned by dxcam.")
         cropped = _crop_to_window(frame, window_bounds, monitor_bounds)
         height, width = cropped.shape[:2]
         return cropped, {"window": context, "width": int(width), "height": int(height),
-                         "stored": False, "monitor_output_idx": output_idx, "cropped": True}
+                         "stored": False, "monitor_device_idx": device_idx, "monitor_output_idx": output_idx, "cropped": True}
     except DesktopAutomationError:
         raise
     except Exception as exc:
