@@ -32,7 +32,7 @@ def route_instruction(text: str):
     if match:
         return {"action": "capture_screen_for_app", "args": {"app": _strip_quotes(match.group(1))}}
     match = re.match(
-        r"^click\\s+control\\s+(.+?)\\s+in\\s+(.+?)\\s+expect(?:ing)?\\s+text\\s+(.+)$",
+        r"^click\s+control\s+(.+?)\s+in\s+(.+?)\s+expect(?:ing)?\s+text\s+(.+)$",
         raw, flags=re.IGNORECASE,
     )
     if match:
