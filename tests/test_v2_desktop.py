@@ -213,6 +213,23 @@ def test_router_supports_universal_window_target_commands():
     }
 
 
+def test_router_parses_quoted_control_names_containing_in():
+    assert route_instruction('click control "New chat in aiml" in Brave') == {
+        "action": "click_control_in_app",
+        "args": {"target": "New chat in aiml", "app": "Brave"},
+    }
+    assert route_instruction(
+        'click control "Preview registration" in Brave expect text "Preview ready. Nothing was submitted."'
+    ) == {
+        "action": "click_control_expect_text",
+        "args": {
+            "target": "Preview registration",
+            "app": "Brave",
+            "expected_text": "Preview ready. Nothing was submitted.",
+        },
+    }
+
+
 def test_target_resolution_is_generic_and_supports_process_name(monkeypatch):
     window = FakeWindow([FakeControl("Save")], title="Untitled - Notepad")
     monkeypatch.setattr(
