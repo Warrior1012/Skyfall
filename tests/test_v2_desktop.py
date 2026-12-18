@@ -128,7 +128,7 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     fake_camera = MagicMock()
     fake_camera.grab.return_value = frame
-    monkeypatch.setattr(desktop_automation, "_monitor_for_window", lambda _hwnd: (0, (0, 0, 1280, 720)))
+    monkeypatch.setattr(desktop_automation, "_monitor_for_window", lambda _hwnd: (0, 0, (0, 0, 1280, 720)))
     monkeypatch.setattr(desktop_automation, "_get_camera", lambda _device, _output: fake_camera)
     monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(GetWindowRect=lambda _hwnd: (0, 0, 1280, 720)))
     desktop_automation._CAMERA_CACHE.clear()
