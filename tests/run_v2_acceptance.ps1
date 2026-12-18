@@ -9,7 +9,7 @@ $fixtureDirectory = Join-Path $PSScriptRoot "fixtures"
 $fixtureUrl = "http://127.0.0.1:8765/unfamiliar_registration.html"
 $browserTarget = "Skyfall Local Registration Test"
 $serverProcess = $null
-$integrationExitCode = 1
+$runExitCode = 1
 
 function Assert-LastExitCode([string]$Step) {
     if ($LASTEXITCODE -ne 0) {
@@ -103,10 +103,11 @@ try {
 
     Write-Host ""
     Write-Host "V2 acceptance suites passed. Review any skipped tests shown above."
+    $runExitCode = 0
 }
 catch {
     Write-Error $_
-    exit 1
+    $runExitCode = 1
 }
 finally {
     if ($serverProcess -and -not $serverProcess.HasExited) {
@@ -114,6 +115,4 @@ finally {
     }
 }
 
-if ($integrationExitCode -eq 0) {
-    exit 0
-}
+exit $runExitCode
