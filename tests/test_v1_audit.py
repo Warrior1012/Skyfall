@@ -434,7 +434,8 @@ def test_v111_generic_installed_app_can_resolve_from_start_menu():
 
 
 @pytest.mark.parametrize("name", [
-    "cmd", "powershell", "pwsh", "windows terminal", "regedit", "diskpart", "wscript",
+    "cmd", "command prompt", "powershell", "windows powershell", "powershell 7",
+    "pwsh", "windows terminal", "regedit", "diskpart", "wscript",
 ])
 def test_v111_restricted_system_apps_remain_blocked(name):
     with patch("os.startfile", create=True) as mock_start:
