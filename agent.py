@@ -174,12 +174,12 @@ def main():
                 voice_confirmation = _prompt_confirmation(
                     PermissionLevel.L2_CONFIRM, "voice_input", "local microphone"
                 )
+                from voice_input import listen_and_transcribe, VoiceInputError
                 try:
                     safety.authorize_action(
                         "voice_input", instruction="explicit local voice capture",
                         confirmation=voice_confirmation, target="local microphone",
                     )
-                    from voice_input import listen_and_transcribe, VoiceInputError
                     spoken_instruction = listen_and_transcribe(stop_check=stop.check)
                 except (SafetyError, VoiceInputError) as exc:
                     print(f"Voice input failed: {exc}")
