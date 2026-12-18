@@ -10,6 +10,8 @@ From PowerShell:
 cd "$HOME\Desktop\tanishq\coding\Skyfall-Latest"
 git pull origin main
 python -m pip install --upgrade pip
+# Remove the old GUI OpenCV wheel to avoid conflicting cv2 files.
+pip uninstall -y opencv-python opencv-contrib-python opencv-contrib-python-headless opencv-python-headless
 pip install -r requirements.txt
 pip install -r requirements-dev.txt
 python -m pytest -q
