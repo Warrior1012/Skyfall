@@ -128,8 +128,18 @@ def observe_active_window(safety_gate, *, target=None, max_elements: int = 80, s
     window, context = _context(safety_gate, target=target)
     return _observe_window(window, context, max_elements=max_elements, stop_check=stop_check)
 
+def _window_is_foreground(window):
+    try:
+        import win32gui
+        handle_attr = getattr(window, "handle")
+        handle = int(handle_attr() if callable(handle_attr) else handle_attr)
+        return handle > 0 and int(win32gui.GetForegroundWindow()) == handle
+    except Exception:
+        return False
+
+
 def click_control_exact(name: str, safety_gate, *, window_target=None, control_type: str = "", stop_check=None):
-    """Click one uniquely named, visible, enabled UIA control and re-observe the same process."""
+    """Search the full UIA tree; prefer InvokePattern and only use click_input in foreground."""
     wanted = (name or "").strip()
     if not wanted:
         raise DesktopAutomationError("Control name cannot be empty.")
@@ -139,27 +149,39 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     window, context = _context(safety_gate, target=window_target)
     before = _observe_window(window, context, stop_check=stop_check)
     matches = []
-    for control in window.descendants():
-        _stop(stop_check)
-        try:
-            record = _element_record(control)
-        except Exception:
-            continue
-        if (record["name"].casefold() == wanted.casefold()
-            and record["control_type"] in CLICKABLE_CONTROL_TYPES
-            and (not control_type or record["control_type"].casefold() == control_type.casefold())
-            and record["enabled"] and record["visible"]):
-            matches.append(control)
+    try:
+        for control in window.descendants():
+            _stop(stop_check)
+            try:
+                record = _element_record(control)
+            except Exception:
+                continue
+            if (record["name"].casefold() == wanted.casefold()
+                and record["control_type"] in CLICKABLE_CONTROL_TYPES
+                and (not control_type or record["control_type"].casefold() == control_type.casefold())
+                and record["enabled"] and record["visible"]):
+                matches.append(control)
+    except Exception as exc:
+        raise DesktopAutomationError(f"UI Automation search failed ({type(exc).__name__}).") from exc
     if not matches:
         raise DesktopAutomationError(f"No visible, enabled clickable control named '{wanted}' was found.")
     if len(matches) != 1:
         raise DesktopAutomationError(f"More than one clickable control is named '{wanted}'. Use a more specific control type.")
-    selected_record = _element_record(matches[0])
+    selected = matches[0]
+    selected_record = _element_record(selected)
     _stop(stop_check)
     try:
-        matches[0].click_input()
+        invoke = getattr(selected, "invoke", None)
+        if callable(invoke):
+            invoke()
+        else:
+            if not _window_is_foreground(window):
+                raise DesktopAutomationError("UIA InvokePattern is unavailable and the target window is not foregrounded; refusing coordinate-based click.")
+            selected.click_input()
+    except DesktopAutomationError:
+        raise
     except Exception as exc:
-        raise DesktopAutomationError(f"UI Automation click failed ({type(exc).__name__}).") from exc
+        raise DesktopAutomationError(f"UI Automation invoke/click failed ({type(exc).__name__}).") from exc
     _stop(stop_check)
     after_window, after_context = _context(safety_gate, target=window_target)
     if after_context["process_id"] != context["process_id"]:
@@ -175,6 +197,7 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
         "verification": ("The UI Automation tree changed after the click." if changed
                          else "No structural UI change was detected; the click may still have taken effect."),
     }
+
 
 def capture_screen(safety_gate, *, target=None, stop_check=None):
     """Capture one in-memory frame only after privacy checks; never writes image data to disk."""
