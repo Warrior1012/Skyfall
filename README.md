@@ -37,7 +37,7 @@ The repository now contains the **V2.0-alpha desktop automation foundation**, bu
 
 V1 is the foundation: deterministic routing, Windows actions, safety checks, persistence, and optional model-provider infrastructure. The V1.1 series hardened that foundation and improved day-to-day usability.
 
-The CLI remains the interface. V2 can inspect UI Automation controls in the active or selected window, capture a cropped frame in memory after privacy checks and L2 confirmation, compare frames, and click one uniquely named supported UIA control after confirmation. It does not yet understand arbitrary screenshots or autonomously complete multi-step workflows.
+The CLI remains the interface. V2 can inspect UI Automation controls in the active or selected window, capture a cropped frame in memory after privacy checks and L2 confirmation, run offline OCR over the captured frame, map detected text to desktop coordinates, compare frames, and click one uniquely named supported UIA control after confirmation. It does not yet perform general visual-language reasoning or autonomously complete multi-step workflows.
 
 The version history below describes the progression of the project milestones. It is not a claim that every milestone has a separate Git tag or formal release artifact.
 
@@ -192,6 +192,7 @@ The current codebase is split into small modules so safety, routing, model conne
 | `safety.py` | Defines privacy modes, permission levels, authorization checks, sensitive-context blocklists, and stop handling. |
 | `tools.py` | Performs bounded Windows app, path, URL, folder lookup, and file-search operations. |
 | `desktop_automation.py` | Discovers visible top-level windows, resolves a selected target, performs privacy-gated target/active-window UIA inspection, focuses windows, exact-name UIA clicks, in-memory `dxcam` capture, and OpenCV frame comparison. |
+| `visual_perception.py` | Runs local RapidOCR/ONNX Runtime CPU against in-memory frames and combines text boxes with UIA metadata; OCR text is not persisted in task logs. |
 | `db.py` | Manages SQLite schema, migrations, task history, step records, settings, provider usage, artifacts, and security events. |
 | `config.py` | Loads application configuration and environment-based settings. |
 | `tests/` | Contains automated regression tests for routing, safety, database behavior, tools, and selection flows. |
@@ -205,7 +206,7 @@ The current codebase is split into small modules so safety, routing, model conne
 5. Stop checks are performed at supported checkpoints.
 6. The task outcome and step details are recorded in SQLite.
 7. If a selection is ambiguous, the user chooses a numbered candidate or cancels.
-8. V2 can enumerate visible windows, resolve an app by process/title/PID/HWND, and inspect or click controls in a selected window without requiring the Skyfall terminal itself to be the target. Privacy checks run before UIA tree traversal or screen capture; UIA clicks require confirmation and are followed by another observation.
+8. V2 can enumerate visible windows, resolve an app by process/title/PID/HWND, and inspect or click controls in a selected window without requiring the Skyfall terminal itself to be the target. Privacy checks run before UIA tree traversal or screen capture; UIA clicks require confirmation and are followed by UIA plus best-effort screen-frame verification.
 
 The current CLI does **not** send every instruction to an LLM for free-form planning. The supported command patterns are intentionally limited.
 
