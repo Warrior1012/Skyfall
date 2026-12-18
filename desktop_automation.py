@@ -2,11 +2,15 @@
 from __future__ import annotations
 import hashlib
 import os
+import re
+import threading
 import time
 from urllib.parse import urlparse
 
 BROWSER_PROCESSES = frozenset({"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"})
 BROWSER_ADDRESS_IDS = ("omnibox", "addressEditBox", "urlbar-input")
+_CAMERA_CACHE = {}
+_CAMERA_LOCK = threading.RLock()
 CLICKABLE_CONTROL_TYPES = frozenset({"Button", "Hyperlink", "TabItem", "MenuItem", "CheckBox", "RadioButton"})
 
 class DesktopAutomationError(RuntimeError):
@@ -44,16 +48,60 @@ def _active_window():
     except Exception as exc:
         raise DesktopAutomationError(f"Could not inspect the active Windows window ({type(exc).__name__}).") from exc
 
+def _looks_like_web_address(value: str):
+    raw = (value or "").strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        return None
+    candidate = raw if "://" in raw else "https://" + raw
+    try:
+        parsed = urlparse(candidate)
+        host = parsed.hostname or ""
+        if parsed.scheme.casefold() not in {"http", "https"}:
+            return None
+        if not host or "." not in host or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+            return None
+        if host.startswith(".") or host.endswith(".") or ".." in host:
+            return None
+        return candidate
+    except ValueError:
+        return None
+
+
 def _browser_url(window, process_name: str) -> str:
     if process_name.casefold() not in BROWSER_PROCESSES:
         return ""
+    candidates = []
     for automation_id in BROWSER_ADDRESS_IDS:
         try:
-            address = window.child_window(auto_id=automation_id, control_type="Edit").wrapper_object()
-            value = (address.get_value() or "").strip()
-            parsed = urlparse(value)
-            if parsed.scheme.casefold() in {"http", "https"} and parsed.hostname:
-                return value
+            candidates.append(window.child_window(auto_id=automation_id, control_type="Edit").wrapper_object())
+        except Exception:
+            pass
+    try:
+        for control in window.descendants():
+            try:
+                info = control.element_info
+                if (getattr(info, "control_type", "") or "").casefold() != "edit":
+                    continue
+                if not control.is_visible() or not control.is_enabled():
+                    continue
+                label = " ".join(str(getattr(info, key, "") or "") for key in ("name", "automation_id")).casefold()
+                if any(word in label for word in ("address", "search", "url", "omnibox", "location")):
+                    candidates.append(control)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    seen = set()
+    for address in candidates:
+        try:
+            info = address.element_info
+            marker = (getattr(info, "automation_id", ""), getattr(info, "name", ""))
+            if marker in seen:
+                continue
+            seen.add(marker)
+            normalized = _looks_like_web_address(address.get_value() or "")
+            if normalized:
+                return normalized
         except Exception:
             continue
     raise DesktopAutomationError("Browser capture blocked: Skyfall could not safely identify the current URL.")
@@ -66,8 +114,10 @@ def _context(safety_gate, target=None):
     else:
         window, title, process_name, pid = _active_window()
         hwnd = None
+    # Apply title/process privacy rules before reading browser UI for its URL.
+    safety_gate.assert_capture_allowed(title, process_name, url="")
     url = _browser_url(window, process_name)
-    # Privacy check runs before reading the UIA tree or acquiring a screen frame.
+    # Re-check with the confirmed URL so URL-based privacy rules remain fail-closed.
     safety_gate.assert_capture_allowed(title, process_name, url=url)
     safe_origin = ""
     if url:
