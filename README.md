@@ -4,7 +4,7 @@
 
 Skyfall is an early-stage Windows desktop automation project. Its goal is to grow from a predictable, safety-gated command-line tool into a desktop agent that can understand a task, interact with Windows applications, observe what happened, verify results, and respond to user corrections.
 
-The repository now contains the **V2.0-alpha desktop automation foundation**, built on the V1.1.2 safe core. V2 introduces privacy-gated Windows UI Automation and in-memory screen capture primitives; it is an early milestone, not yet a general autonomous agent.
+The repository now contains the **V2.0-alpha desktop automation foundation**, built on the hardened V1 safe core. V2 introduces privacy-gated Windows UI Automation and in-memory screen capture primitives; it is an early milestone, not yet a general autonomous agent.
 
 - **Platform:** Windows 10/11
 - **Language:** Python
@@ -37,7 +37,7 @@ The repository now contains the **V2.0-alpha desktop automation foundation**, bu
 
 V1 is the foundation: deterministic routing, Windows actions, safety checks, persistence, and optional model-provider infrastructure. The V1.1 series hardened that foundation and improved day-to-day usability.
 
-The CLI remains the interface. V2 can inspect UI Automation controls in the active window, capture a frame in memory after privacy checks, compare frames, and click one uniquely named supported UIA control after confirmation. It does not yet understand arbitrary screenshots or autonomously complete multi-step workflows.
+The CLI remains the interface. V2 can inspect UI Automation controls in the active or selected window, capture a cropped frame in memory after privacy checks and L2 confirmation, compare frames, and click one uniquely named supported UIA control after confirmation. It does not yet understand arbitrary screenshots or autonomously complete multi-step workflows.
 
 The version history below describes the progression of the project milestones. It is not a claim that every milestone has a separate Git tag or formal release artifact.
 
@@ -246,7 +246,7 @@ Dangerous system operations, such as disabling security protections or destructi
 - Sensitive application contexts are intended to be blocked before screen capture is introduced.
 - Cloud use must be opt-in; PRIVATE mode must not silently fall back to cloud.
 
-V2 performs screen capture only after identifying the active window and applying the privacy blocklist. Browser capture is denied if the current URL cannot be safely read. Frames are held in memory and are not written to disk or SQLite.
+V2 performs screen capture only after identifying the target window and applying the privacy blocklist. The `capture_screen` and `capture_screen_for_app` commands intentionally require `L2_CONFIRM` (type `YES`) before capture. Browser capture is denied if the current URL cannot be safely read. Frames are held in memory and are not written to disk or SQLite.
 
 ---
 
@@ -382,13 +382,12 @@ The test suite includes regression coverage for areas such as:
 
 ## Known limitations
 
-V1.1.2 is deliberately limited.
+V2.0-alpha is deliberately limited.
 
 - Terminal interface only; there is no graphical overlay or visual selection panel.
 - Universal window discovery and explicit app targeting are implemented, but UIA support is still limited to controls exposed by each application and clicking uniquely named supported controls. Some apps (especially Electron/custom-rendered apps) expose little or no useful UIA metadata.
 - No general screenshot understanding or visual AI model is connected yet. Screen capture is still a raw in-memory frame, not AI visual analysis.
 - No autonomous Observe–Act–Verify planner or multi-step task execution yet.
-- No autonomous multi-step task planner in the current CLI.
 - The deterministic router supports a limited set of command patterns; arbitrary natural-language requests are not guaranteed to work.
 - Optional model-provider adapters exist, but the current CLI action flow is not a general LLM-driven desktop agent.
 - Opening an application or URL is not the same as verifying that the intended in-app task was completed.
@@ -417,7 +416,7 @@ The objective is not simply to click coordinates. Skyfall should inspect the cur
 - **V3:** voice interaction or creator-workflow capabilities.
 - **V4:** desktop overlay, teach/guide mode, richer cross-application workflows, and real-time mid-task steering.
 
-These are roadmap intentions, not features available in V1.1.2.
+These are roadmap intentions, not features available in V2.0-alpha.
 
 ---
 
