@@ -17,8 +17,10 @@ KNOWN_APPS = {
     "discord": "Discord.exe", "spotify": "Spotify.exe", "blender": "blender.exe",
 }
 RESTRICTED_APPS = frozenset({
-    "cmd", "command prompt", "cmd.exe", "powershell", "powershell ise", "pwsh",
-    "windows terminal", "terminal", "registry editor", "regedit", "regedit.exe",
+    "cmd", "command prompt", "command prompt (admin)", "cmd.exe",
+    "powershell", "windows powershell", "powershell ise", "windows powershell ise",
+    "powershell 7", "pwsh", "windows terminal", "windows terminal (admin)", "terminal",
+    "registry editor", "registry editor (admin)", "regedit", "regedit.exe",
     "diskpart", "disk management", "computer management", "wscript", "cscript",
     "mshta", "rundll32", "regsvr32", "schtasks", "taskkill", "shutdown", "bcdedit", "wmic",
 })
