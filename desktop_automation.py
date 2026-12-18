@@ -115,7 +115,10 @@ def _context(safety_gate, target=None):
         window, title, process_name, pid, hwnd = _resolve_window_target(target)
     else:
         window, title, process_name, pid = _active_window()
-        hwnd = None
+        try:
+            hwnd = int(window.handle())
+        except Exception as exc:
+            raise DesktopAutomationError("Could not identify the active window handle.") from exc
     # Apply title/process privacy rules before reading browser UI for its URL.
     safety_gate.assert_capture_allowed(title, process_name, url="")
     url = _browser_url(window, process_name)
