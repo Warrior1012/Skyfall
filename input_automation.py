@@ -88,7 +88,7 @@ def press_keys(keys: str, safety_gate, *, target=None, stop_check=None):
         raise DesktopAutomationError("Duplicate keys are not allowed.")
     _check(stop_check)
     window, context = _target_window(target, safety_gate, stop_check)
-    modifiers = {"CTRL": "^", "ALT": "%", "SHIFT": "+", "WIN": ""}
+    modifiers = {"CTRL": "^", "ALT": "%", "SHIFT": "+", "WIN": "#"}
     special = {
         "ENTER": "{ENTER}", "TAB": "{TAB}", "ESC": "{ESC}", "SPACE": " ",
         "BACKSPACE": "{BACKSPACE}", "DELETE": "{DELETE}", "HOME": "{HOME}",
