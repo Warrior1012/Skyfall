@@ -462,3 +462,26 @@ def test_analyze_screen_combines_ocr_and_uia_without_persisting_text(monkeypatch
     assert result["ui"]["elements"][0]["name"] == "Save"
     assert result["capture"]["stored"] is False
     assert any("meaning" in item for item in result["limitations"])
+
+
+
+def test_click_uses_frame_diff_when_uia_tree_is_unchanged(monkeypatch):
+    import numpy as np
+
+    control = FakeControl("Preview registration")
+    window = FakeWindow([control], title="Local registration demo")
+    patch_window(monkeypatch, window)
+    frames = iter([
+        np.zeros((20, 20, 3), dtype=np.uint8),
+        np.full((20, 20, 3), 255, dtype=np.uint8),
+    ])
+    monkeypatch.setattr(
+        desktop_automation, "capture_screen",
+        lambda *_args, **_kwargs: (next(frames), {"stored": False}),
+    )
+    result = desktop_automation.click_control_exact("Preview registration", FakeSafety())
+    assert control._invoked is True
+    assert result["uia_changed"] is False
+    assert result["visual_verification"]["available"] is True
+    assert result["visual_verification"]["changed"] is True
+    assert result["verified"] is True
