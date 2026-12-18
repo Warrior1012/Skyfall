@@ -161,7 +161,7 @@ def main():
                     except tools.AmbiguousPathError as exc:
                         selected = _prompt_path_choice(exc.matches, stop_check=stop.check)
                         if selected is None:
-                            raise tools.ToolError("Folder selection cancelled.")
+                            raise tools.SelectionCancelled("Folder selection cancelled.")
                         result = tools.open_path(
                             selected,
                             expected_kind="folder",
@@ -190,6 +190,10 @@ def main():
                 )
                 _safe_db(db.update_task, task_id, "completed", checkpoint={"completed_action": action})
                 print(result)
+            except tools.SelectionCancelled as exc:
+                if task_created:
+                    _safe_db(db.update_task, task_id, "cancelled", error_code="E_SEC_02")
+                print(str(exc))
             except SafetyError as exc:
                 task_status = "cancelled" if exc.code == "E_SEC_02" else "blocked"
                 step_status = "skipped" if exc.code == "E_SEC_02" else "blocked"
