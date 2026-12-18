@@ -27,6 +27,7 @@ ACTION_LAYER = {
     "capture_screen": "VISUAL_AI",
     "analyze_screen": "VISUAL_AI",
     "analyze_screen_for_app": "VISUAL_AI",
+    "click_control_expect_text": "UIA",
     "click_control": "UIA",
 }
 
@@ -138,7 +139,7 @@ def main():
 
     print(f"\nSkyfall V2.0-alpha | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
-    print("Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | capture screen | click control <exact name> | open app/folder/file/URL | search files | stop | exit")
+    print("Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | capture screen | click control <exact name> | open app/folder/file/URL | search files | stop | exit")
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
@@ -258,6 +259,39 @@ def main():
                     del frame
                     verification = "passed"
                     details = {"width": metadata["width"], "height": metadata["height"], "stored": False}
+                elif action == "click_control_expect_text":
+                    app_target = route["args"]["app"]
+                    expected_text = route["args"]["expected_text"]
+                    click_result = desktop_automation.click_control_exact(
+                        target, safety, window_target=app_target, stop_check=stop.check
+                    )
+                    # The same explicit YES authorizes the bounded post-action screen check.
+                    safety.authorize_action(
+                        "analyze_screen",
+                        instruction=f"verify expected text {expected_text}",
+                        confirmation=confirmation,
+                        target=app_target,
+                        task_id=task_id,
+                    )
+                    observation = visual_perception.analyze_screen(
+                        safety, target=app_target, stop_check=stop.check
+                    )
+                    matched = visual_perception.expected_text_present(
+                        observation, expected_text
+                    )
+                    result = (
+                        f"Expected text detected after the click: {expected_text!r}."
+                        if matched else
+                        f"Click was executed, but expected text was not detected: {expected_text!r}."
+                    )
+                    verification = "passed" if matched else "failed"
+                    details = {
+                        "expected_text_found": matched,
+                        "text_count": observation["ocr"]["text_count"],
+                        "element_count": observation["ui"]["element_count"],
+                        "click_state_change_detected": click_result.get("verified", False),
+                        "stored": False,
+                    }
                 elif action == "click_control_in_app":
                     app_target = route["args"]["app"]
                     click_result = desktop_automation.click_control_exact(
