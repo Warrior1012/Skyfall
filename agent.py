@@ -131,6 +131,7 @@ def main():
                         target,
                         expected_kind=route["args"].get("expected_kind"),
                         allow_executable=(level == PermissionLevel.L3_EXPLICIT and confirmation == "APPROVE"),
+                        stop_check=stop.check,
                     )
                     verification = "not_checked"
                     details = {"kind": route["args"].get("expected_kind") or "any"}
