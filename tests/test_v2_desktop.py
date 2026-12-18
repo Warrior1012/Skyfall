@@ -438,7 +438,7 @@ def test_analyze_screen_combines_ocr_and_uia_without_persisting_text(monkeypatch
     monkeypatch.setattr(
         visual_perception, "capture_screen",
         lambda *_args, **_kwargs: (frame, {
-            "window": {"title": "Notepad", "process_name": "notepad.exe"},
+            "window": {"title": "Notepad", "process_name": "notepad.exe", "hwnd": 5678},
             "width": 10, "height": 10, "stored": False,
             "frame_origin": [50, 60],
         }),
