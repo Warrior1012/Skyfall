@@ -413,19 +413,22 @@ def test_v111_router_understands_folder_phrasing(command):
 
 
 def test_v111_chrome_is_resolved_without_generic_allowlist():
-    with patch.object(tools, "_resolve_app_executable", return_value=r"C:\Program Files\Google\Chrome\Application\chrome.exe"), \\
-         patch("os.startfile", create=True) as mock_start:
-        result = tools.open_app("Chrome")
+    with patch.object(
+        tools, "_resolve_app_executable",
+        return_value=r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    ):
+        with patch("os.startfile", create=True) as mock_start:
+            result = tools.open_app("Chrome")
     assert result == "Opened chrome."
     mock_start.assert_called_once_with(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 
 
 def test_v111_generic_installed_app_can_resolve_from_start_menu():
     shortcut = r"C:\Users\tester\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Example Editor.lnk"
-    with patch.object(tools, "_find_start_menu_shortcut", return_value=shortcut), \\
-         patch("shutil.which", return_value=None), \\
-         patch("os.startfile", create=True) as mock_start:
-        result = tools.open_app("Example Editor")
+    with patch.object(tools, "_find_start_menu_shortcut", return_value=shortcut):
+        with patch("shutil.which", return_value=None):
+            with patch("os.startfile", create=True) as mock_start:
+                result = tools.open_app("Example Editor")
     assert result == "Opened example editor."
     mock_start.assert_called_once_with(shortcut)
 
