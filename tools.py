@@ -236,8 +236,8 @@ def open_path(target: str, expected_kind: str = None, allow_executable: bool = F
             if preferred is not None:
                 path = preferred
             else:
-                choices = "\\n".join(f"  - {item}" for item in matches[:5])
-                raise ToolError(f"More than one folder named '{raw}' was found. Use its full path:\\n{choices}")
+                choices = "\n".join(f"  - {item}" for item in matches[:5])
+                raise ToolError(f"More than one folder named '{raw}' was found. Use its full path:\n{choices}")
     elif not path.exists():
         raise ToolError("That file or folder does not exist.")
 
