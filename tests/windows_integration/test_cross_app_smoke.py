@@ -1,0 +1,89 @@
+"""Opt-in real Windows desktop acceptance tests.
+
+These tests are deliberately excluded from ordinary CI: they need an unlocked,
+interactive Windows desktop with the named applications already open.
+"""
+import os
+import sys
+
+import pytest
+
+import desktop_automation
+import visual_perception
+from db import Database
+from safety import SafetyGate
+
+pytestmark = [
+    pytest.mark.windows_integration,
+    pytest.mark.skipif(
+        sys.platform != "win32" or os.getenv("SKYFALL_RUN_WINDOWS_INTEGRATION") != "1",
+        reason="requires an explicitly enabled interactive Windows desktop",
+    ),
+]
+
+
+@pytest.fixture
+def safety_gate(tmp_path):
+    # Isolated temporary database: never read or modify the user's real blocklist.
+    return SafetyGate(Database(tmp_path / "skyfall-integration-test.db"), "PRIVATE")
+
+
+def _targets():
+    raw = os.getenv("SKYFALL_TEST_APP_TARGETS", "notepad.exe,calc.exe")
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+@pytest.mark.parametrize("target", _targets())
+def test_real_application_ui_automation_observation(target, safety_gate):
+    observation = desktop_automation.observe_active_window(
+        safety_gate, target=target, max_elements=120
+    )
+    assert observation["window"]["process_name"].casefold() == target.casefold()
+    assert observation["window"]["hwnd"] > 0
+    assert 0 <= observation["element_count"] <= 120
+    assert observation["fingerprint"]
+
+
+@pytest.mark.parametrize("target", _targets())
+def test_real_application_capture_and_local_ocr(target, safety_gate):
+    frame, metadata = desktop_automation.capture_screen(safety_gate, target=target)
+    try:
+        assert frame is not None and frame.size > 0
+        assert metadata["stored"] is False
+        assert metadata["cropped"] is True
+        assert metadata["width"] == frame.shape[1]
+        assert metadata["height"] == frame.shape[0]
+        ocr = visual_perception.recognize_text(
+            frame, origin=metadata["frame_origin"], max_regions=120
+        )
+        assert ocr["engine"] == "RapidOCR/ONNX Runtime CPU"
+        assert 0 <= ocr["text_count"] <= 120
+        for item in ocr["texts"]:
+            assert len(item["bounds"]) == 4
+            assert len(item["center"]) == 2
+    finally:
+        del frame
+
+
+def test_real_browser_local_fixture_url_is_verified(safety_gate):
+    target = os.getenv("SKYFALL_TEST_BROWSER_TARGET", "").strip()
+    if not target:
+        pytest.skip("set SKYFALL_TEST_BROWSER_TARGET to a unique browser HWND selector")
+    observation = desktop_automation.observe_active_window(
+        safety_gate, target=target, max_elements=120
+    )
+    url_origin = observation["window"]["url"].casefold()
+    assert url_origin == "http://127.0.0.1", (
+        "Browser URL was not verified as the local fixture origin. "
+        "Open tests/fixtures/unfamiliar_registration.html on the local test server."
+    )
+
+
+def test_real_application_can_be_resolved_without_app_specific_adapter():
+    for target in _targets():
+        window, title, process_name, pid, hwnd = desktop_automation._resolve_window_target(target)
+        assert window is not None
+        assert title
+        assert process_name.casefold() == target.casefold()
+        assert pid > 0
+        assert hwnd > 0
