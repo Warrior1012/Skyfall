@@ -8,6 +8,8 @@ import threading
 
 import numpy as np
 
+from visual_control_detection import detect_visual_controls
+
 from desktop_automation import (
     DesktopAutomationError,
     capture_screen,
@@ -86,7 +88,7 @@ def recognize_text(frame, *, origin=(0, 0), min_confidence=0.45, max_regions=120
 
 def analyze_screen(safety_gate, *, target=None, stop_check=None,
                    min_confidence=0.45, max_text_regions=120,
-                   max_ui_elements=120):
+                   max_ui_elements=120, max_visual_candidates=80):
     """Capture one privacy-approved window and combine OCR with UIA metadata.
 
     The image remains in memory only. OCR text is returned to the CLI but should
@@ -107,6 +109,11 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
         )
         if stop_check:
             stop_check()
+        visual = detect_visual_controls(
+            frame, origin=origin, max_candidates=max_visual_candidates
+        )
+        if stop_check:
+            stop_check()
         observed_target = target or f"hwnd:{capture['window']['hwnd']}"
         ui = observe_active_window(
             safety_gate, target=observed_target, max_elements=max_ui_elements,
@@ -121,6 +128,7 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
                 "cropped": True,
             },
             "ocr": ocr,
+            "visual": visual,
             "ui": {
                 "elements": ui["elements"],
                 "element_count": ui["element_count"],
@@ -129,7 +137,8 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
             "limitations": [
                 "OCR detects visible text, not its meaning.",
                 "UIA coverage depends on what the target application exposes.",
-                "No visual object detector or autonomous planner is enabled.",
+                "Visual regions use geometry heuristics; they are not semantic button/icon detections.",
+                "No autonomous planner is enabled.",
             ],
         }
     finally:

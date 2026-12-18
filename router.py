@@ -21,6 +21,9 @@ def route_instruction(text: str):
         return {"action": "stop", "args": {}}
     if low in {"list windows", "show windows", "list open windows"}:
         return {"action": "list_windows", "args": {}}
+    if low in {"detect visual controls", "find visual controls", "detect buttons and icons"}:
+        return {"action": "detect_visual_controls", "args": {}}
+
     match = re.match(r"^(?:inspect|observe)\s+app\s+(.+)$", raw, re.I)
     if match:
         return {"action": "inspect_app", "args": {"app": _strip_quotes(match.group(1))}}
@@ -30,6 +33,9 @@ def route_instruction(text: str):
     match = re.match(r"^analyze\s+screen\s+for\s+(.+)$", raw, re.I)
     if match:
         return {"action": "analyze_screen_for_app", "args": {"app": _strip_quotes(match.group(1))}}
+    match = re.match(r"^detect\s+visual\s+controls\s+for\s+(.+)$", raw, re.I)
+    if match:
+        return {"action": "detect_visual_controls_for_app", "args": {"app": _strip_quotes(match.group(1))}}
     if low in {"analyze screen", "read screen", "understand screen"}:
         return {"action": "analyze_screen", "args": {}}
     match = re.match(r"^capture\s+screen\s+for\s+(.+)$", raw, re.I)
