@@ -180,7 +180,7 @@ def _iter_controls(window, *, max_nodes=2000, timeout_seconds=2.0, stop_check=No
 
 
 def _assert_no_password_fields(window, stop_check=None):
-    """Block screen capture/OCR when a password edit is exposed by UIA."""
+    """Fail closed when UIA identifies an edit field but cannot prove it is non-password."""
     for control in _iter_controls(
         window, max_nodes=3000, timeout_seconds=2.0, stop_check=stop_check
     ):
@@ -188,19 +188,33 @@ def _assert_no_password_fields(window, stop_check=None):
         try:
             info = control.element_info
             control_type = str(getattr(info, "control_type", "") or "").casefold()
-            if control_type != "edit":
-                continue
-            is_password = getattr(info, "is_password", False)
-            if is_password is True:
-                raise SafetyError("E_PRIV_02", "Screen capture blocked because a password field is present.")
-            probe = getattr(control, "is_password", None)
-            if callable(probe) and probe() is True:
-                raise SafetyError("E_PRIV_02", "Screen capture blocked because a password field is present.")
-        except SafetyError:
-            raise
         except Exception:
-            # Unknown password metadata is not interpreted as a positive match.
+            # A broken, unrelated UIA node does not by itself establish that an
+            # edit field exists. Keep walking; edit-field metadata is checked below.
             continue
+        if control_type != "edit":
+            continue
+
+        try:
+            is_password = getattr(info, "is_password")
+        except Exception as exc:
+            raise SafetyError(
+                "E_PRIV_02",
+                "Screen capture blocked because Skyfall could not verify whether an edit field is a password field.",
+            ) from exc
+
+        # UIAElementInfo.is_password is expected to be a bool. Treat missing,
+        # null, or provider-specific values as unknown rather than safe.
+        if not isinstance(is_password, bool):
+            raise SafetyError(
+                "E_PRIV_02",
+                "Screen capture blocked because password-field metadata is unavailable.",
+            )
+        if is_password:
+            raise SafetyError(
+                "E_PRIV_02",
+                "Screen capture blocked because a password field is present.",
+            )
 
 def _element_record(control):
     info = control.element_info
