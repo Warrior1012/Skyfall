@@ -1,2 +1,7 @@
 keyring>=25.0.0
 keyboard>=0.13.5
+pywinauto>=0.6.8
+psutil>=5.9.0
+dxcam>=0.0.5
+opencv-python>=4.8.0
+numpy>=1.26.0
