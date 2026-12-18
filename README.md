@@ -141,7 +141,7 @@ Implemented capabilities:
 - Coordinate clicks restricted to the selected window's bounds.
 - Exact unique OCR-text matching before a coordinate click.
 - Cooperative stop checks around input dispatch.
-- Bounded UIA traversal and a capture block when UIA explicitly identifies a password edit field.
+- Bounded UIA traversal and fail-closed capture blocking when an Edit control is identified as a password field or its password metadata cannot be verified.
 
 Input dispatch is reported as dispatched, not as semantic success. Some UIA providers expose eager descendant enumeration that can block inside the provider before Python can enforce a timeout.
 
@@ -151,7 +151,8 @@ Implemented opt-in test framework for real, interactive desktop applications:
 
 - Opt-in tests for actual app-window resolution, UIA observation, in-memory capture, and local OCR.
 - Configurable process targets via `SKYFALL_TEST_APP_TARGETS`.
-- Optional browser URL verification against a local test fixture.
+- Browser URL verification against a local test fixture.
+- A real-browser Observe-Act-Verify acceptance test: confirm initial text, invoke one exact UIA button, then require the expected OCR postcondition.
 - Instructions and app matrix in [tests/CROSS_APP_ACCEPTANCE.md](tests/CROSS_APP_ACCEPTANCE.md).
 
 These tests are deliberately separate from ordinary CI because a GitHub-hosted runner does not provide a dependable interactive user desktop. Calculator may be hosted by `ApplicationFrameHost.exe`; process names should be verified rather than assumed.
@@ -280,7 +281,7 @@ The safety layer blocks destructive operations such as drive formatting and atte
 - Sensitive windows/domains are checked against a privacy blocklist before screen capture.
 - Browser capture is refused if the current URL cannot be confirmed.
 - Capture is cropped to the selected window and held in memory.
-- Password-edit fields explicitly exposed by UIA cause capture to be blocked by the P0 privacy guard.
+- Capture is blocked if UIA identifies a password edit field or cannot provide a boolean password status for an Edit control.
 - OCR output may contain sensitive visible text. It is returned to the CLI for the current operation and must not be copied into persistent task logs.
 - P3 microphone audio is held in memory and discarded after transcription; the voice module does not write audio recordings to disk.
 - Whisper model weights may be downloaded/cached on first use. This is model setup, not upload of microphone audio.
@@ -514,7 +515,15 @@ The suite covers voice command routing and local CPU transcription configuration
 
 ### Real Windows cross-app acceptance (P1 test suite on main)
 
-The opt-in procedure is documented in [tests/CROSS_APP_ACCEPTANCE.md](tests/CROSS_APP_ACCEPTANCE.md).
+The opt-in procedure is documented in [tests/CROSS_APP_ACCEPTANCE.md](tests/CROSS_APP_ACCEPTANCE.md). The suite covers real app resolution, UIA, capture, OCR, visual candidates, verified browser origin, and a safe browser Observe-Act-Verify flow using the local registration fixture.
+
+For one combined run after opening the application targets, use:
+
+```powershell
+.\tests\run_v2_acceptance.ps1 -AppTargets "notepad.exe,Code.exe"
+```
+
+The runner starts and cleans up the local fixture server, opens the fixture in the default browser, runs unit/regression tests, and then runs the opt-in real Windows suite. The default app target is `notepad.exe`; additional process names must already be open.
 
 Baseline Notepad test:
 
