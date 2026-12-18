@@ -146,3 +146,34 @@ def scroll(direction: str, amount: int, safety_gate, *, target=None, stop_check=
         raise DesktopAutomationError(f"Scroll failed ({type(exc).__name__}).") from exc
     _check(stop_check)
     return {"direction": direction, "amount": amount, "window": context, "verification": "input_dispatched"}
+
+
+def click_ocr_text(text: str, safety_gate, *, target=None, stop_check=None):
+    """Click the center of one unique OCR text match in the selected window."""
+    wanted = " ".join(str(text or "").casefold().split())
+    if not wanted:
+        raise DesktopAutomationError("OCR target text cannot be empty.")
+    _check(stop_check)
+    from desktop_automation import capture_screen
+    from visual_perception import recognize_text
+    frame, metadata = capture_screen(safety_gate, target=target, stop_check=stop_check)
+    try:
+        origin = metadata.get("frame_origin", (0, 0))
+        observation = recognize_text(frame, origin=origin)
+        matches = [
+            item for item in observation.get("texts", [])
+            if " ".join(str(item.get("text", "")).casefold().split()) == wanted
+        ]
+    finally:
+        del frame
+    if not matches:
+        raise DesktopAutomationError(f"No OCR text exactly matching '{text}' was found.")
+    if len(matches) != 1:
+        raise DesktopAutomationError(f"More than one OCR text region matches '{text}'. Refusing an ambiguous click.")
+    x, y = matches[0]["center"]
+    _check(stop_check)
+    result = click_point(x, y, safety_gate, target=target, stop_check=stop_check)
+    result["matched_text"] = str(text)
+    result["ocr_confidence"] = matches[0].get("confidence")
+    result["verification"] = "ocr_grounded_input_dispatched"
+    return result
