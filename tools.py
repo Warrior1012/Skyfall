@@ -68,7 +68,7 @@ class AmbiguousPathError(ToolError):
         self.name = name
         self.matches = tuple(str(Path(item)) for item in matches)
         choices = "\n".join(f"  [{index}] {path}" for index, path in enumerate(self.matches, 1))
-        super().__init__(f"Multiple folders named '{name}' were found. Choose one:\n{choices}")
+        super().__init__(f"More than one folder named '{name}' was found. Choose one:\n{choices}")
 
 
 def _normalize_name(value: str) -> str:
