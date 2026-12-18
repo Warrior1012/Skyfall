@@ -1,4 +1,4 @@
-"""Deterministic safety, privacy, blocklist, and multi-stop engine for Skydive-Lite V1.1."""
+"""Deterministic safety, privacy, blocklist, and multi-stop engine for Skyfall V2."""
 from enum import Enum
 import ntpath
 import re
