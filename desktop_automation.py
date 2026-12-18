@@ -179,8 +179,40 @@ def _iter_controls(window, *, max_nodes=2000, timeout_seconds=2.0, stop_check=No
         yield control
 
 
+def _is_password_edit_control(control, info):
+    """Read the standard UIA IsPassword property from a pywinauto UIA element."""
+    # A bool property can be supplied by a wrapper or test double. The standard
+    # pywinauto UIAElementInfo API instead exposes the underlying COM element.
+    value = getattr(info, "is_password", None)
+    if isinstance(value, bool):
+        return value
+
+    element = getattr(info, "element", None)
+    getter = getattr(element, "GetCurrentPropertyValue", None)
+    if callable(getter):
+        # UIA_IsPasswordPropertyId from UIAutomationClient.h.
+        # GetCurrentPropertyValue returns the property's documented default
+        # (FALSE) when a provider does not implement it.
+        value = getter(30019)
+        if isinstance(value, bool):
+            return value
+
+    # Compatibility with wrappers that expose password status directly.
+    probe = getattr(control, "is_password", None)
+    if isinstance(probe, bool):
+        return probe
+    if callable(probe):
+        value = probe()
+        if isinstance(value, bool):
+            return value
+
+    raise DesktopAutomationError(
+        "UI Automation could not return a boolean IsPassword value for an Edit control."
+    )
+
+
 def _assert_no_password_fields(window, stop_check=None):
-    """Fail closed when UIA identifies an edit field but cannot prove it is non-password."""
+    """Block capture before DXcam when UIA marks an Edit control as a password."""
     for control in _iter_controls(
         window, max_nodes=3000, timeout_seconds=2.0, stop_check=stop_check
     ):
@@ -189,27 +221,18 @@ def _assert_no_password_fields(window, stop_check=None):
             info = control.element_info
             control_type = str(getattr(info, "control_type", "") or "").casefold()
         except Exception:
-            # A broken, unrelated UIA node does not by itself establish that an
-            # edit field exists. Keep walking; edit-field metadata is checked below.
+            # A broken, unrelated UIA node does not establish that an Edit field
+            # exists. Continue; identified Edit controls are checked strictly.
             continue
         if control_type != "edit":
             continue
-
         try:
-            is_password = getattr(info, "is_password")
+            is_password = _is_password_edit_control(control, info)
         except Exception as exc:
             raise SafetyError(
                 "E_PRIV_02",
-                "Screen capture blocked because Skyfall could not verify whether an edit field is a password field.",
+                "Screen capture blocked because password-field status could not be verified.",
             ) from exc
-
-        # UIAElementInfo.is_password is expected to be a bool. Treat missing,
-        # null, or provider-specific values as unknown rather than safe.
-        if not isinstance(is_password, bool):
-            raise SafetyError(
-                "E_PRIV_02",
-                "Screen capture blocked because password-field metadata is unavailable.",
-            )
         if is_password:
             raise SafetyError(
                 "E_PRIV_02",
