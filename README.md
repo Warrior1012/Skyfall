@@ -377,7 +377,8 @@ The test suite includes regression coverage for areas such as:
 - Application resolution and restricted application blocking.
 - Folder-name lookup, duplicate-folder selection, and cancellation.
 - Numbered file selection, invalid input, and cancellation.
-- V2 UIA observation, privacy-before-observation, browser URL fail-closed/fallback behavior, monitor crop clamping, DXcam cleanup, InvokePattern/click fallback, and in-memory screen capture.
+- V2 UIA observation, privacy-before-observation, browser URL fail-closed/fallback behavior, monitor crop clamping, DXcam cleanup, InvokePattern/click fallback, in-memory screen capture, offline OCR coordinate mapping, and visual frame-diff verification.
+- A local-only unfamiliar registration-page acceptance test is documented in `tests/PHASE2_MANUAL_ACCEPTANCE.md`; it never submits data or creates an account.
 
 **Important:** the presence of tests does not mean they have passed on every machine. Run the suite locally and check the GitHub Actions workflow for the exact commit you are using. Manual Windows testing is also required for real application launching and filesystem behavior.
 
