@@ -116,3 +116,47 @@ def test_new_input_actions_default_to_confirmation(tmp_path):
     gate = SafetyGate(Database(tmp_path / "p0.db"), "PRIVATE")
     for action in ("type_text", "press_keys", "scroll", "click_point"):
         assert gate.classify_permission(action) == PermissionLevel.L2_CONFIRM
+
+
+def test_uia_lazy_traversal_stops_at_node_budget():
+    class LazyWindow:
+        def iter_descendants(self):
+            yield object()
+            yield object()
+            yield object()
+    iterator = input_automation  # keep this test independent from Windows UIA
+    import desktop_automation
+    walked = desktop_automation._iter_controls(LazyWindow(), max_nodes=2, timeout_seconds=1)
+    assert next(walked) is not None
+    assert next(walked) is not None
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="node budget"):
+        next(walked)
+
+
+def test_password_edit_blocks_screen_capture_guard():
+    import desktop_automation
+    from safety import SafetyError
+
+    class PasswordControl:
+        element_info = SimpleNamespace(control_type="Edit", is_password=True)
+
+    class PasswordWindow:
+        def iter_descendants(self):
+            yield PasswordControl()
+
+    with pytest.raises(SafetyError) as exc:
+        desktop_automation._assert_no_password_fields(PasswordWindow())
+    assert exc.value.code == "E_PRIV_02"
+
+
+def test_non_password_edit_does_not_block_capture_guard():
+    import desktop_automation
+
+    class OrdinaryEdit:
+        element_info = SimpleNamespace(control_type="Edit", is_password=False)
+
+    class OrdinaryWindow:
+        def iter_descendants(self):
+            yield OrdinaryEdit()
+
+    desktop_automation._assert_no_password_fields(OrdinaryWindow())
