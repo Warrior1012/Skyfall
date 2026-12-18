@@ -17,6 +17,11 @@ ACTION_LAYER = {
     "open_url": "WIN_API",
     "search_files": "PYTHON_SCRIPT",
     "inspect_window": "UIA",
+    "list_windows": "WIN_API",
+    "inspect_app": "UIA",
+    "focus_app": "WIN_API",
+    "capture_screen_for_app": "VISUAL_AI",
+    "click_control_in_app": "UIA",
     "capture_screen": "VISUAL_AI",
     "click_control": "UIA",
 }
@@ -119,7 +124,7 @@ def main():
 
     print(f"\nSkyfall V2.0-alpha | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
-    print("Commands: inspect window | capture screen | click control <exact name> | open Notepad/Chrome/VS Code | open folder <name> | open file <path> | open https://... | search files for <name> | stop | exit")
+    print("Commands: list windows | inspect app <name or pid:N> | focus app <name> | capture screen for <app> | click control <name> in <app> | inspect window | capture screen | click control <exact name> | open app/folder/file/URL | search files | stop | exit")
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
@@ -179,7 +184,52 @@ def main():
                 )
                 stop.check()
 
-                if action == "inspect_window":
+                if action == "list_windows":
+                    observation = desktop_automation.list_windows(safety, stop_check=stop.check)
+                    result = json.dumps(observation, ensure_ascii=False, indent=2)
+                    verification = "passed"
+                    details = {"window_count": observation["window_count"]}
+                elif action == "inspect_app":
+                    app_target = route["args"]["app"]
+                    observation = desktop_automation.observe_active_window(
+                        safety, target=app_target, stop_check=stop.check
+                    )
+                    result = json.dumps(observation, ensure_ascii=False, indent=2)
+                    verification = "passed"
+                    details = {
+                        "window_title": observation["window"]["title"],
+                        "process_name": observation["window"]["process_name"],
+                        "element_count": observation["element_count"],
+                    }
+                elif action == "focus_app":
+                    app_target = route["args"]["app"]
+                    focus_result = desktop_automation.focus_target_window(
+                        app_target, safety, stop_check=stop.check
+                    )
+                    result = f"Focused {focus_result['window']['title']}."
+                    verification = "passed"
+                    details = focus_result
+                elif action == "capture_screen_for_app":
+                    app_target = route["args"]["app"]
+                    frame, metadata = desktop_automation.capture_screen(
+                        safety, target=app_target, stop_check=stop.check
+                    )
+                    result = (
+                        f"Captured {metadata['width']}x{metadata['height']} frame from "
+                        f"{metadata['window']['title']!r}. Frame remains in memory; not saved."
+                    )
+                    del frame
+                    verification = "passed"
+                    details = {"width": metadata["width"], "height": metadata["height"], "stored": False}
+                elif action == "click_control_in_app":
+                    app_target = route["args"]["app"]
+                    click_result = desktop_automation.click_control_exact(
+                        target, safety, window_target=app_target, stop_check=stop.check
+                    )
+                    result = click_result["verification"]
+                    verification = "passed" if click_result["verified"] else "not_checked"
+                    details = click_result
+                elif action == "inspect_window":
                     observation = desktop_automation.observe_active_window(safety, stop_check=stop.check)
                     result = json.dumps(observation, ensure_ascii=False, indent=2)
                     verification = "passed"
