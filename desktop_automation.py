@@ -7,6 +7,8 @@ import threading
 import time
 from urllib.parse import urlparse
 
+from safety import SafetyError
+
 BROWSER_PROCESSES = frozenset({"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"})
 BROWSER_ADDRESS_IDS = ("omnibox", "addressEditBox", "urlbar-input")
 _CAMERA_CACHE = {}
@@ -148,7 +150,8 @@ def _iter_controls(window, *, max_nodes=2000, timeout_seconds=2.0, stop_check=No
         iterator = iter(window.descendants())
     deadline = time.monotonic() + max(0.05, float(timeout_seconds))
     visited = 0
-    while visited < max(1, int(max_nodes)):
+    limit = max(1, int(max_nodes))
+    while True:
         _stop(stop_check)
         if time.monotonic() >= deadline:
             raise DesktopAutomationError("UI Automation traversal exceeded its time budget.")
@@ -156,9 +159,10 @@ def _iter_controls(window, *, max_nodes=2000, timeout_seconds=2.0, stop_check=No
             control = next(iterator)
         except StopIteration:
             return
+        if visited >= limit:
+            raise DesktopAutomationError("UI Automation traversal exceeded its node budget.")
         visited += 1
         yield control
-    raise DesktopAutomationError("UI Automation traversal exceeded its node budget.")
 
 
 def _assert_no_password_fields(window, stop_check=None):
