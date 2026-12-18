@@ -1,4 +1,4 @@
-"""Optional model adapters for Skydive-Lite V1.1. PRIVATE mode never calls a cloud endpoint."""
+"""Optional model adapters for Skyfall V2. PRIVATE mode never calls a cloud endpoint."""
 import json
 import time
 import urllib.error
