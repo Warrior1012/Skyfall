@@ -44,7 +44,6 @@ APP_INSTALL_PATHS = {
         ("LOCALAPPDATA", "Programs", "Microsoft VS Code", "Code.exe"),
         ("PROGRAMFILES", "Microsoft VS Code", "Code.exe"),
     ),
-    "discord.exe": (("LOCALAPPDATA", "Discord", "Update.exe"),),
     "spotify.exe": (
         ("LOCALAPPDATA", "Microsoft", "WindowsApps", "Spotify.exe"),
         ("PROGRAMFILES", "Spotify", "Spotify.exe"),
@@ -61,7 +60,7 @@ def _normalize_name(value: str) -> str:
     cleaned = (value or "").strip().strip('"').strip("'").casefold()
     if cleaned.endswith(".exe"):
         cleaned = cleaned[:-4]
-    return re.sub(r"\\s+", " ", cleaned)
+    return re.sub(r"\s+", " ", cleaned)
 
 
 def _resolve_system_app(exe_name: str) -> str:
@@ -121,7 +120,17 @@ def _resolve_app_executable(app_name: str) -> str:
 
     found = shutil.which(exe_name)
     if found and Path(found).suffix.casefold() == ".exe":
-        return str(Path(found).resolve())
+        resolved = Path(found).resolve()
+        trusted_roots = []
+        for variable in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA", "SystemRoot"):
+            base = os.environ.get(variable)
+            if base:
+                try:
+                    trusted_roots.append(Path(base).resolve())
+                except (OSError, RuntimeError):
+                    pass
+        if any(resolved.is_relative_to(root) for root in trusted_roots):
+            return str(resolved)
 
     shortcut = _find_start_menu_shortcut(app_name)
     if shortcut:
@@ -203,8 +212,8 @@ def open_path(target: str, expected_kind: str = None, allow_executable: bool = F
         if len(matches) == 1:
             path = Path(matches[0])
         elif len(matches) > 1:
-            choices = "\\n".join(f"  - {item}" for item in matches[:5])
-            raise ToolError(f"More than one folder named '{raw}' was found. Use its full path:\\n{choices}")
+            choices = "\n".join(f"  - {item}" for item in matches[:5])
+            raise ToolError(f"More than one folder named '{raw}' was found. Use its full path:\n{choices}")
         else:
             raise ToolError(f"No folder named '{raw}' was found in your user profile or current folder.")
     elif not path.exists():
