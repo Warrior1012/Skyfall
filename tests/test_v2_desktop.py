@@ -4,7 +4,8 @@ import pytest
 
 import desktop_automation
 from router import route_instruction
-from safety import SafetyError
+from db import Database
+from safety import PermissionLevel, SafetyError, SafetyGate
 
 
 class FakeSafety:
@@ -148,3 +149,10 @@ def test_v2_compare_frames_reports_changed_pixels():
     assert result["changed"] is True
     assert result["changed_ratio"] > 0.2
     assert result["same_dimensions"] is True
+
+
+def test_v2_observation_is_read_only_but_capture_and_click_require_confirmation(tmp_path):
+    gate = SafetyGate(Database(tmp_path / "v2_permissions.db"), "PRIVATE")
+    assert gate.classify_permission("inspect_window") == PermissionLevel.L1_AUTO
+    assert gate.classify_permission("capture_screen") == PermissionLevel.L2_CONFIRM
+    assert gate.classify_permission("click_control") == PermissionLevel.L2_CONFIRM
