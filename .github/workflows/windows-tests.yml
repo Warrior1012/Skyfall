@@ -2,7 +2,7 @@ name: Windows test suite
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/universal-automation-p0-p2, feat/p1-cross-app-acceptance-v2, feat/p2-visual-control-detection-v3, feat/p3-local-voice-assistant]
   pull_request:
     branches: [main, feat/universal-automation-p0-p2, feat/p1-cross-app-acceptance-v2, feat/p2-visual-control-detection-v3, feat/p3-local-voice-assistant]
 
