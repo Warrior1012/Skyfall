@@ -1,47 +1,422 @@
-# Skydive-Lite V1.1.1 (Hardened Safe Core)
+# Skyfall
 
-Windows-first, local-first safe-core scaffold implementing the frozen V1.0 blueprint, V1.1 QA blocker fixes, and a small V1.1.1 usability patch.
+**Windows-first · Local-first · Safety-first desktop automation**
 
-## V1.1.1 usability changes
-- Opens Chrome, Edge, Firefox, VS Code, Discord, Spotify, Blender, and common Windows apps through explicit executable resolution.
-- Discovers other installed desktop apps by matching their Start Menu shortcut or an executable in trusted installation locations on PATH. User input is never passed to a shell.
-- Keeps command shells and powerful system utilities restricted in V1 (for example Command Prompt, PowerShell, Windows Terminal, Registry Editor, and DiskPart).
-- Understands "open a folder <name>", "open the folder <name>", "open folder named <name>", and absolute-path syntax.
-- Resolves folder names by searching the user profile and current working directory with depth and directory exclusions. If multiple folders share a name, the terminal displays numbered full paths and asks which one to open; 0 cancels. The structured ambiguity exception also exposes the candidate list so a future voice/visual UI can render selectable folder cards instead of guessing.
+Skyfall is an early-stage Windows desktop automation project. Its goal is to grow from a predictable, safety-gated command-line tool into a desktop agent that can understand a task, interact with Windows applications, observe what happened, verify results, and respond to user corrections.
 
-## V1.1 security and reliability
-- Blocks UNC/device paths and executable/script files unless explicitly approved at L3.
-- Restricts Ollama to localhost, cloud endpoints to HTTPS, blocks redirects, validates models, logs usage, and enforces the configured monthly budget.
-- Seeds privacy blocklist entries for banking, UPI, password managers, and private browsing.
-- Uses fail-closed permission classification and hard-block patterns for dangerous system operations.
-- Uses closing SQLite connections, writer locking, WAL, constraints, indexes, retention cleanup, and privacy-mode snapshots.
-- Uses os.walk with error skipping, excludes generated/dependency folders, and supports cooperative stop checks. File search displays numbered matches with full paths; select a number to open the chosen file in its Windows default app, or 0 to cancel. Executables still require explicit approval.
-- Includes UTF-8 console handling, safe DB logging, execution telemetry, and global stop hotkey cleanup.
+The repository currently contains the **V1.1.2 safe-core milestone**. It is not yet the full visual desktop agent described in the long-term roadmap.
 
-## Setup (Windows PowerShell)
+- **Platform:** Windows 10/11
+- **Language:** Python
+- **Current interface:** Terminal / command line
+- **Default privacy posture:** PRIVATE
+- **Database:** SQLite
+- **Repository:** https://github.com/Warrior1012/Skyfall
+
+---
+
+## Contents
+
+- [Project status](#project-status)
+- [What Skyfall can do today](#what-skyfall-can-do-today)
+- [Version history](#version-history)
+- [Architecture](#architecture)
+- [Safety and privacy](#safety-and-privacy)
+- [Requirements and installation](#requirements-and-installation)
+- [Running Skyfall](#running-skyfall)
+- [Supported command examples](#supported-command-examples)
+- [Tests and verification](#tests-and-verification)
+- [Known limitations](#known-limitations)
+- [Roadmap](#roadmap)
+
+---
+
+## Project status
+
+**Current milestone: V1.1.2 — Safe-core usability and selection improvements**
+
+V1 is the foundation: deterministic routing, Windows actions, safety checks, persistence, and optional model-provider infrastructure. The V1.1 series hardened that foundation and improved day-to-day usability.
+
+V1.1.2 remains a CLI application. It does not yet see the screen, understand arbitrary application layouts, or autonomously complete multi-step GUI workflows.
+
+The version history below describes the progression of the project milestones. It is not a claim that every milestone has a separate Git tag or formal release artifact.
+
+---
+
+## What Skyfall can do today
+
+### Windows and application operations
+
+- Launch supported Windows applications, including common built-in apps and popular installed apps such as Chrome, Edge, Firefox, VS Code, Discord, Spotify, and Blender when they can be resolved safely.
+- Resolve other installed applications through trusted executable locations or an exact Start Menu shortcut.
+- Open a URL using the system browser, restricted to HTTP and HTTPS.
+- Open a file or folder using the Windows default application.
+- Open a folder by its name when it can be found in the configured search roots.
+
+### File search and selection
+
+- Search for files by name across the configured search roots.
+- Skip common generated or dependency directories during traversal.
+- Display matching files as numbered results with their full paths.
+- Open the exact result selected by the user in its Windows default application.
+- Enter `0` to cancel the selection.
+- Executable or script files remain subject to explicit safety approval.
+
+### Ambiguous folder selection
+
+When more than one folder has the requested name, Skyfall does not silently choose one. It displays numbered full paths and asks the user to select the intended folder, or cancel.
+
+### Stop controls
+
+- Accept a `stop` command.
+- Supports a global stop hotkey when the Windows hotkey dependency and environment allow it.
+- Supports double-tap Escape as an additional stop gesture.
+- Long-running search loops receive cooperative stop checks.
+
+These are bounded V1 capabilities. They should not be confused with visual, mouse-driven automation, which is planned for V2.
+
+---
+
+## Version history
+
+### V1.0 — Initial safe-core foundation
+
+V1.0 established the project structure and the core engineering rules from the original blueprint.
+
+The first foundation was organized around six main modules:
+
+- `agent.py` — CLI entry point and task execution flow.
+- `router.py` — deterministic interpretation of supported command patterns.
+- `llm_provider.py` — optional local/cloud model-provider adapters.
+- `safety.py` — permission levels, privacy checks, and stop controls.
+- `tools.py` — Windows and filesystem operations.
+- `db.py` — SQLite persistence and audit records.
+
+The foundation also introduced:
+
+- A Windows-first execution model.
+- A local-first privacy approach.
+- A default PRIVATE mode.
+- Permission levels for automatic, confirmation-required, explicitly approved, and never-allowed operations.
+- SQLite-backed task and security-event records.
+- A separation between model-provider code and Windows execution tools.
+- A rule that unknown instructions must not be executed as arbitrary commands.
+
+**What V1.0 was:** a safe-core scaffold and a base for controlled automation, not a complete autonomous desktop agent.
+
+### V1.1 — QA hardening and security/reliability fixes
+
+V1.1 focused on making the initial foundation safer and more reliable before adding more capabilities.
+
+The hardening work covered:
+
+- **Privacy and capture policy:** seeded privacy-blocklist entries for sensitive contexts such as banking, UPI, password managers, and private browsing. The policy is designed to block capture before it happens.
+- **Permission handling:** fail-closed permission classification, hard-block patterns for dangerous operations, and explicit approval requirements for executable or script launches.
+- **Path safety:** protections against UNC/device paths and unsafe executable paths.
+- **Model-provider safety:** localhost-only Ollama endpoints in PRIVATE mode, HTTPS-only cloud endpoints, redirect blocking, credential retrieval through Windows Credential Manager via `keyring`, model validation, usage logging, and configured monthly-budget checks.
+- **Database reliability:** SQLite WAL mode, foreign keys and constraints, indexes, writer coordination, connection cleanup, retention handling, and privacy-mode snapshots.
+- **Task and event records:** task steps, LLM usage, artifacts, and security events are recorded without putting API keys or raw screenshots into SQLite.
+- **File-search resilience:** directory traversal skips common generated/dependency folders, handles inaccessible directories, and supports cooperative stop checks.
+- **Console and stop handling:** UTF-8 console handling, safer database logging, execution telemetry, and hotkey cleanup.
+
+The V1.1 work also included regression tests for the security and reliability blockers.
+
+### V1.1.1 — Application discovery and folder-name usability
+
+V1.1.1 made common desktop actions less dependent on exact executable paths.
+
+Changes included:
+
+- Expanded safe application discovery for common Windows apps and popular installed applications.
+- Resolution of supported apps from trusted installation locations.
+- Fallback discovery through exact Start Menu shortcuts for installed applications.
+- Continued blocking of command shells and powerful system utilities, including Command Prompt, PowerShell, Windows Terminal, Registry Editor, and DiskPart.
+- More natural folder commands, including:
+  - `open a folder <name>`
+  - `open the folder <name>`
+  - `open folder named <name>`
+  - `show a folder called <name>`
+- Folder-name lookup across the user profile and current working directory, with depth limits and exclusions for system/dependency directories.
+- Numbered selection when multiple folders share the same name.
+- A dedicated cancellation path so cancelling a folder choice marks the task as cancelled instead of treating it as a generic failure.
+- Regression tests for app discovery, restricted apps, folder lookup, ambiguity, and cancellation.
+
+The important behavior change: if several folders named `Downloads` exist, Skyfall asks which one you mean instead of guessing.
+
+### V1.1.2 — Interactive file-search selection
+
+V1.1.2 completed the same selection workflow for file search.
+
+Changes included:
+
+- File search results now contain matching files rather than matching directory names.
+- Results are displayed as numbered choices.
+- Each choice shows the filename, extension, and full path.
+- The user can select a result by number.
+- Entering `0`, pressing Ctrl+C, or sending EOF cancels the selection.
+- Invalid input is rejected and the selector asks again.
+- The selected file is passed through the normal path-safety and permission checks before opening.
+- Ordinary documents open through their Windows default application.
+- Executable/script files still require the appropriate explicit approval.
+- Cancellation is recorded as a cancelled task.
+- Regression tests cover numbered selection, cancellation, invalid input, and file-only search results.
+
+Example:
+
+```text
+You > search files for resume
+
+Matching files. Which one should I open?
+  [1] Tanishq_Agarwal_Resume.docx (.docx)
+      C:\Users\YourName\Desktop\Tanishq_Agarwal_Resume.docx
+  [2] Tanishq_Agarwal_Resume.pdf (.pdf)
+      C:\Users\YourName\Downloads\Tanishq_Agarwal_Resume.pdf
+  [0] Cancel
+
+Choose a file (0-2) >
+```
+
+The paths above are illustrative. Actual results depend on the files present on the machine and the configured search roots.
+
+---
+
+## Architecture
+
+The current codebase is split into small modules so safety, routing, model connectivity, persistence, and operating-system actions remain separate.
+
+| Module | Responsibility |
+|---|---|
+| `agent.py` | Starts the CLI, creates tasks, applies safety checks, dispatches actions, records outcomes, and handles stop/cancel flows. |
+| `router.py` | Maps a limited set of supported command patterns to structured actions. Unknown commands are rejected. |
+| `llm_provider.py` | Contains optional Ollama and cloud-provider adapters with privacy, endpoint, credential, and usage controls. |
+| `safety.py` | Defines privacy modes, permission levels, authorization checks, sensitive-context blocklists, and stop handling. |
+| `tools.py` | Performs bounded Windows app, path, URL, folder lookup, and file-search operations. |
+| `db.py` | Manages SQLite schema, migrations, task history, step records, settings, provider usage, artifacts, and security events. |
+| `config.py` | Loads application configuration and environment-based settings. |
+| `tests/` | Contains automated regression tests for routing, safety, database behavior, tools, and selection flows. |
+
+### Current execution flow
+
+1. The user enters a command in the terminal.
+2. The deterministic router maps supported wording to an action and arguments.
+3. The safety layer classifies the action and requests confirmation where required.
+4. The agent calls the corresponding bounded tool.
+5. Stop checks are performed at supported checkpoints.
+6. The task outcome and step details are recorded in SQLite.
+7. If a selection is ambiguous, the user chooses a numbered candidate or cancels.
+
+The current CLI does **not** send every instruction to an LLM for free-form planning. The supported command patterns are intentionally limited.
+
+---
+
+## Safety and privacy
+
+Safety is part of the execution design, not an optional feature.
+
+### Privacy modes
+
+The architecture defines three modes:
+
+| Mode | Intended behavior |
+|---|---|
+| `PRIVATE` | Default. No cloud inference. Optional local Ollama use is restricted to localhost. |
+| `FREE_CLOUD_OPT_IN` | Cloud use only with explicit opt-in and the required payload/privacy checks. |
+| `PAID_BYOK` | User-provided cloud credentials, explicit opt-in, and configured budget controls. |
+
+Skyfall must not silently switch from PRIVATE mode to a cloud provider.
+
+### Permission levels
+
+| Level | Meaning |
+|---|---|
+| `L1_AUTO` | Low-risk action that can run automatically. |
+| `L2_CONFIRM` | Requires user confirmation. |
+| `L3_EXPLICIT` | Requires explicit approval, such as typing `APPROVE`. |
+| `L4_NEVER` | Operation is blocked and must not be executed. |
+
+Dangerous system operations, such as disabling security protections or destructive disk operations, belong in the never-allowed category.
+
+### Credential and data handling
+
+- API credentials are retrieved through Windows Credential Manager using `keyring`.
+- API keys must not be hardcoded in source files or stored in SQLite.
+- Raw screenshots are not stored in SQLite.
+- Sensitive application contexts are intended to be blocked before screen capture is introduced.
+- Cloud use must be opt-in; PRIVATE mode must not silently fall back to cloud.
+
+V1.1.2 does not yet perform screen capture. The privacy blocklist and capture policy are groundwork for future visual capabilities.
+
+---
+
+## Requirements and installation
+
+### Requirements
+
+- Windows 10 or Windows 11.
+- Python 3.11 recommended.
+- Git.
+- Internet access only for cloning the repository and installing Python dependencies. Core local operations do not require cloud inference.
+
+### Clone the repository
+
+Open PowerShell:
+
+```powershell
+git clone https://github.com/Warrior1012/Skyfall.git
+cd Skyfall
+```
+
+### Create and activate a virtual environment
+
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
+```
+
+If PowerShell blocks activation, use this for the current terminal session:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+```
+
+### Install dependencies
+
+```powershell
 python -m pip install --upgrade pip
-pip install -r requirements.txt -r requirements-dev.txt
-pytest -v
+pip install -r requirements.txt
+pip install -r requirements-dev.txt
+```
+
+---
+
+## Running Skyfall
+
+Start the CLI from the repository root:
+
+```powershell
 python agent.py
 ```
 
-## Example commands
+The program prints the active privacy mode, database location, supported command hints, and stop-control availability.
+
+To exit:
+
+```text
+You > exit
+```
+
+---
+
+## Supported command examples
+
+Use the command patterns currently supported by the deterministic router.
+
 ```text
 open Notepad
 open Chrome
 open VS Code
-open a folder tanishq
-open folder "C:\Users\YourName\Desktop\tanishq"
+
+open a folder Downloads
+open the folder Projects
+open folder named tanishq
+open folder "C:\Users\YourName\Desktop\Projects"
+
+open file "C:\Users\YourName\Documents\notes.pdf"
+
 open https://youtube.com
+
 search files for resume
-# Choose a numbered result to open it; enter 0 to cancel.
+
+stop
+exit
 ```
 
-## Notes
-- PRIVATE is the default privacy mode.
-- No screenshots, UI Automation, visual AI, or automatic cloud fallback exist in V1.1.
-- API keys are not stored in source files or SQLite; use Windows Credential Manager via keyring.
-- Folder-name lookup searches the user profile and current working directory, skipping system/dependency folders. Duplicate names are never silently auto-selected: choose a numbered path in the terminal or cancel.
+Notes:
+
+- App availability depends on what is installed and whether Skyfall can resolve it safely.
+- Folder-name lookup can return multiple candidates. Select the correct numbered path.
+- File search can return multiple candidates. Select the correct numbered file.
+- Enter `0` to cancel either selection.
+- Executable/script files are subject to explicit approval.
+- Unknown instructions are rejected rather than executed as shell commands.
+
+---
+
+## Tests and verification
+
+Install the development dependencies and run:
+
+```powershell
+python -m pytest -v
+```
+
+The test suite includes regression coverage for areas such as:
+
+- Router parsing and URL handling.
+- Permission classification and never-allowed patterns.
+- Privacy blocklist behavior.
+- Model-provider endpoint and budget checks.
+- SQLite migrations, constraints, and privacy redaction.
+- File-search traversal and stop checks.
+- Application resolution and restricted application blocking.
+- Folder-name lookup, duplicate-folder selection, and cancellation.
+- Numbered file selection, invalid input, and cancellation.
+
+**Important:** the presence of tests does not mean they have passed on every machine. Run the suite locally and check the GitHub Actions workflow for the exact commit you are using. Manual Windows testing is also required for real application launching and filesystem behavior.
+
+---
+
+## Known limitations
+
+V1.1.2 is deliberately limited.
+
+- Terminal interface only; there is no graphical overlay or visual selection panel.
+- No screen capture, screenshot understanding, or visual AI.
+- No UI Automation or mouse/keyboard control of arbitrary application interfaces.
+- No Observe–Act–Verify loop for GUI workflows.
+- No autonomous multi-step task planner in the current CLI.
+- The deterministic router supports a limited set of command patterns; arbitrary natural-language requests are not guaranteed to work.
+- Optional model-provider adapters exist, but the current CLI action flow is not a general LLM-driven desktop agent.
+- Opening an application or URL is not the same as verifying that the intended in-app task was completed.
+- A cooperative stop can interrupt supported loops at checkpoints; it cannot guarantee that an operating-system action already in progress is instantly reversible.
+
+---
+
+## Roadmap
+
+### V2 — Visual desktop automation
+
+Planned work:
+
+1. Windows UI Automation (UIA) for structured application controls.
+2. Screen capture integration using `dxcam`.
+3. Frame comparison and change detection using OpenCV.
+4. An Observe → Act → Verify execution loop.
+5. Support for unfamiliar websites and desktop interfaces.
+6. Safety checks and stop handling throughout the interaction loop.
+
+The objective is not simply to click coordinates. Skyfall should inspect the current state, choose a grounded action, execute it, and verify the resulting state before continuing.
+
+### Later milestones
+
+- **V3:** voice interaction or creator-workflow capabilities.
+- **V4:** desktop overlay, teach/guide mode, richer cross-application workflows, and real-time mid-task steering.
+
+These are roadmap intentions, not features available in V1.1.2.
+
+---
+
+## Development principles
+
+- Local-first by default; cloud is optional and requires explicit consent.
+- No silent privacy-mode downgrade or cloud fallback.
+- Prefer Windows APIs and structured automation over brittle coordinate-only actions.
+- Unknown or unsafe commands fail closed.
+- Ambiguous targets are shown to the user; Skyfall must not guess.
+- Preserve working V1 behavior with regression tests as new capabilities are added.
+- Keep model providers independent from the operating-system execution layer.
+
+---
+
+**Skyfall V1.1.2 — Safe-core milestone. V2 development begins from this foundation.**
