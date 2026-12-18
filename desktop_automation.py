@@ -456,9 +456,18 @@ def _resolve_window_target(query: str):
 
 
 def list_windows(safety_gate, *, stop_check=None):
-    """List visible, non-blocklisted top-level windows without reading their UI trees."""
+    """List privacy-eligible windows and aggregate why other windows were skipped.
+
+    Blocked window titles, process names, URLs, and handles are deliberately not
+    returned in the skip summary so the diagnostic cannot disclose private context.
+    """
     _stop(stop_check)
     safe = []
+    skipped = {
+        "privacy_blocked": 0,
+        "browser_url_unconfirmed": 0,
+        "inspection_error": 0,
+    }
     for hwnd, window, title, process_name, pid in _enumerate_windows():
         _stop(stop_check)
         try:
@@ -466,7 +475,18 @@ def list_windows(safety_gate, *, stop_check=None):
             safety_gate.assert_capture_allowed(title, process_name, url="")
             url = _browser_url(window, process_name)
             safety_gate.assert_capture_allowed(title, process_name, url=url)
-        except Exception:
+        except DesktopAutomationError as exc:
+            if "Browser capture blocked" in str(exc):
+                skipped["browser_url_unconfirmed"] += 1
+            else:
+                skipped["inspection_error"] += 1
+            continue
+        except Exception as exc:
+            code = str(getattr(exc, "code", "") or "")
+            if code.startswith("E_PRIV"):
+                skipped["privacy_blocked"] += 1
+            else:
+                skipped["inspection_error"] += 1
             continue
         safe.append({
             "title": title,
@@ -474,7 +494,13 @@ def list_windows(safety_gate, *, stop_check=None):
             "process_id": pid,
             "hwnd": hwnd,
         })
-    return {"windows": safe, "window_count": len(safe)}
+    skipped_count = sum(skipped.values())
+    return {
+        "windows": safe,
+        "window_count": len(safe),
+        "skipped_count": skipped_count,
+        "skipped_by_reason": skipped,
+    }
 
 
 def focus_target_window(target: str, safety_gate, *, stop_check=None):
