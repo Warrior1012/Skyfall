@@ -31,22 +31,43 @@ def route_instruction(text: str):
     match = re.match(r"^capture\s+screen\s+for\s+(.+)$", raw, flags=re.IGNORECASE)
     if match:
         return {"action": "capture_screen_for_app", "args": {"app": _strip_quotes(match.group(1))}}
+    # Quoted control names may themselves contain the word "in" (for example,
+    # "New chat in aiml"). Match the closing quote before parsing the app separator.
     match = re.match(
-        r"^click\s+control\s+(.+?)\s+in\s+(.+?)\s+expect(?:ing)?\s+text\s+(.+)$",
+        r"""^click\s+control\s+(?P<quote>["'])(?P<target>.*?)(?P=quote)\s+in\s+(?P<app>.+?)\s+expect(?:ing)?\s+text\s+(?P<expected>.+)$""",
         raw, flags=re.IGNORECASE,
     )
     if match:
         return {
             "action": "click_control_expect_text",
             "args": {
-                "target": _strip_quotes(match.group(1)),
-                "app": _strip_quotes(match.group(2)),
-                "expected_text": _strip_quotes(match.group(3)),
+                "target": match.group("target").strip(),
+                "app": _strip_quotes(match.group("app")),
+                "expected_text": _strip_quotes(match.group("expected")),
             },
         }
+    match = re.match(
+        r"""^click\s+control\s+(?P<quote>["'])(?P<target>.*?)(?P=quote)\s+in\s+(?P<app>.+)$""",
+        raw, flags=re.IGNORECASE,
+    )
+    if match:
+        return {
+            "action": "click_control_in_app",
+            "args": {
+                "target": match.group("target").strip(),
+                "app": _strip_quotes(match.group("app")),
+            },
+        }
+    # Backward-compatible parsing for unquoted control names.
     match = re.match(r"^click\s+control\s+(.+?)\s+in\s+(.+)$", raw, flags=re.IGNORECASE)
     if match:
-        return {"action": "click_control_in_app", "args": {"target": _strip_quotes(match.group(1)), "app": _strip_quotes(match.group(2))}}
+        return {
+            "action": "click_control_in_app",
+            "args": {
+                "target": _strip_quotes(match.group(1)),
+                "app": _strip_quotes(match.group(2)),
+            },
+        }
     if low in {"inspect window", "observe window", "inspect active window"}:
         return {"action": "inspect_window", "args": {}}
     if low in {"capture screen", "take screen capture", "observe screen"}:
