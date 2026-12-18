@@ -75,7 +75,7 @@ def test_real_application_capture_and_local_ocr(target, safety_gate):
 def test_real_browser_local_fixture_url_is_verified(safety_gate):
     target = os.getenv("SKYFALL_TEST_BROWSER_TARGET", "").strip()
     if not target:
-        pytest.skip("set SKYFALL_TEST_BROWSER_TARGET to a unique browser HWND selector")
+        pytest.skip("set SKYFALL_TEST_BROWSER_TARGET to the local fixture browser window")
     observation = desktop_automation.observe_active_window(
         safety_gate, target=target, max_elements=120
     )
@@ -84,6 +84,35 @@ def test_real_browser_local_fixture_url_is_verified(safety_gate):
         "Browser URL was not verified as the local fixture origin. "
         "Open tests/fixtures/unfamiliar_registration.html on the local test server."
     )
+
+
+def test_real_browser_local_fixture_observe_act_verify(safety_gate):
+    """Exercise a harmless local UIA click and verify its visible OCR postcondition."""
+    target = os.getenv("SKYFALL_TEST_BROWSER_TARGET", "").strip()
+    if not target:
+        pytest.skip("set SKYFALL_TEST_BROWSER_TARGET to the local fixture browser window")
+
+    before = visual_perception.analyze_screen(
+        safety_gate, target=target, max_text_regions=120, max_ui_elements=120
+    )
+    assert visual_perception.expected_text_present(
+        before, "Waiting for preview."
+    ), "The local fixture was not in its untouched pre-click state."
+    assert visual_perception.expected_text_present(
+        before, "Local Registration Demo"
+    ), "The selected browser window does not show the expected local fixture."
+
+    click_result = desktop_automation.click_control_exact(
+        "Preview registration", safety_gate, window_target=target
+    )
+    assert click_result["control_name"] == "Preview registration"
+
+    after = visual_perception.analyze_screen(
+        safety_gate, target=target, max_text_regions=120, max_ui_elements=120
+    )
+    assert visual_perception.expected_text_present(
+        after, "Preview ready. Nothing was submitted."
+    ), "The local preview button was clicked but its expected visible result was not detected."
 
 
 def test_real_application_can_be_resolved_without_app_specific_adapter():

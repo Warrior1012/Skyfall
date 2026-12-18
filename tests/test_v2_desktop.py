@@ -149,6 +149,72 @@ def test_v2_capture_privacy_gate_runs_before_dxcam(monkeypatch):
     fake_dxcam.create.assert_not_called()
 
 
+def test_v2_password_edit_field_blocks_capture_before_dxcam(monkeypatch):
+    password = FakeControl("Password", control_type="Edit")
+    password.element_info.is_password = True
+    window = FakeWindow([password], title="Local sign-in form")
+    patch_window(monkeypatch, window)
+    monitor_lookup = MagicMock()
+    monkeypatch.setattr(desktop_automation, "_monitor_for_window", monitor_lookup)
+
+    with pytest.raises(SafetyError, match="password field"):
+        desktop_automation.capture_screen(FakeSafety())
+
+    monitor_lookup.assert_not_called()
+
+
+def test_v2_password_field_uses_standard_uia_property_id():
+    from types import SimpleNamespace
+
+    element = MagicMock()
+    element.GetCurrentPropertyValue.return_value = True
+    info = SimpleNamespace(control_type="Edit", element=element)
+    control = SimpleNamespace(element_info=info)
+
+    assert desktop_automation._is_password_edit_control(control, info) is True
+    element.GetCurrentPropertyValue.assert_called_once_with(30019)
+
+
+def test_v2_non_password_edit_uses_standard_uia_property_id():
+    from types import SimpleNamespace
+
+    element = MagicMock()
+    element.GetCurrentPropertyValue.return_value = False
+    info = SimpleNamespace(control_type="Edit", element=element)
+    control = SimpleNamespace(element_info=info)
+
+    assert desktop_automation._is_password_edit_control(control, info) is False
+    element.GetCurrentPropertyValue.assert_called_once_with(30019)
+
+
+def test_v2_password_guard_allows_edit_when_uia_reports_non_password():
+    from types import SimpleNamespace
+
+    element = MagicMock()
+    element.GetCurrentPropertyValue.return_value = False
+    control = SimpleNamespace(
+        element_info=SimpleNamespace(control_type="Edit", element=element)
+    )
+    window = FakeWindow([control])
+
+    desktop_automation._assert_no_password_fields(window)
+
+    element.GetCurrentPropertyValue.assert_called_once_with(30019)
+
+
+def test_v2_unknown_password_metadata_fails_closed(monkeypatch):
+    from types import SimpleNamespace
+
+    class EditWithoutPasswordMetadata:
+        element_info = SimpleNamespace(name="Password", control_type="Edit")
+
+    window = FakeWindow([EditWithoutPasswordMetadata()], title="Local sign-in form")
+    patch_window(monkeypatch, window)
+
+    with pytest.raises(SafetyError, match="password-field status"):
+        desktop_automation.capture_screen(FakeSafety())
+
+
 def test_v2_compare_frames_reports_changed_pixels():
     import numpy as np
     before = np.zeros((20, 20, 3), dtype=np.uint8)
