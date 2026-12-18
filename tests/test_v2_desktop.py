@@ -323,3 +323,22 @@ def test_click_falls_back_when_invoke_pattern_raises(monkeypatch):
     monkeypatch.setattr(desktop_automation, "_window_is_foreground", lambda _window: True)
     desktop_automation.click_control_exact("Save", FakeSafety())
     assert control._clicked is True
+
+
+
+def test_browser_url_falls_back_to_visible_address_edit_control():
+    class AddressEdit:
+        def __init__(self, value):
+            self.element_info = MagicMock()
+            self.element_info.name = "Address and search bar"
+            self.element_info.automation_id = "localized-address-control"
+            self.element_info.control_type = "Edit"
+            self._value = value
+        def is_visible(self):
+            return True
+        def is_enabled(self):
+            return True
+        def get_value(self):
+            return self._value
+    window = FakeWindow([AddressEdit("example.com/path")])
+    assert desktop_automation._browser_url(window, "chrome.exe") == "https://example.com/path"
