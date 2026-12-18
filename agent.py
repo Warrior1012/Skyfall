@@ -43,6 +43,30 @@ def _prompt_confirmation(level: PermissionLevel, action: str, target: str) -> st
     return None
 
 
+def _prompt_path_choice(matches, stop_check=None):
+    """CLI selector; future voice/visual frontends can render the same matches."""
+    print("\nMultiple folders found. Which one should I open?")
+    for index, path in enumerate(matches, 1):
+        print(f"  [{index}] {path}")
+    print("  [0] Cancel")
+
+    while True:
+        if stop_check:
+            stop_check()
+        try:
+            answer = input(f"Choose a folder (0-{len(matches)}) > ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\nFolder selection cancelled.")
+            return None
+        if stop_check:
+            stop_check()
+        if answer == "0":
+            return None
+        if answer.isdigit() and 1 <= int(answer) <= len(matches):
+            return matches[int(answer) - 1]
+        print(f"Enter a number from 0 to {len(matches)}.")
+
+
 def main():
     _configure_utf8_console()
 
@@ -127,12 +151,23 @@ def main():
                     verification = "not_checked"
                     details = {"app": target.casefold()}
                 elif action == "open_path":
-                    result = tools.open_path(
-                        target,
-                        expected_kind=route["args"].get("expected_kind"),
-                        allow_executable=(level == PermissionLevel.L3_EXPLICIT and confirmation == "APPROVE"),
-                        stop_check=stop.check,
-                    )
+                    try:
+                        result = tools.open_path(
+                            target,
+                            expected_kind=route["args"].get("expected_kind"),
+                            allow_executable=(level == PermissionLevel.L3_EXPLICIT and confirmation == "APPROVE"),
+                            stop_check=stop.check,
+                        )
+                    except tools.AmbiguousPathError as exc:
+                        selected = _prompt_path_choice(exc.matches, stop_check=stop.check)
+                        if selected is None:
+                            raise tools.ToolError("Folder selection cancelled.")
+                        result = tools.open_path(
+                            selected,
+                            expected_kind="folder",
+                            allow_executable=False,
+                            stop_check=stop.check,
+                        )
                     verification = "not_checked"
                     details = {"kind": route["args"].get("expected_kind") or "any"}
                 elif action == "open_url":
