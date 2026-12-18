@@ -86,6 +86,8 @@ def press_keys(keys: str, safety_gate, *, target=None, stop_check=None):
         raise DesktopAutomationError("Unsupported key or key combination.")
     if len(set(tokens)) != len(tokens):
         raise DesktopAutomationError("Duplicate keys are not allowed.")
+    if set(tokens) == {"CTRL", "ALT", "DELETE"}:
+        raise DesktopAutomationError("CTRL+ALT+DELETE is a protected Windows security sequence.")
     _check(stop_check)
     window, context = _target_window(target, safety_gate, stop_check)
     modifiers = {"CTRL": "^", "ALT": "%", "SHIFT": "+", "WIN": "#"}
