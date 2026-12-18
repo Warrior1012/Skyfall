@@ -156,3 +156,34 @@ def test_v2_observation_is_read_only_but_capture_and_click_require_confirmation(
     assert gate.classify_permission("inspect_window") == PermissionLevel.L1_AUTO
     assert gate.classify_permission("capture_screen") == PermissionLevel.L2_CONFIRM
     assert gate.classify_permission("click_control") == PermissionLevel.L2_CONFIRM
+
+
+def test_active_window_uses_windows_foreground_handle(monkeypatch):
+    from types import SimpleNamespace
+
+    expected_window = FakeWindow([], title="Notepad")
+    desktop = MagicMock()
+    desktop.window.return_value.wrapper_object.return_value = expected_window
+    monkeypatch.setitem(sys.modules, "pywinauto", SimpleNamespace(Desktop=MagicMock(return_value=desktop)))
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(GetForegroundWindow=lambda: 5678))
+    monkeypatch.setitem(sys.modules, "psutil", SimpleNamespace(
+        Process=lambda pid: SimpleNamespace(name=lambda: "notepad.exe")
+    ))
+
+    window, title, process_name, pid = desktop_automation._active_window()
+
+    assert window is expected_window
+    assert title == "Notepad"
+    assert process_name == "notepad.exe"
+    assert pid == 1234
+    desktop.window.assert_called_once_with(handle=5678)
+
+
+def test_active_window_rejects_missing_foreground_handle(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "pywinauto", SimpleNamespace(Desktop=MagicMock()))
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(GetForegroundWindow=lambda: 0))
+
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="No active desktop window"):
+        desktop_automation._active_window()
