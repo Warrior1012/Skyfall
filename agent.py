@@ -62,7 +62,7 @@ def main():
 
     print(f"\nSkydive-Lite V1.1 | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
-    print("Commands: open Notepad | open folder <path> | open file <path> | open https://... | search files for <name> | stop | exit")
+    print("Commands: open Notepad/Chrome/VS Code | open a folder <name> or open folder <path> | open file <path> | open https://... | search files for <name> | stop | exit")
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
