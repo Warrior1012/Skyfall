@@ -187,6 +187,21 @@ def test_v2_non_password_edit_uses_standard_uia_property_id():
     element.GetCurrentPropertyValue.assert_called_once_with(30019)
 
 
+def test_v2_password_guard_allows_edit_when_uia_reports_non_password():
+    from types import SimpleNamespace
+
+    element = MagicMock()
+    element.GetCurrentPropertyValue.return_value = False
+    control = SimpleNamespace(
+        element_info=SimpleNamespace(control_type="Edit", element=element)
+    )
+    window = FakeWindow([control])
+
+    desktop_automation._assert_no_password_fields(window)
+
+    element.GetCurrentPropertyValue.assert_called_once_with(30019)
+
+
 def test_v2_unknown_password_metadata_fails_closed(monkeypatch):
     from types import SimpleNamespace
 
