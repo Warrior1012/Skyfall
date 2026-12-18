@@ -10,6 +10,7 @@ from router import route_instruction
 from safety import PermissionLevel, SafetyError, SafetyGate, StopController
 import tools
 import desktop_automation
+import visual_perception
 
 
 ACTION_LAYER = {
@@ -24,6 +25,8 @@ ACTION_LAYER = {
     "capture_screen_for_app": "VISUAL_AI",
     "click_control_in_app": "UIA",
     "capture_screen": "VISUAL_AI",
+    "analyze_screen": "VISUAL_AI",
+    "analyze_screen_for_app": "VISUAL_AI",
     "click_control": "UIA",
 }
 
@@ -135,7 +138,7 @@ def main():
 
     print(f"\nSkyfall V2.0-alpha | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
-    print("Commands: list windows | inspect app <name or pid:N> | focus app <name> | capture screen for <app> | click control <name> in <app> | inspect window | capture screen | click control <exact name> | open app/folder/file/URL | search files | stop | exit")
+    print("Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | capture screen | click control <exact name> | open app/folder/file/URL | search files | stop | exit")
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
@@ -220,6 +223,29 @@ def main():
                     result = f"Focused {focus_result['window']['title']}."
                     verification = "passed"
                     details = focus_result
+                elif action == "analyze_screen_for_app":
+                    app_target = route["args"]["app"]
+                    observation = visual_perception.analyze_screen(
+                        safety, target=app_target, stop_check=stop.check
+                    )
+                    result = json.dumps(observation, ensure_ascii=False, indent=2)
+                    verification = "passed"
+                    details = {
+                        "text_count": observation["ocr"]["text_count"],
+                        "element_count": observation["ui"]["element_count"],
+                        "stored": False,
+                    }
+                elif action == "analyze_screen":
+                    observation = visual_perception.analyze_screen(
+                        safety, stop_check=stop.check
+                    )
+                    result = json.dumps(observation, ensure_ascii=False, indent=2)
+                    verification = "passed"
+                    details = {
+                        "text_count": observation["ocr"]["text_count"],
+                        "element_count": observation["ui"]["element_count"],
+                        "stored": False,
+                    }
                 elif action == "capture_screen_for_app":
                     app_target = route["args"]["app"]
                     frame, metadata = desktop_automation.capture_screen(
