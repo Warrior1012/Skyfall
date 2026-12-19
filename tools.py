@@ -268,14 +268,37 @@ def open_url(url: str) -> str:
     return "Opened URL in the default browser."
 
 
+def default_search_roots(home=None, environ=None):
+    """Desktop/Documents/Downloads, including folders redirected into OneDrive."""
+    home = Path(home) if home is not None else Path.home()
+    env = environ if environ is not None else os.environ
+    bases = [home]
+    for variable in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        value = (env.get(variable) or "").strip()
+        if value:
+            bases.append(Path(value))
+    roots, seen = [], set()
+    for base in bases:
+        for name in ("Desktop", "Documents", "Downloads"):
+            candidate = base / name
+            try:
+                if not candidate.is_dir():
+                    continue
+                marker = str(candidate.resolve()).casefold()
+            except OSError:
+                continue
+            if marker not in seen:
+                seen.add(marker)
+                roots.append(candidate)
+    return roots or [home / "Desktop", home / "Documents", home / "Downloads"]
+
+
 def search_files(target: str, roots=None, limit: int = 30, stop_check=None):
     query = (target or "").strip().casefold()
     if not query:
         raise ToolError("Search query cannot be empty.")
     capped_limit = max(1, min(int(limit), 100))
-    roots = roots if roots is not None else [
-        Path.home() / "Desktop", Path.home() / "Documents", Path.home() / "Downloads",
-    ]
+    roots = roots if roots is not None else default_search_roots()
     results, seen_count = [], 0
 
     def _ignore_os_error(_err):

@@ -1,6 +1,8 @@
 """Deterministic local router for Skyfall. Unknown instructions are never executed."""
 import re
 
+from creator_commands import parse_creator_command
+
 
 def _strip_quotes(text: str) -> str:
     cleaned = text.strip()
@@ -19,6 +21,16 @@ def route_instruction(text: str):
 
     if low in {"voice", "start voice input", "listen for a command"}:
         return {"action": "voice_input", "args": {}}
+
+    if low in {"voice session", "start voice session", "hands free", "hands-free", "start hands-free voice",
+               "start hands free voice", "start voice control"}:
+        return {"action": "voice_session", "args": {}}
+    if low in {"exit voice session", "exit voice", "stop listening"}:
+        return {"action": "exit_voice", "args": {}}
+
+    creator_route = parse_creator_command(raw)
+    if creator_route:
+        return creator_route
 
     if low in {"stop", "cancel", "abort", "emergency stop"}:
         return {"action": "stop", "args": {}}

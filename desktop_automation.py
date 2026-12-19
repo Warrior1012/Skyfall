@@ -633,11 +633,11 @@ def _resolve_window_target(query: str):
         alias = _APP_ALIASES.get(wanted.casefold())
         process_query = (alias or wanted).casefold()
         expected_exe = process_query if process_query.endswith(".exe") else process_query + ".exe"
-        matches = [
-            item for item in windows
-            if item[3].casefold() in {process_query, expected_exe}
-            or wanted.casefold() in item[2].casefold()
-        ]
+        # Prefer a real process match. Fall back to title text only when no process
+        # matches, so a browser tab titled "notepad" cannot shadow the Notepad app.
+        matches = [item for item in windows if item[3].casefold() in {process_query, expected_exe}]
+        if not matches:
+            matches = [item for item in windows if wanted.casefold() in item[2].casefold()]
     if not matches:
         raise DesktopAutomationError(
             f"No visible application window matched '{wanted}'. Try 'list windows' to see available targets."
@@ -650,6 +650,15 @@ def _resolve_window_target(query: str):
             f"Application target '{wanted}' is ambiguous. Matches: {choices}. Use hwnd:<number> from list windows to select one exact window."
         )
     return matches[0][1], matches[0][2], matches[0][3], matches[0][4], matches[0][0]
+
+
+def describe_target(query: str) -> str:
+    """Human-readable 'window "<title>" (<process>)' for a confirmation prompt; '' if unresolved."""
+    try:
+        _window, title, process, _pid, _hwnd = _resolve_window_target(query)
+    except Exception:
+        return ""
+    return f'window "{title[:60]}" ({process})'
 
 
 def list_windows(safety_gate, *, stop_check=None):

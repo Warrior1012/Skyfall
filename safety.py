@@ -32,6 +32,11 @@ EXECUTABLE_EXTENSIONS = frozenset({
     ".hta", ".reg", ".msi", ".msp", ".msix", ".scr",
     ".lnk", ".url", ".com", ".pif", ".cpl", ".msc",
     ".jar", ".py", ".pyw", ".sh", ".application", ".appref-ms",
+    # Macro-enabled Office files, installers/packages, disk images, and shell-handled types.
+    ".docm", ".xlsm", ".pptm", ".dotm", ".xltm", ".potm", ".xlam", ".ppam", ".xll", ".wll",
+    ".chm", ".iso", ".img", ".vhd", ".vhdx", ".appx", ".appxbundle", ".msixbundle",
+    ".inf", ".rdp", ".settingcontent-ms", ".library-ms", ".search-ms", ".gadget",
+    ".ws", ".cab", ".diagcab", ".ps1xml", ".psc1", ".dll", ".ocx", ".sys",
 })
 
 
@@ -165,6 +170,16 @@ class SafetyGate:
         )
     )
 
+    # Clicking something whose visible label means "destroy / send / pay" needs explicit approval.
+    LABEL_CLICK_ACTIONS = frozenset({
+        "click_control", "click_control_in_app", "click_control_expect_text", "click_ocr_text",
+    })
+    RISKY_LABEL_REGEX = re.compile(
+        r"\b(?:delete|remove|erase|format|uninstall|install|send|submit|pay|purchase|buy|"
+        r"order|transfer|confirm payment|place order|sign out|log out|empty|reset|wipe)\b",
+        re.IGNORECASE,
+    )
+
     def __init__(self, db, privacy_mode: str = "PRIVATE"):
         self.db = db
         self.privacy_mode = PrivacyMode(privacy_mode)
@@ -205,6 +220,8 @@ class SafetyGate:
                 return PermissionLevel.L4_NEVER
 
         if action_key in self.SENSITIVE_ACTIONS:
+            return PermissionLevel.L3_EXPLICIT
+        if action_key in self.LABEL_CLICK_ACTIONS and self.RISKY_LABEL_REGEX.search(target or ""):
             return PermissionLevel.L3_EXPLICIT
         if action_key == "open_path" and (
             has_executable_extension(target) or has_executable_extension(instruction)

@@ -7,3 +7,4 @@ opencv-python-headless>=4.8.0
 numpy>=1.26.0
 rapidocr>=3.10.0
 onnxruntime>=1.17.0
+pywin32>=306; sys_platform == "win32"

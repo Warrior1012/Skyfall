@@ -5,15 +5,46 @@ Faster-Whisper on CPU. No audio is written to disk and no cloud API is used.
 """
 from __future__ import annotations
 
+import math
 import os
 import queue
+import threading
 import time
+from dataclasses import dataclass
 
 import numpy as np
 
 
 class VoiceInputError(RuntimeError):
     """Raised when local voice capture or transcription cannot complete."""
+
+
+@dataclass(frozen=True)
+class Transcript:
+    """A local transcription plus how sure the model was. Audio is never kept."""
+    text: str
+    confidence: float = 1.0       # 0..1 (geometric-mean token probability of the best segments)
+    language: str = ""
+
+
+_MODEL_CACHE = {}
+_MODEL_LOCK = threading.Lock()
+
+
+def _cached(key, factory):
+    """Load heavy models once per process (Whisper/Silero take seconds to initialise)."""
+    with _MODEL_LOCK:
+        if key not in _MODEL_CACHE:
+            _MODEL_CACHE[key] = factory()
+        return _MODEL_CACHE[key]
+
+
+def _whisper_runtime():
+    """CPU/int8 by default. Opt in to CUDA with SKYFALL_WHISPER_DEVICE=cuda (needs CUDA libs)."""
+    device = (os.getenv("SKYFALL_WHISPER_DEVICE") or "cpu").strip().casefold()
+    if device not in {"cpu", "cuda"}:
+        device = "cpu"
+    return device, ("float16" if device == "cuda" else "int8")
 
 
 def record_utterance(
@@ -40,7 +71,7 @@ def record_utterance(
 
     try:
         torch.set_num_threads(1)
-        vad_model = load_silero_vad()
+        vad_model = _cached(("silero", id(load_silero_vad)), load_silero_vad)
         vad = VADIterator(
             vad_model,
             sampling_rate=sample_rate,
@@ -112,8 +143,8 @@ def record_utterance(
     return audio
 
 
-def transcribe_audio(audio, *, model_name: str | None = None, language: str | None = None) -> str:
-    """Transcribe an in-memory float32 audio array using local Faster-Whisper."""
+def transcribe_detailed(audio, *, model_name: str | None = None, language: str | None = None) -> Transcript:
+    """Transcribe in-memory float32 audio locally and report a confidence score."""
     if audio is None:
         raise VoiceInputError("No audio was provided.")
     samples = np.asarray(audio, dtype=np.float32).reshape(-1)
@@ -128,26 +159,59 @@ def transcribe_audio(audio, *, model_name: str | None = None, language: str | No
         ) from exc
 
     selected_model = model_name or os.getenv("SKYFALL_WHISPER_MODEL", "base")
+    device, compute = _whisper_runtime()
+    language = language or (os.getenv("SKYFALL_VOICE_LANGUAGE") or "").strip() or None
     try:
-        model = WhisperModel(selected_model, device="cpu", compute_type="int8")
-        segments, _info = model.transcribe(
+        model = _cached(
+            ("whisper", id(WhisperModel), selected_model, device, compute),
+            lambda: WhisperModel(selected_model, device=device, compute_type=compute),
+        )
+        segments, info = model.transcribe(
             samples,
-            language=language or None,
+            language=language,
             beam_size=1,
             vad_filter=False,
             condition_on_previous_text=False,
         )
-        text = " ".join(segment.text.strip() for segment in segments if segment.text.strip())
+        pieces, logprobs = [], []
+        for segment in segments:
+            text = segment.text.strip()
+            if not text:
+                continue
+            pieces.append(text)
+            logprob = getattr(segment, "avg_logprob", None)
+            no_speech = getattr(segment, "no_speech_prob", 0.0) or 0.0
+            if isinstance(logprob, (int, float)):
+                # A segment the model thinks is probably silence is heavily down-weighted.
+                logprobs.append(float(logprob) - 2.0 * float(no_speech))
     except Exception as exc:
         raise VoiceInputError(
             f"Local speech transcription failed ({type(exc).__name__}). "
             "Check that the selected Whisper model is available."
         ) from exc
 
-    cleaned = " ".join(text.split())
+    cleaned = " ".join(" ".join(pieces).split())
     if not cleaned:
         raise VoiceInputError("Speech was captured, but no words could be transcribed.")
-    return cleaned
+    confidence = 1.0
+    if logprobs:
+        confidence = max(0.0, min(1.0, math.exp(sum(logprobs) / len(logprobs))))
+    return Transcript(cleaned, round(confidence, 3), str(getattr(info, "language", "") or ""))
+
+
+def transcribe_audio(audio, *, model_name: str | None = None, language: str | None = None) -> str:
+    """Transcribe an in-memory float32 audio array using local Faster-Whisper."""
+    return transcribe_detailed(audio, model_name=model_name, language=language).text
+
+
+def listen_detailed(*, stop_check=None, language: str | None = None, model_name: str | None = None,
+                    max_seconds: float = 15.0, silence_seconds: float = 1.0) -> Transcript:
+    """Capture one utterance and transcribe it locally with confidence; never persist audio."""
+    audio = record_utterance(stop_check=stop_check, max_seconds=max_seconds, silence_seconds=silence_seconds)
+    try:
+        return transcribe_detailed(audio, model_name=model_name, language=language)
+    finally:
+        del audio
 
 
 def listen_and_transcribe(*, stop_check=None, language: str | None = None) -> str:

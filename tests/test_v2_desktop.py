@@ -332,6 +332,8 @@ def test_v2_observation_is_read_only_but_capture_and_click_require_confirmation(
 def test_active_window_uses_windows_foreground_handle(monkeypatch):
     from types import SimpleNamespace
 
+    monkeypatch.setattr(desktop_automation, "_require_windows", lambda: None)  # run on any OS
+
     expected_window = FakeWindow([], title="Notepad")
     desktop = MagicMock()
     desktop.window.return_value.wrapper_object.return_value = expected_window
@@ -352,6 +354,8 @@ def test_active_window_uses_windows_foreground_handle(monkeypatch):
 
 def test_active_window_rejects_missing_foreground_handle(monkeypatch):
     from types import SimpleNamespace
+
+    monkeypatch.setattr(desktop_automation, "_require_windows", lambda: None)  # run on any OS
 
     monkeypatch.setitem(sys.modules, "pywinauto", SimpleNamespace(Desktop=MagicMock()))
     monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(GetForegroundWindow=lambda: 0))
