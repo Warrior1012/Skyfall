@@ -115,9 +115,17 @@ def test_real_browser_local_fixture_observe_act_verify(safety_gate):
     after = visual_perception.analyze_screen(
         safety_gate, target=target, max_text_regions=120, max_ui_elements=120
     )
-    assert visual_perception.expected_text_present(
+    ocr_texts = [
+        item.get("text", "") for item in after.get("ocr", {}).get("texts", [])
+    ]
+    postcondition_detected = visual_perception.expected_text_present(
         after, "Preview ready. Nothing was submitted."
-    ), "The local preview button was clicked but its expected visible result was not detected."
+    )
+    assert postcondition_detected, (
+        "The local preview button was clicked but its expected visible result "
+        "was not detected. "
+        f"OCR text regions ({len(ocr_texts)}): {ocr_texts!r}"
+    )
 
 
 def test_real_application_can_be_resolved_without_app_specific_adapter():
