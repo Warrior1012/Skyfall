@@ -475,39 +475,47 @@ def _crop_to_window(frame, window_bounds, monitor_bounds):
 def capture_screen(safety_gate, *, target=None, stop_check=None):
     """Capture and crop the selected window from its containing monitor; frame remains in memory."""
     _stop(stop_check)
-    if target:
-        focus_target_window(target, safety_gate, stop_check=stop_check)
-        # Give DWM time to paint the newly focused window before requesting a
-        # fresh desktop frame from DXcam.
-        time.sleep(0.25)
+    # Resolve and privacy-check the target before changing foreground focus.
+    # Password inspection also happens before activation so sensitive windows
+    # are never focused merely to be rejected.
     window, context = _context(safety_gate, target=target)
     _stop(stop_check)
     _assert_no_password_fields(window, stop_check=stop_check)
+
+    if target:
+        focus_target_window(
+            target, safety_gate, stop_check=stop_check,
+            _prevalidated=(window, context),
+        )
+
     try:
         import win32gui
         hwnd = int(context.get("hwnd") or _window_handle(window))
         # DXcam captures the monitor, then Skyfall crops to the target window.
-        # If another window covers the target, a monitor screenshot would show
-        # that other application. Refuse to return a misleading frame.
+        # A different foreground HWND could cover the target and contaminate
+        # the crop, so keep the exact-HWND check fail-closed.
         if target:
             _assert_foreground_window(hwnd)
         device_idx, output_idx, monitor_bounds = _monitor_for_window(hwnd)
         window_bounds = win32gui.GetWindowRect(hwnd)
         camera = _get_camera(device_idx, output_idx)
-        # Prefer a newly captured frame after any window switch. DXcam may
-        # briefly have no fresh frame while DWM updates the desktop, so retry
-        # a few times before using its cached-frame mode as a last resort.
+
+        # Only accept newly acquired frames. DXcam's cached-frame mode can
+        # return pixels from a previous foreground window, so never use it.
         frame = None
         for attempt in range(3):
+            _stop(stop_check)
+            if target:
+                _assert_foreground_window(hwnd)
             frame = camera.grab(new_frame_only=True)
             if frame is not None:
                 break
-            time.sleep(0.05)
-        if frame is None:
-            frame = camera.grab(new_frame_only=False)
+            if attempt < 2:
+                time.sleep(0.05)
         if frame is None:
             raise DesktopAutomationError(
-                "No screen frame is available from dxcam yet. Ensure the display is active and retry."
+                "No fresh screen frame is available from dxcam. "
+                "Refusing to use a cached frame; ensure the display is active and retry."
             )
         if target:
             _assert_foreground_window(hwnd)
@@ -701,10 +709,13 @@ def _assert_foreground_window(hwnd):
         )
 
 
-def focus_target_window(target: str, safety_gate, *, stop_check=None):
+def focus_target_window(target: str, safety_gate, *, stop_check=None, _prevalidated=None):
     """Restore and foreground a selected app window, attaching input queues when needed."""
     _stop(stop_check)
-    window, context = _context(safety_gate, target=target)
+    if _prevalidated is None:
+        window, context = _context(safety_gate, target=target)
+    else:
+        window, context = _prevalidated
     hwnd = int(context.get("hwnd") or 0)
     if hwnd <= 0:
         raise DesktopAutomationError("The selected window handle is unavailable.")

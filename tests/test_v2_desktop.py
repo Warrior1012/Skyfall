@@ -166,15 +166,13 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
 
 
 
-def test_capture_retries_fresh_frames_before_cached_frame_fallback(monkeypatch):
-    import numpy as np
+def test_capture_rejects_cached_frame_when_no_fresh_frame_is_available(monkeypatch):
     from types import SimpleNamespace
 
     window = FakeWindow([], title="Notepad")
     patch_window(monkeypatch, window)
-    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     fake_camera = MagicMock()
-    fake_camera.grab.side_effect = [None, None, None, frame]
+    fake_camera.grab.return_value = None
     monkeypatch.setattr(
         desktop_automation,
         "_monitor_for_window",
@@ -189,15 +187,13 @@ def test_capture_retries_fresh_frames_before_cached_frame_fallback(monkeypatch):
     monkeypatch.setattr(desktop_automation.time, "sleep", lambda _seconds: None)
     desktop_automation._CAMERA_CACHE.clear()
 
-    captured, metadata = desktop_automation.capture_screen(FakeSafety())
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="Refusing to use a cached frame"):
+        desktop_automation.capture_screen(FakeSafety())
 
-    assert captured.shape == (720, 1280, 3)
-    assert metadata["stored"] is False
     assert fake_camera.grab.call_args_list == [
-        (( ), {"new_frame_only": True}),
-        (( ), {"new_frame_only": True}),
-        (( ), {"new_frame_only": True}),
-        (( ), {"new_frame_only": False}),
+        ((), {"new_frame_only": True}),
+        ((), {"new_frame_only": True}),
+        ((), {"new_frame_only": True}),
     ]
 
 
@@ -889,3 +885,76 @@ def test_capture_refuses_when_target_is_not_the_foreground_window(monkeypatch):
 
     monitor_lookup.assert_not_called()
 
+
+
+
+def test_targeted_capture_reuses_prevalidated_context_and_checks_password_before_focus(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+
+    hwnd = 5678
+    window = FakeWindow([], title="Notepad")
+    resolve_calls = []
+    focus_calls = []
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    fake_camera = MagicMock()
+    fake_camera.grab.return_value = frame
+
+    def resolve(_target):
+        resolve_calls.append(_target)
+        return window, "Notepad", "notepad.exe", 1234, hwnd
+
+    original_focus = desktop_automation.focus_target_window
+
+    def focus(target, safety_gate, *, stop_check=None, _prevalidated=None):
+        focus_calls.append(_prevalidated)
+        return original_focus(
+            target, safety_gate, stop_check=stop_check,
+            _prevalidated=_prevalidated,
+        )
+
+    monkeypatch.setattr(desktop_automation, "_resolve_window_target", resolve)
+    monkeypatch.setattr(desktop_automation, "focus_target_window", focus)
+    monkeypatch.setattr(
+        desktop_automation, "_monitor_for_window",
+        lambda _hwnd: (0, 0, (0, 0, 1280, 720)),
+    )
+    monkeypatch.setattr(desktop_automation, "_get_camera", lambda _d, _o: fake_camera)
+    monkeypatch.setitem(
+        sys.modules, "win32gui",
+        SimpleNamespace(
+            GetForegroundWindow=lambda: hwnd,
+            GetWindowRect=lambda _hwnd: (0, 0, 1280, 720),
+            IsIconic=lambda _hwnd: False,
+        ),
+    )
+    desktop_automation._CAMERA_CACHE.clear()
+
+    captured, metadata = desktop_automation.capture_screen(
+        FakeSafety(), target="Notepad"
+    )
+
+    assert captured.shape == (720, 1280, 3)
+    assert metadata["window"]["hwnd"] == hwnd
+    assert resolve_calls == ["Notepad"]
+    assert len(focus_calls) == 1
+    assert focus_calls[0][0] is window
+    assert focus_calls[0][1]["hwnd"] == hwnd
+    fake_camera.grab.assert_called_once_with(new_frame_only=True)
+
+
+def test_targeted_capture_blocks_password_window_before_focus(monkeypatch):
+    password = FakeControl("Password", control_type="Edit")
+    password.element_info.is_password = True
+    window = FakeWindow([password], title="Local sign-in form")
+    monkeypatch.setattr(
+        desktop_automation, "_resolve_window_target",
+        lambda _target: (window, "Local sign-in form", "notepad.exe", 1234, 5678),
+    )
+    focus_spy = MagicMock(side_effect=AssertionError("sensitive target must not be focused"))
+    monkeypatch.setattr(desktop_automation, "focus_target_window", focus_spy)
+
+    with pytest.raises(SafetyError, match="password field"):
+        desktop_automation.capture_screen(FakeSafety(), target="Local sign-in form")
+
+    focus_spy.assert_not_called()
