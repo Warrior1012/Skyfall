@@ -477,6 +477,9 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
     _stop(stop_check)
     if target:
         focus_target_window(target, safety_gate, stop_check=stop_check)
+        # Give DWM time to paint the newly focused window before requesting a
+        # fresh desktop frame from DXcam.
+        time.sleep(0.25)
     window, context = _context(safety_gate, target=target)
     _stop(stop_check)
     _assert_no_password_fields(window, stop_check=stop_check)
@@ -491,9 +494,18 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
         device_idx, output_idx, monitor_bounds = _monitor_for_window(hwnd)
         window_bounds = win32gui.GetWindowRect(hwnd)
         camera = _get_camera(device_idx, output_idx)
-        # DXcam returns None in its default one-shot mode when the desktop has
-        # not changed. Reuse the last frame for this output/region instead.
-        frame = camera.grab(new_frame_only=False)
+        # Prefer a newly captured frame after any window switch. DXcam may
+        # briefly have no fresh frame while DWM updates the desktop, so retry
+        # a few times before using its cached-frame mode as a last resort.
+        frame = None
+        for attempt in range(3):
+            frame = camera.grab(new_frame_only=True)
+            if frame is not None:
+                break
+            if attempt < 2:
+                time.sleep(0.05)
+        if frame is None:
+            frame = camera.grab(new_frame_only=False)
         if frame is None:
             raise DesktopAutomationError(
                 "No screen frame is available from dxcam yet. Ensure the display is active and retry."
@@ -691,63 +703,88 @@ def _assert_foreground_window(hwnd):
 
 
 def focus_target_window(target: str, safety_gate, *, stop_check=None):
-    """Restore and foreground a selected app window, with UIA focus fallback."""
+    """Restore and foreground a selected app window, attaching input queues when needed."""
     _stop(stop_check)
     window, context = _context(safety_gate, target=target)
-    hwnd = context.get("hwnd")
-    if not hwnd:
+    hwnd = int(context.get("hwnd") or 0)
+    if hwnd <= 0:
         raise DesktopAutomationError("The selected window handle is unavailable.")
+
     try:
+        import pywintypes
         import win32gui
         if win32gui.IsIconic(hwnd):
             win32gui.ShowWindow(hwnd, 9)
 
-        # Do not call SetForegroundWindow when the target is already active.
-        # Windows can reject an unnecessary focus request even in this case.
+        # A redundant SetForegroundWindow call can itself fail on Windows 11.
         actual = int(win32gui.GetForegroundWindow() or 0)
-        if actual != int(hwnd):
-            focus_errors = []
+        if actual != hwnd:
+            import win32api
+            import win32process
+
+            foreground_hwnd = actual
+            foreground_thread_id = (
+                int(win32process.GetWindowThreadProcessId(foreground_hwnd)[0])
+                if foreground_hwnd else 0
+            )
+            current_thread_id = int(win32api.GetCurrentThreadId())
+            attached = False
+            win32_focus_error = None
+
             try:
+                if foreground_thread_id and foreground_thread_id != current_thread_id:
+                    win32process.AttachThreadInput(
+                        current_thread_id, foreground_thread_id, True
+                    )
+                    attached = True
+
+                win32gui.BringWindowToTop(hwnd)
                 win32gui.SetForegroundWindow(hwnd)
-            except Exception as exc:
-                focus_errors.append(f"Win32 focus request: {type(exc).__name__}")
+            except pywintypes.error as exc:
+                # Windows may reject a foreground transition with errors such
+                # as 158. The UIA wrapper is the documented fallback path.
+                win32_focus_error = exc
+            finally:
+                if attached:
+                    try:
+                        win32process.AttachThreadInput(
+                            current_thread_id, foreground_thread_id, False
+                        )
+                    except pywintypes.error as exc:
+                        if win32_focus_error is None:
+                            win32_focus_error = exc
 
-            time.sleep(0.15)
             actual = int(win32gui.GetForegroundWindow() or 0)
-
-            # pywinauto's UIA wrapper first uses UIA SetFocus and then its
-            # native-window fallback. Use it only when the Win32 request did
-            # not actually activate the intended top-level window.
-            if actual != int(hwnd):
+            if win32_focus_error is not None or actual != hwnd:
                 set_focus = getattr(window, "set_focus", None)
                 if callable(set_focus):
                     try:
                         set_focus()
                     except Exception as exc:
-                        focus_errors.append(f"UIA focus fallback: {type(exc).__name__}")
+                        focus_error = f"; UIA set_focus failed ({type(exc).__name__})"
+                    else:
+                        focus_error = ""
                     time.sleep(0.15)
                     actual = int(win32gui.GetForegroundWindow() or 0)
+                else:
+                    focus_error = "; UIA set_focus is unavailable"
 
-            if actual != int(hwnd):
-                detail = "; ".join(focus_errors) if focus_errors else "Windows did not activate the target"
-                raise DesktopAutomationError(
-                    f"Could not focus '{context.get('title', 'the selected application')}' "
-                    f"({detail}). Bring that window to the front and retry."
-                )
+                if actual != hwnd:
+                    win32_detail = (
+                        f"; Win32 focus request failed ({type(win32_focus_error).__name__})"
+                        if win32_focus_error is not None else ""
+                    )
+                    raise DesktopAutomationError(
+                        f"Could not focus '{context.get('title', 'the selected application')}'"
+                        f"{win32_detail}{focus_error}. Bring that window to the front and retry."
+                    )
 
         _assert_foreground_window(hwnd)
         return {"focused": True, "window": context}
     except DesktopAutomationError:
         raise
     except Exception as exc:
-        # A SetForegroundWindow exception is not itself fatal when Windows
-        # already made the requested HWND foreground; the active HWND check
-        # above is the source of truth.
-        try:
-            _assert_foreground_window(hwnd)
-        except DesktopAutomationError:
-            raise DesktopAutomationError(
-                f"Could not focus the selected application ({type(exc).__name__}). "
-                "Bring that window to the front and retry."
-            ) from exc
-        return {"focused": True, "window": context}
+        raise DesktopAutomationError(
+            f"Could not focus the selected application ({type(exc).__name__}). "
+            "Bring that window to the front and retry."
+        ) from exc
