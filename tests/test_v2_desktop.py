@@ -659,3 +659,118 @@ def test_router_still_accepts_explicit_file_named_explorer():
         "action": "open_path",
         "args": {"target": "explorer", "expected_kind": "file"},
     }
+
+def test_focus_target_skips_redundant_foreground_request(monkeypatch):
+    from types import SimpleNamespace
+
+    window = FakeWindow([], title="Notepad")
+    hwnd = 5678
+    monkeypatch.setattr(
+        desktop_automation,
+        "_resolve_window_target",
+        lambda _target: (window, "Notepad", "notepad.exe", 1234, hwnd),
+    )
+    set_foreground = MagicMock(side_effect=AssertionError("must not be called"))
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(
+            IsIconic=lambda _hwnd: False,
+            ShowWindow=MagicMock(),
+            GetForegroundWindow=lambda: hwnd,
+            SetForegroundWindow=set_foreground,
+        ),
+    )
+
+    result = desktop_automation.focus_target_window("Notepad", FakeSafety())
+
+    assert result["focused"] is True
+    set_foreground.assert_not_called()
+
+
+def test_focus_target_uses_uia_fallback_when_win32_focus_request_fails(monkeypatch):
+    from types import SimpleNamespace
+
+    window = FakeWindow([], title="Notepad")
+    hwnd = 5678
+    foreground = {"hwnd": 9999}
+    window.set_focus = lambda: foreground.update(hwnd=hwnd)
+    monkeypatch.setattr(
+        desktop_automation,
+        "_resolve_window_target",
+        lambda _target: (window, "Notepad", "notepad.exe", 1234, hwnd),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(
+            IsIconic=lambda _hwnd: False,
+            ShowWindow=MagicMock(),
+            GetForegroundWindow=lambda: foreground["hwnd"],
+            SetForegroundWindow=MagicMock(side_effect=OSError("Windows rejected the focus request")),
+        ),
+    )
+
+    result = desktop_automation.focus_target_window("Notepad", FakeSafety())
+
+    assert result["focused"] is True
+    assert foreground["hwnd"] == hwnd
+
+
+def test_focus_target_fails_clearly_when_windows_keeps_other_window_foreground(monkeypatch):
+    from types import SimpleNamespace
+
+    window = FakeWindow([], title="Notepad")
+    hwnd = 5678
+    window.set_focus = MagicMock()
+    monkeypatch.setattr(
+        desktop_automation,
+        "_resolve_window_target",
+        lambda _target: (window, "Notepad", "notepad.exe", 1234, hwnd),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(
+            IsIconic=lambda _hwnd: False,
+            ShowWindow=MagicMock(),
+            GetForegroundWindow=lambda: 9999,
+            SetForegroundWindow=MagicMock(return_value=False),
+        ),
+    )
+
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="Bring that window to the front"):
+        desktop_automation.focus_target_window("Notepad", FakeSafety())
+
+
+def test_capture_refuses_when_target_is_not_the_foreground_window(monkeypatch):
+    from types import SimpleNamespace
+
+    window = FakeWindow([], title="Notepad")
+    hwnd = 5678
+    monkeypatch.setattr(
+        desktop_automation,
+        "_resolve_window_target",
+        lambda _target: (window, "Notepad", "notepad.exe", 1234, hwnd),
+    )
+    monkeypatch.setattr(desktop_automation, "focus_target_window", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(desktop_automation, "_assert_no_password_fields", lambda *_args, **_kwargs: None)
+    monitor_lookup = MagicMock()
+    monkeypatch.setattr(desktop_automation, "_monitor_for_window", monitor_lookup)
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(
+            GetForegroundWindow=lambda: 9999,
+            GetWindowRect=MagicMock(),
+        ),
+    )
+
+    with pytest.raises(
+        desktop_automation.DesktopAutomationError,
+        match="refused to capture another application's visible content",
+    ):
+        desktop_automation.capture_screen(FakeSafety(), target="Notepad")
+
+    monitor_lookup.assert_not_called()
+
