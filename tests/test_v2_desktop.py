@@ -153,7 +153,8 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     patch_window(monkeypatch, window)
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     fake_camera = MagicMock()
-    fake_camera.grab.return_value = frame
+    fake_camera.is_capturing = False
+    fake_camera.get_latest_frame.return_value = frame
     monkeypatch.setattr(desktop_automation, "_monitor_for_window", lambda _hwnd: (0, 0, (0, 0, 1280, 720)))
     monkeypatch.setattr(desktop_automation, "_get_camera", lambda _device, _output: fake_camera)
     monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(GetWindowRect=lambda _hwnd: (0, 0, 1280, 720)))
@@ -162,7 +163,9 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     assert captured.shape == (720, 1280, 3)
     assert metadata["stored"] is False
     assert metadata["cropped"] is True
-    fake_camera.grab.assert_called_once_with(new_frame_only=True)
+    fake_camera.start.assert_called_once_with(target_fps=60, video_mode=False)
+    fake_camera.get_latest_frame.assert_called_once_with(copy=True)
+    fake_camera.stop.assert_called_once_with()
 
 
 
@@ -172,7 +175,8 @@ def test_capture_rejects_cached_frame_when_no_fresh_frame_is_available(monkeypat
     window = FakeWindow([], title="Notepad")
     patch_window(monkeypatch, window)
     fake_camera = MagicMock()
-    fake_camera.grab.return_value = None
+    fake_camera.is_capturing = False
+    fake_camera.get_latest_frame.return_value = None
     monkeypatch.setattr(
         desktop_automation,
         "_monitor_for_window",
@@ -184,17 +188,14 @@ def test_capture_rejects_cached_frame_when_no_fresh_frame_is_available(monkeypat
         "win32gui",
         SimpleNamespace(GetWindowRect=lambda _hwnd: (0, 0, 1280, 720)),
     )
-    monkeypatch.setattr(desktop_automation.time, "sleep", lambda _seconds: None)
     desktop_automation._CAMERA_CACHE.clear()
 
     with pytest.raises(desktop_automation.DesktopAutomationError, match="Refusing to use a cached frame"):
         desktop_automation.capture_screen(FakeSafety())
 
-    assert fake_camera.grab.call_args_list == [
-        ((), {"new_frame_only": True}),
-        ((), {"new_frame_only": True}),
-        ((), {"new_frame_only": True}),
-    ]
+    fake_camera.start.assert_called_once_with(target_fps=60, video_mode=False)
+    fake_camera.get_latest_frame.assert_called_once_with(copy=True)
+    fake_camera.stop.assert_called_once_with()
 
 
 def test_capture_prefers_fresh_frame_when_available_without_using_cached_fallback(monkeypatch):
@@ -205,7 +206,8 @@ def test_capture_prefers_fresh_frame_when_available_without_using_cached_fallbac
     patch_window(monkeypatch, window)
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     fake_camera = MagicMock()
-    fake_camera.grab.return_value = frame
+    fake_camera.is_capturing = False
+    fake_camera.get_latest_frame.return_value = frame
     monkeypatch.setattr(
         desktop_automation,
         "_monitor_for_window",
@@ -221,9 +223,9 @@ def test_capture_prefers_fresh_frame_when_available_without_using_cached_fallbac
 
     desktop_automation.capture_screen(FakeSafety())
 
-    assert fake_camera.grab.call_args_list == [
-        ((), {"new_frame_only": True}),
-    ]
+    fake_camera.start.assert_called_once_with(target_fps=60, video_mode=False)
+    fake_camera.get_latest_frame.assert_called_once_with(copy=True)
+    fake_camera.stop.assert_called_once_with()
 
 def test_v2_capture_privacy_gate_runs_before_dxcam(monkeypatch):
     window = FakeWindow([], title="Online Bank")
@@ -898,7 +900,8 @@ def test_targeted_capture_reuses_prevalidated_context_and_checks_password_before
     focus_calls = []
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
     fake_camera = MagicMock()
-    fake_camera.grab.return_value = frame
+    fake_camera.is_capturing = False
+    fake_camera.get_latest_frame.return_value = frame
 
     def resolve(_target):
         resolve_calls.append(_target)
@@ -940,7 +943,9 @@ def test_targeted_capture_reuses_prevalidated_context_and_checks_password_before
     assert len(focus_calls) == 1
     assert focus_calls[0][0] is window
     assert focus_calls[0][1]["hwnd"] == hwnd
-    fake_camera.grab.assert_called_once_with(new_frame_only=True)
+    fake_camera.start.assert_called_once_with(target_fps=60, video_mode=False)
+    fake_camera.get_latest_frame.assert_called_once_with(copy=True)
+    fake_camera.stop.assert_called_once_with()
 
 
 def test_targeted_capture_blocks_password_window_before_focus(monkeypatch):
