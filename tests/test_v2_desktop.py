@@ -761,7 +761,9 @@ def test_focus_target_uses_uia_fallback_when_set_foreground_raises_pywintypes_er
     window = FakeWindow([], title="Notepad")
     hwnd = 5678
     foreground_hwnd = 9999
-    foreground_reads = iter([foreground_hwnd, foreground_hwnd, hwnd, hwnd])
+    # Only three reads are expected: initial state, after UIA fallback,
+    # and the final fail-closed assertion. No intermediate Win32 recheck.
+    foreground_reads = iter([foreground_hwnd, hwnd, hwnd])
     window.set_focus = MagicMock()
     window.set_focus.side_effect = lambda: None
     monkeypatch.setattr(
