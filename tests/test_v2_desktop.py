@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 import sys
 import pytest
 
@@ -162,8 +162,72 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     assert captured.shape == (720, 1280, 3)
     assert metadata["stored"] is False
     assert metadata["cropped"] is True
-    fake_camera.grab.assert_called_once_with(new_frame_only=False)
+    fake_camera.grab.assert_called_once_with(new_frame_only=True)
 
+
+
+def test_capture_retries_fresh_frames_before_cached_frame_fallback(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+
+    window = FakeWindow([], title="Notepad")
+    patch_window(monkeypatch, window)
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    fake_camera = MagicMock()
+    fake_camera.grab.side_effect = [None, None, None, frame]
+    monkeypatch.setattr(
+        desktop_automation,
+        "_monitor_for_window",
+        lambda _hwnd: (0, 0, (0, 0, 1280, 720)),
+    )
+    monkeypatch.setattr(desktop_automation, "_get_camera", lambda _device, _output: fake_camera)
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(GetWindowRect=lambda _hwnd: (0, 0, 1280, 720)),
+    )
+    monkeypatch.setattr(desktop_automation.time, "sleep", lambda _seconds: None)
+    desktop_automation._CAMERA_CACHE.clear()
+
+    captured, metadata = desktop_automation.capture_screen(FakeSafety())
+
+    assert captured.shape == (720, 1280, 3)
+    assert metadata["stored"] is False
+    assert fake_camera.grab.call_args_list == [
+        (( ), {"new_frame_only": True}),
+        (( ), {"new_frame_only": True}),
+        (( ), {"new_frame_only": True}),
+        (( ), {"new_frame_only": False}),
+    ]
+
+
+def test_capture_prefers_fresh_frame_when_available_without_using_cached_fallback(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+
+    window = FakeWindow([], title="Notepad")
+    patch_window(monkeypatch, window)
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    fake_camera = MagicMock()
+    fake_camera.grab.return_value = frame
+    monkeypatch.setattr(
+        desktop_automation,
+        "_monitor_for_window",
+        lambda _hwnd: (0, 0, (0, 0, 1280, 720)),
+    )
+    monkeypatch.setattr(desktop_automation, "_get_camera", lambda _device, _output: fake_camera)
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(GetWindowRect=lambda _hwnd: (0, 0, 1280, 720)),
+    )
+    desktop_automation._CAMERA_CACHE.clear()
+
+    desktop_automation.capture_screen(FakeSafety())
+
+    assert fake_camera.grab.call_args_list == [
+        ((), {"new_frame_only": True}),
+    ]
 
 def test_v2_capture_privacy_gate_runs_before_dxcam(monkeypatch):
     window = FakeWindow([], title="Online Bank")
@@ -659,3 +723,169 @@ def test_router_still_accepts_explicit_file_named_explorer():
         "action": "open_path",
         "args": {"target": "explorer", "expected_kind": "file"},
     }
+
+def test_focus_target_skips_redundant_foreground_request(monkeypatch):
+    from types import SimpleNamespace
+
+    window = FakeWindow([], title="Notepad")
+    hwnd = 5678
+    monkeypatch.setattr(
+        desktop_automation,
+        "_resolve_window_target",
+        lambda _target: (window, "Notepad", "notepad.exe", 1234, hwnd),
+    )
+    set_foreground = MagicMock(side_effect=AssertionError("must not be called"))
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(
+            IsIconic=lambda _hwnd: False,
+            ShowWindow=MagicMock(),
+            GetForegroundWindow=lambda: hwnd,
+            SetForegroundWindow=set_foreground,
+        ),
+    )
+
+    result = desktop_automation.focus_target_window("Notepad", FakeSafety())
+
+    assert result["focused"] is True
+    set_foreground.assert_not_called()
+
+
+def test_focus_target_uses_uia_fallback_when_set_foreground_raises_pywintypes_error(monkeypatch):
+    from types import SimpleNamespace
+
+    class FakePyWinError(Exception):
+        pass
+
+    window = FakeWindow([], title="Notepad")
+    hwnd = 5678
+    foreground_hwnd = 9999
+    # Only three reads are expected: initial state, after UIA fallback,
+    # and the final fail-closed assertion. No intermediate Win32 recheck.
+    foreground_reads = iter([foreground_hwnd, hwnd, hwnd])
+    window.set_focus = MagicMock()
+    window.set_focus.side_effect = lambda: None
+    monkeypatch.setattr(
+        desktop_automation,
+        "_resolve_window_target",
+        lambda _target: (window, "Notepad", "notepad.exe", 1234, hwnd),
+    )
+    attach_thread_input = MagicMock()
+    bring_to_top = MagicMock()
+    set_foreground = MagicMock(side_effect=FakePyWinError(158, "The segment is already unlocked."))
+    monkeypatch.setitem(
+        sys.modules,
+        "pywintypes",
+        SimpleNamespace(error=FakePyWinError),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "win32api",
+        SimpleNamespace(GetCurrentThreadId=lambda: 100),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "win32process",
+        SimpleNamespace(
+            GetWindowThreadProcessId=lambda _hwnd: (200, 300),
+            AttachThreadInput=attach_thread_input,
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(
+            IsIconic=lambda _hwnd: False,
+            ShowWindow=MagicMock(),
+            GetForegroundWindow=lambda: next(foreground_reads),
+            BringWindowToTop=bring_to_top,
+            SetForegroundWindow=set_foreground,
+        ),
+    )
+    monkeypatch.setattr(desktop_automation.time, "sleep", lambda _seconds: None)
+
+    result = desktop_automation.focus_target_window("Notepad", FakeSafety())
+
+    assert result["focused"] is True
+    window.set_focus.assert_called_once_with()
+    bring_to_top.assert_called_once_with(hwnd)
+    set_foreground.assert_called_once_with(hwnd)
+    assert attach_thread_input.call_args_list == [
+        call(100, 200, True),
+        call(100, 200, False),
+    ]
+
+
+def test_focus_target_fails_clearly_when_windows_keeps_other_window_foreground(monkeypatch):
+    from types import SimpleNamespace
+
+    class FakePyWinError(Exception):
+        pass
+
+    window = FakeWindow([], title="Notepad")
+    hwnd = 5678
+    window.set_focus = MagicMock()
+    monkeypatch.setattr(
+        desktop_automation,
+        "_resolve_window_target",
+        lambda _target: (window, "Notepad", "notepad.exe", 1234, hwnd),
+    )
+    monkeypatch.setitem(sys.modules, "pywintypes", SimpleNamespace(error=FakePyWinError))
+    monkeypatch.setitem(sys.modules, "win32api", SimpleNamespace(GetCurrentThreadId=lambda: 100))
+    monkeypatch.setitem(
+        sys.modules,
+        "win32process",
+        SimpleNamespace(
+            GetWindowThreadProcessId=lambda _hwnd: (200, 300),
+            AttachThreadInput=MagicMock(),
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(
+            IsIconic=lambda _hwnd: False,
+            ShowWindow=MagicMock(),
+            GetForegroundWindow=lambda: 9999,
+            BringWindowToTop=MagicMock(),
+            SetForegroundWindow=MagicMock(return_value=False),
+        ),
+    )
+    monkeypatch.setattr(desktop_automation.time, "sleep", lambda _seconds: None)
+
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="Bring that window to the front"):
+        desktop_automation.focus_target_window("Notepad", FakeSafety())
+
+
+def test_capture_refuses_when_target_is_not_the_foreground_window(monkeypatch):
+    from types import SimpleNamespace
+
+    window = FakeWindow([], title="Notepad")
+    hwnd = 5678
+    monkeypatch.setattr(
+        desktop_automation,
+        "_resolve_window_target",
+        lambda _target: (window, "Notepad", "notepad.exe", 1234, hwnd),
+    )
+    monkeypatch.setattr(desktop_automation, "focus_target_window", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(desktop_automation, "_assert_no_password_fields", lambda *_args, **_kwargs: None)
+    monitor_lookup = MagicMock()
+    monkeypatch.setattr(desktop_automation, "_monitor_for_window", monitor_lookup)
+    monkeypatch.setitem(
+        sys.modules,
+        "win32gui",
+        SimpleNamespace(
+            GetForegroundWindow=lambda: 9999,
+            GetWindowRect=MagicMock(),
+        ),
+    )
+
+    with pytest.raises(
+        desktop_automation.DesktopAutomationError,
+        match="refused to capture another application's visible content",
+    ):
+        desktop_automation.capture_screen(FakeSafety(), target="Notepad")
+
+    monitor_lookup.assert_not_called()
+

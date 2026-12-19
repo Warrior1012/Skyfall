@@ -61,11 +61,21 @@ try {
         throw "The local fixture server did not start on 127.0.0.1:8765."
     }
 
+    # The default acceptance target is Notepad. Start it when it is not
+    # already running so a fresh clone does not fail the UIA lookup preflight.
+    $targetNames = @($AppTargets.Split(",") | ForEach-Object { $_.Trim().ToLowerInvariant() })
+    if ($targetNames -contains "notepad.exe" -and -not (Get-Process -Name notepad -ErrorAction SilentlyContinue)) {
+        Write-Host "Opening Notepad for the desktop acceptance checks..."
+        Start-Process -FilePath "notepad.exe"
+        Start-Sleep -Milliseconds 900
+    }
+
     Write-Host "Opening the harmless local registration fixture in your default browser..."
     Start-Process $fixtureUrl
     Write-Host ""
     Write-Host "Keep the fixture tab open. Its page title is '$browserTarget'."
-    Write-Host "Keep these application targets open: $AppTargets"
+    Write-Host "Keep these application targets open and visible (not minimized): $AppTargets"
+    Write-Host "Skyfall will request foreground focus and verify the active window before reading screen pixels."
     [void](Read-Host "After the fixture page has loaded, press Enter to run all acceptance tests")
 
     Write-Host ""
