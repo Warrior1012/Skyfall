@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 import sys
 import pytest
 
@@ -810,8 +810,8 @@ def test_focus_target_uses_uia_fallback_when_set_foreground_raises_pywintypes_er
     bring_to_top.assert_called_once_with(hwnd)
     set_foreground.assert_called_once_with(hwnd)
     assert attach_thread_input.call_args_list == [
-        ((100, 200, True),),
-        ((100, 200, False),),
+        call(100, 200, True),
+        call(100, 200, False),
     ]
 
 
