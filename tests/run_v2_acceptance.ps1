@@ -85,7 +85,7 @@ try {
 
     Write-Host ""
     Write-Host "Running all offline unit and regression tests..."
-    python -m pytest -q
+    python -m pytest -q -rs
     Assert-LastExitCode "Unit/regression test suite"
 
     $oldRun = $env:SKYFALL_RUN_WINDOWS_INTEGRATION
