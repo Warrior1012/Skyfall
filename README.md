@@ -513,6 +513,28 @@ GitHub Actions runs the Windows regression suite for pull requests targeting `ma
 
 The suite covers voice command routing and local CPU transcription configuration with mocked model calls. It does **not** prove that a physical microphone, audio driver, Silero VAD runtime, or every installed Windows application works on your machine. Follow [tests/P3_VOICE_ACCEPTANCE.md](tests/P3_VOICE_ACCEPTANCE.md) for the separate microphone check.
 
+### Verified V2 acceptance snapshot (19 December 2026)
+
+The combined acceptance runner was executed on a real, unlocked Windows 11 desktop
+with Notepad and the local browser fixture open. The reported results were:
+
+| Check | Result |
+|---|---:|
+| Offline unit/regression suite | 141 passed, 7 skipped |
+| Real Windows integration suite | 5 passed, 0 failed |
+| Combined executed tests | 146 passed |
+
+The five real-desktop checks covered Notepad UIA observation, Notepad capture and
+local OCR, local browser origin verification, browser Observe-Act-Verify, and
+generic application resolution without an app-specific adapter.
+
+This is evidence for the tested Windows setup and those scenarios only. It does
+not establish compatibility with every Windows application or UI framework.
+The seven skipped unit/regression tests were not accompanied by skip-reason
+output in this run, so their individual reasons remain unverified; use the
+acceptance runner's skip summary on the next run before treating them as reviewed.
+Hosted CI is tracked separately against the exact Git commit.
+
 ### Real Windows cross-app acceptance (P1 test suite on main)
 
 The opt-in procedure is documented in [tests/CROSS_APP_ACCEPTANCE.md](tests/CROSS_APP_ACCEPTANCE.md). The suite covers real app resolution, UIA, capture, OCR, visual candidates, verified browser origin, and a safe browser Observe-Act-Verify flow using the local registration fixture.
