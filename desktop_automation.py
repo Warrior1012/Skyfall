@@ -500,21 +500,29 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
         window_bounds = win32gui.GetWindowRect(hwnd)
         camera = _get_camera(device_idx, output_idx)
 
-        # Only accept newly acquired frames. DXcam's cached-frame mode can
-        # return pixels from a previous foreground window, so never use it.
+        # DXcam one-shot grab(new_frame_only=True) can legitimately return
+        # None when Windows has not produced a new desktop-duplication frame.
+        # Start a short-lived capture loop for this request instead: its first
+        # buffered frame is acquired after the target has passed foreground
+        # verification. Always stop/join the loop before returning.
         frame = None
-        for attempt in range(3):
-            _stop(stop_check)
-            if target:
-                _assert_foreground_window(hwnd)
-            frame = camera.grab(new_frame_only=True)
-            if frame is not None:
-                break
-            if attempt < 2:
-                time.sleep(0.05)
+        with _CAMERA_LOCK:
+            if camera.is_capturing:
+                raise DesktopAutomationError(
+                    "DXcam camera is already capturing; refusing an overlapping capture request."
+                )
+            try:
+                _stop(stop_check)
+                if target:
+                    _assert_foreground_window(hwnd)
+                camera.start(target_fps=60, video_mode=False)
+                frame = camera.get_latest_frame(copy=True)
+            finally:
+                if camera.is_capturing:
+                    camera.stop()
         if frame is None:
             raise DesktopAutomationError(
-                "No fresh screen frame is available from dxcam. "
+                "DXcam capture loop did not produce a frame. "
                 "Refusing to use a cached frame; ensure the display is active and retry."
             )
         if target:
