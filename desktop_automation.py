@@ -711,7 +711,6 @@ def focus_target_window(target: str, safety_gate, *, stop_check=None):
         raise DesktopAutomationError("The selected window handle is unavailable.")
 
     try:
-        import pywintypes
         import win32gui
         if win32gui.IsIconic(hwnd):
             win32gui.ShowWindow(hwnd, 9)
@@ -719,6 +718,7 @@ def focus_target_window(target: str, safety_gate, *, stop_check=None):
         # A redundant SetForegroundWindow call can itself fail on Windows 11.
         actual = int(win32gui.GetForegroundWindow() or 0)
         if actual != hwnd:
+            import pywintypes
             import win32api
             import win32process
 
