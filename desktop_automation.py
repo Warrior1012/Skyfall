@@ -141,7 +141,19 @@ def _context(safety_gate, target=None):
     safe_origin = ""
     if url:
         parsed = urlparse(url)
-        safe_origin = f"{parsed.scheme}://{parsed.hostname}"
+        host = parsed.hostname or ""
+        # Preserve the full origin authority without exposing URL user-info.
+        # Ports matter for local services and are part of a web origin.
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise DesktopAutomationError(
+                "Browser capture blocked: Skyfall could not safely identify the current URL."
+            ) from exc
+        authority = f"{host}:{port}" if port is not None else host
+        safe_origin = f"{parsed.scheme}://{authority}"
     return window, {"title": title, "process_name": process_name, "process_id": pid, "url": safe_origin, "hwnd": hwnd}
 
 def _stop(stop_check):

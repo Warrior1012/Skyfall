@@ -5,6 +5,7 @@ interactive Windows desktop with the named applications already open.
 """
 import os
 import sys
+from urllib.parse import urlparse
 
 import pytest
 
@@ -79,10 +80,14 @@ def test_real_browser_local_fixture_url_is_verified(safety_gate):
     observation = desktop_automation.observe_active_window(
         safety_gate, target=target, max_elements=120
     )
-    url_origin = observation["window"]["url"].casefold()
-    assert url_origin == "http://127.0.0.1", (
-        "Browser URL was not verified as the local fixture origin. "
-        "Open tests/fixtures/unfamiliar_registration.html on the local test server."
+    # Chromium-based browsers may omit the scheme from the accessible address
+    # value; Skyfall conservatively normalizes such values to HTTPS. Verify the
+    # loopback host and fixture server port rather than treating that inferred
+    # scheme as authoritative. The following OCR test verifies the fixture page.
+    origin = urlparse(observation["window"]["url"])
+    assert origin.hostname == "127.0.0.1" and origin.port == 8765, (
+        "Browser URL was not verified as the local fixture origin "
+        "(127.0.0.1:8765). Open the fixture on the local test server."
     )
 
 
