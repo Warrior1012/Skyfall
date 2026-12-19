@@ -502,8 +502,7 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
             frame = camera.grab(new_frame_only=True)
             if frame is not None:
                 break
-            if attempt < 2:
-                time.sleep(0.05)
+            time.sleep(0.05)
         if frame is None:
             frame = camera.grab(new_frame_only=False)
         if frame is None:
@@ -754,7 +753,13 @@ def focus_target_window(target: str, safety_gate, *, stop_check=None):
                         if win32_focus_error is None:
                             win32_focus_error = exc
 
-            actual = int(win32gui.GetForegroundWindow() or 0)
+            # If a Win32 API raised pywintypes.error, invoke the UIA
+            # fallback before querying foreground state again. Otherwise,
+            # verify the Win32 request first and only fall back if it did not
+            # actually activate the requested window.
+            actual = None
+            if win32_focus_error is None:
+                actual = int(win32gui.GetForegroundWindow() or 0)
             if win32_focus_error is not None or actual != hwnd:
                 set_focus = getattr(window, "set_focus", None)
                 if callable(set_focus):
@@ -768,6 +773,7 @@ def focus_target_window(target: str, safety_gate, *, stop_check=None):
                     actual = int(win32gui.GetForegroundWindow() or 0)
                 else:
                     focus_error = "; UIA set_focus is unavailable"
+                    actual = int(win32gui.GetForegroundWindow() or 0)
 
                 if actual != hwnd:
                     win32_detail = (
