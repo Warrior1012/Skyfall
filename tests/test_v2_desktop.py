@@ -120,6 +120,32 @@ def test_v2_browser_capture_fails_closed_when_url_cannot_be_read(monkeypatch):
         desktop_automation.observe_active_window(FakeSafety())
 
 
+def test_browser_origin_preserves_port_without_exposing_url_userinfo(monkeypatch):
+    window = FakeWindow([], title="Skyfall Local Registration Test")
+    monkeypatch.setattr(
+        desktop_automation,
+        "_resolve_window_target",
+        lambda _target: (
+            window, "Skyfall Local Registration Test", "chrome.exe", 1234, 5678
+        ),
+    )
+    monkeypatch.setattr(
+        desktop_automation,
+        "_browser_url",
+        lambda *_args: "https://user:secret@127.0.0.1:8765/unfamiliar_registration.html",
+    )
+    safety = FakeSafety()
+
+    _resolved, context = desktop_automation._context(
+        safety, target="Skyfall Local Registration Test"
+    )
+
+    assert context["url"] == "https://127.0.0.1:8765"
+    assert safety.calls[-1][2] == (
+        "https://user:secret@127.0.0.1:8765/unfamiliar_registration.html"
+    )
+
+
 def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     import numpy as np
     from types import SimpleNamespace
