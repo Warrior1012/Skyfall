@@ -117,15 +117,175 @@ def find_executable(env_var: str, names, windows_candidates=()):
     return None
 
 
-def run_bounded(args, *, timeout: float, stop_check=None, cwd=None) -> tuple[int, str]:
-    """Run a program without a shell. Returns (exit_code, stderr_text). Honors stop + timeout."""
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    with tempfile.TemporaryFile("w+b") as err:
+_CREATE_NO_WINDOW = 0x08000000
+_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_OUTPUT_TAIL_BYTES = 262144
+KILL_GRACE_SECONDS = 3.0      # polite terminate first, then force-kill after this long
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+class _WindowsJob:
+    """A Windows Job Object that kills every process in the tree when terminated or closed.
+
+    Created best-effort with ctypes; if Windows refuses (for example because Skyfall itself runs in
+    a restrictive job), run_bounded falls back to `taskkill /T /F`.
+    """
+
+    def __init__(self, handle, kernel32):
+        self._handle, self._k32 = handle, kernel32
+
+    @classmethod
+    def create_for(cls, pid: int):
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class IO_COUNTERS(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_ulonglong) for n in (
+                    "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                    "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+            class BASIC(ctypes.Structure):
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                            ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                            ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                            ("SchedulingClass", wintypes.DWORD)]
+
+            class EXTENDED(ctypes.Structure):
+                _fields_ = [("BasicLimitInformation", BASIC), ("IoInfo", IO_COUNTERS),
+                            ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                            ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CreateJobObjectW.restype = wintypes.HANDLE
+            k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+            k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+            k32.OpenProcess.restype = wintypes.HANDLE
+            k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            k32.TerminateJobObject.argtypes = [wintypes.HANDLE, ctypes.c_uint]
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+            job = k32.CreateJobObjectW(None, None)
+            if not job:
+                return None
+            info = EXTENDED()
+            info.BasicLimitInformation.LimitFlags = 0x2000          # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                k32.CloseHandle(job)
+                return None
+            process = k32.OpenProcess(0x0101, False, int(pid))      # SET_QUOTA | TERMINATE
+            if not process:
+                k32.CloseHandle(job)
+                return None
+            assigned = k32.AssignProcessToJobObject(job, process)
+            k32.CloseHandle(process)
+            if not assigned:
+                k32.CloseHandle(job)
+                return None
+            return cls(job, k32)
+        except Exception:
+            return None
+
+    def terminate(self):
+        self._k32.TerminateJobObject(self._handle, 1)
+
+    def close(self):
+        self._k32.CloseHandle(self._handle)     # KILL_ON_JOB_CLOSE also reaps stragglers
+
+
+def _taskkill(pid: int):
+    """Windows fallback / belt-and-braces: kill a process and all of its descendants."""
+    try:
+        subprocess.run(
+            ["taskkill", "/PID", str(int(pid)), "/T", "/F"], stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _signal_group(pgid: int, sig):
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _kill_tree(proc, job, grace: float | None = None):
+    """Terminate the child AND everything it started, then reap it. Never raises."""
+    grace = KILL_GRACE_SECONDS if grace is None else grace
+    try:
+        if _is_windows():
+            if job is not None:
+                job.terminate()
+            _taskkill(proc.pid)                   # also covers children started before the job existed
+            try:
+                proc.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        else:
+            import signal
+            _signal_group(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                pass
+            deadline = time.monotonic() + grace
+            while time.monotonic() < deadline and _group_alive(proc.pid):
+                time.sleep(0.05)
+            if _group_alive(proc.pid):
+                _signal_group(proc.pid, signal.SIGKILL)
+            try:
+                proc.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    except Exception:
+        pass
+
+
+def _read_tail(handle) -> str:
+    handle.flush()
+    size = handle.seek(0, os.SEEK_END)
+    handle.seek(max(0, size - _OUTPUT_TAIL_BYTES))
+    return handle.read().decode("utf-8", "replace")
+
+
+def run_bounded_output(args, *, timeout: float, stop_check=None, cwd=None, env=None) -> tuple[int, str, str]:
+    """Run a program without a shell and return (exit_code, stdout_tail, stderr_tail).
+
+    * stdout and stderr go to temporary files (no pipe deadlocks, bounded memory).
+    * The child gets its own process group / session (POSIX) or a Job Object (Windows).
+    * On a stop request, timeout, or any other exception the WHOLE process tree is killed and reaped
+      before the exception propagates. After a normal exit, stragglers are cleaned up too.
+    """
+    argv = [str(a) for a in args]
+    kwargs = {}
+    if _is_windows():
+        kwargs["creationflags"] = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    with tempfile.TemporaryFile("w+b") as out, tempfile.TemporaryFile("w+b") as err:
         # Argument LIST, shell=False, validated inputs only (see module docstring).
         proc = subprocess.Popen(  # nosec B603
-            [str(a) for a in args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=err, cwd=cwd, creationflags=flags, shell=False,
+            argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, cwd=cwd, env=env, shell=False, **kwargs,
         )
+        job = _WindowsJob.create_for(proc.pid) if _is_windows() else None
         deadline = time.monotonic() + timeout
         try:
             while proc.poll() is None:
@@ -135,14 +295,23 @@ def run_bounded(args, *, timeout: float, stop_check=None, cwd=None) -> tuple[int
                     raise CreatorError("The tool took too long and was cancelled.")
                 time.sleep(0.15)
         except BaseException:
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+            _kill_tree(proc, job)
+            if job is not None:
+                job.close()
             raise
-        err.seek(0)
-        return proc.returncode, err.read()[-65536:].decode("utf-8", "replace")
+        # Normal exit: make sure nothing the tool started is left running (e.g. browser helper processes).
+        if _is_windows():
+            if job is not None:
+                job.close()
+        elif _group_alive(proc.pid):
+            _kill_tree(proc, None)
+        return proc.returncode, _read_tail(out), _read_tail(err)
+
+
+def run_bounded(args, *, timeout: float, stop_check=None, cwd=None, env=None) -> tuple[int, str]:
+    """Compatibility wrapper: (exit_code, stderr_tail). Use run_bounded_output when stdout matters."""
+    code, _out, err = run_bounded_output(args, timeout=timeout, stop_check=stop_check, cwd=cwd, env=env)
+    return code, err
 
 
 _COLOR_NAMES = {
@@ -183,6 +352,6 @@ def png_dimensions(path: Path):
 
 __all__ = [
     "CreatorError", "SafetyError", "creator_root", "output_dir", "safe_stem", "unique_output",
-    "validate_input_file", "parse_timestamp", "format_timestamp", "find_executable", "run_bounded",
+    "validate_input_file", "parse_timestamp", "format_timestamp", "find_executable", "run_bounded", "run_bounded_output",
     "png_dimensions", "parse_color", "hex_to_rgb",
 ]

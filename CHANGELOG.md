@@ -1,5 +1,19 @@
 # Changelog
 
+## V3 review fixes (branch `v3-voice-creator`, second commit)
+
+### Fixed
+- **NVENC auto-detection never worked.** `run_bounded()` discarded stdout, but FFmpeg prints `-encoders` on stdout, so the encoder list was always empty. Added `run_bounded_output()` (separate stdout/stderr capture to temp files, bounded tails, optional `env`/`cwd`); `run_bounded()` keeps its `(exit_code, stderr)` contract. NVENC is detected from a real encoder row (`V... h264_nvenc`), failed listings are not cached, and a selected NVENC encode that fails still falls back to libx264.
+- **Git bundle was unusable.** It had been created from a shallow clone, so history objects were missing. The repository is now unshallowed and the bundle is validated in a fresh empty repository (`git fetch`, `git log`, `git fsck --full`).
+- **Cancellation left child processes running.** Stop requests, timeouts and Ctrl+C now terminate the entire process tree of FFmpeg, Blender and the headless browser: POSIX process group/session with SIGTERM then SIGKILL; Windows Job Object (kill-on-close) plus `taskkill /PID <pid> /T /F` fallback. Stragglers are also cleaned after a normal exit.
+- **Blender validator could be bypassed.** The previous AST check missed `import bpy as b`, `from bpy import ops`, `ops = bpy.ops` aliasing, `sys.modules["os"]`, `bpy.data.images.load`, `libraries.load`, `texts.load`, script shader nodes and more. It is now an exact allow-list of the node types, attributes, module members, `bpy` chains, operators and file-path sources used by the shipped script, with no slack (a test enforces that). Blender also runs with `PYTHON*`/`BLENDER_USER_*`/`BLENDER_SYSTEM_*` removed from its environment and the output folder as working directory.
+
+### Documentation
+- README and this changelog now state that the Blender validator is an integrity tripwire, not a sandbox, and that `voice_normalizer.py` is a deterministic phrase normalizer, not NLU or a planner. The V3.1 NLU/planning layer is listed as planned, not implemented.
+
+### Tests
+- Added `tests/test_v3_review_fixes.py`: NVENC selection/fallback (including real-process wrappers that print the encoder list on stdout), `run_bounded_output`, real process-tree termination on Linux, mock-based coverage of the Windows branch, an opt-in `windows_real` test, validator attack/regression cases, environment/cwd hardening, and documentation-accuracy checks. Mutation checks confirmed each new test group fails when its original bug is re-introduced.
+
 ## V3 + V2.1 (branch `v3-voice-creator`)
 
 ### Fixed (V2.1 audit)

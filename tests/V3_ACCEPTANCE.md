@@ -23,6 +23,12 @@ winget install Gyan.FFmpeg          # then open a NEW terminal
 8. Repeat 7 with `image "C:\path\to\cutout.png"`. The image appears on the right.
 9. `make blender character robot named Bolt color blue and open` → YES. Blender should open the `.blend`; the folder also holds `Bolt.glb` and `Bolt_preview.png`. Repeat for `hero` and `creature`. **If Blender reports a Python error, copy the last lines and open an issue: the script is validated and tested against a stand-in bpy, not against every Blender version.**
 
+### A2. Review-fix checks (real Windows)
+
+10. NVENC: on a machine with an NVIDIA GPU run `video vertical ...`; the result should say `h264_nvenc`. Then `$env:SKYFALL_VIDEO_ENCODER="libx264"` and repeat; it should say `libx264`. (On a machine without NVIDIA the result should say `libx264`, with no error.)
+11. Process-tree cleanup: start `video compress` on a long clip (or `make blender character ...`), then type/press the stop command (or Ctrl+Alt+Esc). Open Task Manager: no `ffmpeg.exe` / `blender.exe` may remain after a few seconds. Repeat with Ctrl+C in the console, and for `make thumbnail ...` check no `msedge.exe`/`chrome.exe` started by Skyfall remains (your own browser windows are unaffected).
+12. Run the opt-in real-Windows test: `python -m pytest tests/test_v3_review_fixes.py -k windows_real -v` (needs `pip install psutil`). It must PASS, not skip, on Windows.
+
 ## B. Voice session
 
 1. `python agent.py --voice` (or type `voice session`) → type YES. Skyfall should speak that voice control is on.

@@ -6,14 +6,13 @@ a timeout, and a cooperative stop. Results are verified by probing the output.
 """
 from __future__ import annotations
 
-import functools
 import os
 import re
 from pathlib import Path
 
 from creator_common import (
     CreatorError, find_executable, format_timestamp, parse_timestamp, png_dimensions,
-    run_bounded, unique_output, validate_input_file,
+    run_bounded, run_bounded_output, unique_output, validate_input_file,
 )
 
 MEDIA_EXTS = frozenset({".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v",
@@ -41,13 +40,28 @@ def find_ffmpeg() -> str:
     return found
 
 
-@functools.lru_cache(maxsize=4)
+_ENCODER_CACHE: dict[str, str] = {}
+# A real encoder row looks like " V....D h264_nvenc   NVIDIA NVENC H.264 encoder (codec h264)".
+_NVENC_ROW = re.compile(r"^\s*V\S*\s+h264_nvenc\b", re.MULTILINE)
+
+
 def _encoders(ffmpeg: str) -> str:
+    """FFmpeg prints `-encoders` on STDOUT (not stderr). Failures are never cached."""
+    cached = _ENCODER_CACHE.get(ffmpeg)
+    if cached is not None:
+        return cached
     try:
-        _code, text = run_bounded([ffmpeg, "-hide_banner", "-encoders"], timeout=30)
+        code, stdout, _stderr = run_bounded_output([ffmpeg, "-hide_banner", "-encoders"], timeout=30)
     except CreatorError:
         return ""
-    return text
+    if code != 0 or not stdout.strip():
+        return ""
+    _ENCODER_CACHE[ffmpeg] = stdout
+    return stdout
+
+
+def has_nvenc(ffmpeg: str) -> bool:
+    return bool(_NVENC_ROW.search(_encoders(ffmpeg)))
 
 
 def probe(ffmpeg: str, path: Path, stop_check=None) -> dict:
@@ -79,7 +93,7 @@ def _video_attempts(ffmpeg: str, crf: int, cq: int):
         return [x264]
     if choice == "h264_nvenc":
         return [nvenc, x264]
-    return [nvenc, x264] if "h264_nvenc" in _encoders(ffmpeg) else [x264]
+    return [nvenc, x264] if has_nvenc(ffmpeg) else [x264]
 
 
 def _encode(ffmpeg, build_args, out: Path, attempts, stop_check):
