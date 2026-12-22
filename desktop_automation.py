@@ -411,7 +411,9 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
 
 
 def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None,
-                        automation_id: str = "", stop_check=None):
+                        automation_id: str = "", expected_fingerprint: str = "",
+                        expected_title_sha256: str = "", expected_process_name: str = "",
+                        expected_process_id: int | None = None, stop_check=None):
     """Set text in one exact, non-password UIA Edit control; never sends keystrokes."""
     wanted = (name or "").strip()
     if not wanted or len(wanted) > 160:
@@ -427,14 +429,23 @@ def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None
     if window_target:
         focus_target_window(window_target, safety_gate, stop_check=stop_check)
     window, context = _context(safety_gate, target=window_target)
+    if expected_process_id is not None and context.get("process_id") != expected_process_id:
+        raise DesktopAutomationError("The target process changed after inspection; no value was written.")
+    if expected_process_name and str(context.get("process_name") or "").casefold() != expected_process_name.casefold():
+        raise DesktopAutomationError("The target application changed after inspection; no value was written.")
+    title = str(context.get("title") or "")
+    if expected_title_sha256 and hashlib.sha256(title.casefold().encode("utf-8")).hexdigest() != expected_title_sha256:
+        raise DesktopAutomationError("The target window changed after inspection; no value was written.")
     _assert_no_password_fields(window, stop_check=stop_check)
     if not _window_is_foreground(window):
         raise DesktopAutomationError("The selected application is not foregrounded; refusing text entry.")
 
     matches = []
+    records = []
     try:
         for control in _iter_controls(
-            window, max_nodes=3000, timeout_seconds=3.0, stop_check=stop_check
+            window, max_nodes=80, timeout_seconds=1.5,
+            stop_check=stop_check, raise_on_limit=False,
         ):
             _stop(stop_check)
             try:
@@ -442,6 +453,8 @@ def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None
                 record = _element_record(control)
             except Exception:
                 continue
+            if record["name"] or record["control_type"]:
+                records.append(record)
             if (
                 record["name"].casefold() != wanted.casefold()
                 or record["control_type"].casefold() != "edit"
@@ -452,6 +465,8 @@ def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None
             if _is_password_edit_control(control, info):
                 raise DesktopAutomationError("Password fields are never eligible for automated text entry.")
             matches.append(control)
+        if expected_fingerprint and _fingerprint(records) != expected_fingerprint:
+            raise DesktopAutomationError("The UIA fingerprint changed immediately before text entry; no value was written.")
     except DesktopAutomationError:
         raise
     except Exception as exc:

@@ -249,7 +249,8 @@ def _execute_set_text(safety_gate, context: ExecutionContext, params: Mapping[st
         return (
             isinstance(item, Mapping)
             and item.get("name") == control_name
-            and item.get("control_type", "").casefold() == "edit"
+            and isinstance(item.get("control_type"), str)
+            and item.get("control_type").casefold() == "edit"
             and item.get("enabled") is True and item.get("visible") is True
             and (not automation_id or item.get("automation_id") == automation_id)
         )
@@ -280,6 +281,10 @@ def _execute_set_text(safety_gate, context: ExecutionContext, params: Mapping[st
     result = desktop_automation.set_edit_text_exact(
         control_name, text_value, safety_gate,
         window_target=target, automation_id=automation_id,
+        expected_fingerprint=snapshot.get("fingerprint", ""),
+        expected_title_sha256=snapshot.get("window_title_sha256", ""),
+        expected_process_name=snapshot.get("process_name", ""),
+        expected_process_id=snapshot.get("process_id"),
         stop_check=context.check_cancelled,
     )
     context.check_cancelled()

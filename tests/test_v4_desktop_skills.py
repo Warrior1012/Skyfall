@@ -249,3 +249,37 @@ def test_desktop_automation_text_entry_uses_uia_setter_and_checks_password_field
         desktop_automation.set_edit_text_exact(
             "Search query", "secret", FakeSafety(), automation_id="search-edit",
         )
+
+
+def test_set_text_low_level_primitive_rechecks_window_fingerprint_before_write(monkeypatch):
+    class FakeControl:
+        def __init__(self):
+            self.value = ""
+            self.element_info = SimpleNamespace(
+                name="Search query", control_type="Edit", automation_id="search-edit",
+                is_password=False,
+            )
+        def is_enabled(self): return True
+        def is_visible(self): return True
+        def rectangle(self): return SimpleNamespace(left=0, top=0, right=20, bottom=20)
+        def set_edit_text(self, value): self.value = value
+        def get_value(self): return self.value
+
+    control = FakeControl()
+    monkeypatch.setattr(desktop_automation, "_context", lambda *_a, **_k: (object(), {
+        "hwnd": 123, "title": "Notepad", "process_name": "notepad.exe", "process_id": 5,
+    }))
+    monkeypatch.setattr(desktop_automation, "_assert_no_password_fields", lambda *_a, **_k: None)
+    monkeypatch.setattr(desktop_automation, "_iter_controls", lambda *_a, **_k: iter([control]))
+    monkeypatch.setattr(desktop_automation, "_window_is_foreground", lambda *_a: True)
+    monkeypatch.setattr(desktop_automation, "_assert_foreground_window", lambda *_a: None)
+    monkeypatch.setattr(desktop_automation, "_is_password_edit_control", lambda _c, info: info.is_password)
+    monkeypatch.setattr(desktop_automation, "_fingerprint", lambda _records: "b" * 64)
+
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="fingerprint changed"):
+        desktop_automation.set_edit_text_exact(
+            "Search query", "do not write", FakeSafety(), automation_id="search-edit",
+            expected_fingerprint="a" * 64,
+            expected_process_name="notepad.exe", expected_process_id=5,
+        )
+    assert control.value == ""

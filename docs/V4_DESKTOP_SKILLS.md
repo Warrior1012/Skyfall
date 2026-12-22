@@ -48,7 +48,7 @@ match the AutomationId when supplied. It refuses a stale window fingerprint,
 ambiguous targets, non-Edit controls and any window containing a password
 field or an Edit control whose password status cannot be read.
 
-Text entry always requires typed L3 approval. The input parameter is marked
+Text entry always requires typed L3 approval. The lower-level UIA setter independently rechecks the exact process ID, process name, window-title digest and fresh UIA fingerprint immediately before dispatch, so the skill's first fresh-snapshot check is not the only guard. The input parameter is marked
 sensitive and omitted from durable parameter history. The V4 bridge uses the
 UIA set_edit_text method only; it does not fall back to keyboard simulation,
 clipboard pasting, coordinates or OCR. After dispatch, it reads the value back
