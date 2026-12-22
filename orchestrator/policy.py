@@ -218,6 +218,24 @@ class PolicyGate:
         spec = self.registry.get(node.skill_name)
         if set(resolved_params) != set(node.params):
             raise PolicyError("Resolved parameters do not match the validated node parameter set.")
+        if self.state_store is not None:
+            stored_plan = self.state_store.get_plan(plan_id)
+            if stored_plan is None:
+                raise PolicyError("The plan ID is not present in the V4 state store.")
+            if stored_plan["plan_digest"] != plan_digest:
+                raise PolicyError("Persisted plan digest does not match the current validated plan.")
+            if stored_plan["registry_digest"] != self.registry.digest:
+                raise PolicyError("Registry schema or risk policy changed since this plan was validated.")
+            if stored_plan["status"] not in {"validated", "awaiting_approval", "running"}:
+                raise PolicyError("Plan is not in an executable state.")
+            stored_nodes = {item["node_id"]: item for item in self.state_store.list_nodes(plan_id)}
+            stored_node = stored_nodes.get(node.node_id)
+            if stored_node is None or stored_node["skill_name"] != node.skill_name:
+                raise PolicyError("Node identity does not match the persisted plan.")
+            if stored_node["skill_version"] != spec.version:
+                raise PolicyError("Skill version changed since this plan was validated.")
+            if stored_node["state"] not in {"pending", "awaiting_approval"}:
+                raise PolicyError("Node is not eligible for policy evaluation in its current state.")
         try:
             input_taints = self.taint_ledger.input_taints(node.params)
         except PolicyError:

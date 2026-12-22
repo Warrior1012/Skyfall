@@ -205,3 +205,71 @@ def test_network_direction_is_pinned_in_registry_digest():
     first=SkillRegistry([inbound]); first.freeze()
     second=SkillRegistry([outbound]); second.freeze()
     assert first.digest != second.digest
+
+
+def test_policy_rejects_plan_registry_or_skill_version_drift(tmp_path):
+    original=SkillRegistry([
+        SkillSpec("safe_read",1,"Read",base_risk=RiskLevel.L1_AUTO,side_effect=SideEffect.NONE)
+    ])
+    original.freeze()
+    validated=validate_plan_json(
+        '{"version":1,"nodes":[{"id":"read","skill":"safe_read","params":{}}]}',
+        original,
+    )
+    store=StateStore(tmp_path/"state.db")
+    store.create_plan(validated,plan_id="pinned-plan",registry=original)
+    changed=SkillRegistry([
+        SkillSpec("safe_read",2,"Read v2",base_risk=RiskLevel.L1_AUTO,side_effect=SideEffect.NONE)
+    ])
+    changed.freeze()
+    node=TaskNode("read","safe_read",{})
+    with pytest.raises(PolicyError,match="Registry schema"):
+        PolicyGate(changed,store).assess(
+            plan_digest=validated.digest,plan_id="pinned-plan",node=node,resolved_params={}
+        )
+
+
+def test_sensitive_output_taint_escalates_external_network_write():
+    registry=SkillRegistry([
+        SkillSpec(
+            "read_private",1,"Read private local content.",
+            params=(ParamSpec("path",ValueType.PATH),),
+            outputs=(OutputSpec("content",ValueType.STRING,sensitive=True),),
+            base_risk=RiskLevel.L1_AUTO,side_effect=SideEffect.NONE,
+        ),
+        SkillSpec(
+            "send_content",1,"Send content externally.",
+            params=(ParamSpec("body",ValueType.STRING),),
+            base_risk=RiskLevel.L2_CONFIRM,side_effect=SideEffect.NETWORK,
+            idempotent=False,uses_network=True,
+        ),
+    ])
+    registry.freeze()
+    ledger=TaintLedger()
+    source=TaskNode("source","read_private",{"path":"notes/private.txt"})
+    send=TaskNode("send","send_content",{"body":ParamRef("source","content")},("source",))
+    ledger.record_outputs("source",registry.get("read_private"),source.params)
+    assert ledger.get("source","content") == frozenset({TaintLabel.SENSITIVE})
+    decision=PolicyGate(registry,taint_ledger=ledger).assess(
+        plan_digest="e"*64,plan_id="p-sensitive",node=send,resolved_params={"body":"private"}
+    )
+    assert decision.risk_level == RiskLevel.L3_EXPLICIT
+    assert decision.tainted_inputs == ("body",)
+
+
+def test_network_read_only_receives_untrusted_outputs_without_exfiltration_escalation():
+    registry=SkillRegistry([
+        SkillSpec(
+            "read_web",1,"Fetch remote content.",
+            outputs=(OutputSpec("content",ValueType.STRING),),
+            base_risk=RiskLevel.L2_CONFIRM,side_effect=SideEffect.NETWORK,
+            reads_untrusted=True,uses_network=True,network_read_only=True,
+        )
+    ])
+    registry.freeze()
+    node=TaskNode("read","read_web",{})
+    decision=PolicyGate(registry).assess(
+        plan_digest="f"*64,plan_id="p-web",node=node,resolved_params={}
+    )
+    assert decision.risk_level == RiskLevel.L2_CONFIRM
+    assert decision.approval_hash is not None
