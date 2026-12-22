@@ -59,7 +59,7 @@ def is_unc_or_device_path(path_str: str) -> bool:
     if raw.startswith("\\\\") or raw.startswith("//"):
         return True
     lowered = raw.casefold()
-    return lowered.startswith("\\\\?\\") or lowered.startswith("\\\\.\\")
+    return lowered.startswith("\\\\?\\") or lowered.startswith("\\\.\\")
 
 
 class StopController:
@@ -235,6 +235,28 @@ class SafetyGate:
         # Fail-closed default for any unknown action.
         return PermissionLevel.L2_CONFIRM
 
+    def _assert_block_all_target_allowed(self, instruction: str, target: str, task_id=None):
+        """Reject actions whose explicit target matches a BLOCK_ALL privacy rule."""
+        context = f"{instruction or ''} {target or ''}".casefold()
+        for entry in self.db.get_blocklist():
+            if entry.get("action") != "BLOCK_ALL":
+                continue
+            match_type = entry.get("match_type")
+            pattern = (entry.get("pattern") or "").strip().casefold()
+            if not pattern:
+                continue
+            matched = False
+            if match_type == "title_contains":
+                matched = bool(re.search(rf"(?<!\w){re.escape(pattern)}(?!\w)", context))
+            elif match_type == "process_name":
+                matched = ntpath.basename(pattern) in context
+            elif match_type == "url_domain":
+                domain = pattern.lstrip(".").rstrip(".")
+                matched = bool(re.search(rf"(?<![a-z0-9.-])(?:[a-z0-9-]+\.)*{re.escape(domain)}(?![a-z0-9.-])", context))
+            if matched:
+                self._safe_log("E_PRIV_02", "warning", "Blocked action matched a BLOCK_ALL privacy rule", task_id=task_id)
+                raise SafetyError("E_PRIV_02", "Operation blocked by an all-actions privacy rule.")
+
     def authorize_action(
         self,
         action_name: str,
@@ -243,6 +265,7 @@ class SafetyGate:
         target: str = "",
         task_id=None,
     ) -> PermissionLevel:
+        self._assert_block_all_target_allowed(instruction, target, task_id=task_id)
         level = self.classify_permission(action_name, instruction=instruction, target=target)
         if level == PermissionLevel.L4_NEVER:
             self._safe_log("E_SAFE_04", "warning", f"Hard-blocked action: {action_name}", task_id=task_id)
@@ -290,22 +313,23 @@ class SafetyGate:
             raise SafetyError("E_PRIV_02", "Capture blocked because active window context is unknown.")
 
         for entry in self.db.get_blocklist():
-            match_type = entry["match_type"]
-            pattern = (entry["pattern"] or "").strip().casefold()
+            match_type = entry.get("match_type")
+            pattern = (entry.get("pattern") or "").strip().casefold()
             if not pattern:
                 continue
+            matched = False
             if match_type == "title_contains":
-                # Match complete words/phrases so "upi" does not match "Jupiter"
-                # or "Stupid", while retaining support for multi-word titles.
-                title_pattern = rf"(?<!\w){re.escape(pattern)}(?!\w)"
-                if re.search(title_pattern, title):
-                    self._safe_log("E_PRIV_02", "info", f"Capture blocked by title_contains:{pattern}", task_id=task_id)
-                    raise SafetyError("E_PRIV_02", "Capture blocked by privacy blocklist.")
-            if match_type == "process_name" and ntpath.basename(pattern) == process and process:
-                self._safe_log("E_PRIV_02", "info", f"Capture blocked by process_name:{pattern}", task_id=task_id)
+                # Complete words/phrases avoid matching "upi" inside "Jupiter".
+                matched = bool(re.search(rf"(?<!\w){re.escape(pattern)}(?!\w)", title))
+            elif match_type == "process_name":
+                matched = bool(process and ntpath.basename(pattern) == process)
+            elif match_type == "url_domain" and url_host:
+                domain = pattern.lstrip(".").rstrip(".")
+                matched = url_host == domain or url_host.endswith("." + domain)
+            if matched:
+                action = entry.get("action", "SKIP_CAPTURE")
+                if action == "BLOCK_ALL":
+                    self._safe_log("E_PRIV_02", "warning", f"All interaction blocked by privacy rule:{match_type}", task_id=task_id)
+                    raise SafetyError("E_PRIV_02", "Operation blocked by an all-actions privacy rule.")
+                self._safe_log("E_PRIV_02", "info", f"Capture blocked by privacy rule:{match_type}", task_id=task_id)
                 raise SafetyError("E_PRIV_02", "Capture blocked by privacy blocklist.")
-            if match_type == "url_domain" and url_host:
-                dom = pattern.lstrip(".").rstrip(".")
-                if url_host == dom or url_host.endswith("." + dom):
-                    self._safe_log("E_PRIV_02", "info", f"Capture blocked by url_domain:{dom}", task_id=task_id)
-                    raise SafetyError("E_PRIV_02", "Capture blocked by privacy blocklist.")

@@ -653,3 +653,23 @@ def test_paid_cloud_requires_pricing_and_durable_budget_tracking(tmp_db):
                 [{"role": "user", "content": "hello"}],
                 payload_cropped=True, contains_sensitive=False, user_consented=True,
             )
+
+
+def test_B17_block_all_privacy_rule_blocks_matching_actions(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    tmp_db.add_blocklist_entry("title_contains", "medical portal", action="BLOCK_ALL")
+    with pytest.raises(SafetyError, match="all-actions"):
+        gate.authorize_action(
+            "click_control", instruction="click the Save control in Medical Portal",
+            confirmation="YES", target="Save",
+        )
+
+
+def test_B18_block_all_domain_and_process_rules_are_enforced(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    tmp_db.add_blocklist_entry("url_domain", "private.example", action="BLOCK_ALL")
+    tmp_db.add_blocklist_entry("process_name", "securebrowser.exe", action="BLOCK_ALL")
+    with pytest.raises(SafetyError):
+        gate.authorize_action("open_url", instruction="open https://private.example/account", confirmation="YES")
+    with pytest.raises(SafetyError):
+        gate.authorize_action("click_control", instruction="click Save in securebrowser.exe", confirmation="YES")

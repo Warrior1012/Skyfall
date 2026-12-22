@@ -509,7 +509,7 @@ def test_click_falls_back_when_invoke_pattern_raises(monkeypatch):
 
 
 
-def test_browser_url_falls_back_to_visible_address_edit_control():
+def test_browser_url_does_not_trust_generic_dom_edit_controls():
     class AddressEdit:
         def __init__(self, value):
             self.element_info = MagicMock()
@@ -523,8 +523,20 @@ def test_browser_url_falls_back_to_visible_address_edit_control():
             return True
         def get_value(self):
             return self._value
-    window = FakeWindow([AddressEdit("example.com/path")])
-    assert desktop_automation._browser_url(window, "chrome.exe") == "https://example.com/path"
+    window = FakeWindow([AddressEdit("evil.example/secret")])
+    with pytest.raises(desktop_automation.DesktopAutomationError):
+        desktop_automation._browser_url(window, "chrome.exe")
+
+
+def test_browser_url_supports_localhost_and_ipv6_hosts():
+    assert desktop_automation._looks_like_web_address("http://localhost:3000") == "http://localhost:3000"
+    assert desktop_automation._looks_like_web_address("http://[::1]:8080") == "http://[::1]:8080"
+    assert desktop_automation._looks_like_web_address("https://192.168.1.5") == "https://192.168.1.5"
+
+
+def test_unknown_browser_family_fails_closed():
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="not yet supported"):
+        desktop_automation._browser_url(FakeWindow([]), "vivaldi.exe")
 
 
 def test_list_windows_reports_privacy_skips_without_leaking_blocked_window(monkeypatch):
@@ -975,3 +987,5 @@ def test_targeted_capture_blocks_password_window_before_focus(monkeypatch):
         desktop_automation.capture_screen(FakeSafety(), target="Local sign-in form")
 
     focus_spy.assert_not_called()
+
+

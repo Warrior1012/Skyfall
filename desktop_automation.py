@@ -1,6 +1,7 @@
 """Privacy-gated Windows desktop observation and UI Automation primitives for Skyfall V2."""
 from __future__ import annotations
 import hashlib
+import ipaddress
 import os
 import re
 import threading
@@ -10,6 +11,10 @@ from urllib.parse import urlparse
 from safety import SafetyError
 
 BROWSER_PROCESSES = frozenset({"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"})
+UNSUPPORTED_BROWSER_PROCESSES = frozenset({
+    "vivaldi.exe", "chromium.exe", "yandex.exe", "waterfox.exe",
+    "librewolf.exe", "zen.exe", "arc.exe", "msedgewebview2.exe", "browser.exe",
+})
 BROWSER_ADDRESS_IDS = ("omnibox", "addressEditBox", "urlbar-input")
 _CAMERA_CACHE = {}
 _CAMERA_LOCK = threading.RLock()
@@ -52,63 +57,56 @@ def _active_window():
 
 def _looks_like_web_address(value: str):
     raw = (value or "").strip()
-    if not raw or any(ch.isspace() for ch in raw):
+    if not raw or any(ch.isspace() for ch in raw) or len(raw) > 4096:
         return None
     candidate = raw if "://" in raw else "https://" + raw
     try:
         parsed = urlparse(candidate)
-        host = parsed.hostname or ""
-        if parsed.scheme.casefold() not in {"http", "https"}:
+        host = (parsed.hostname or "").casefold().rstrip(".")
+        if parsed.scheme.casefold() not in {"http", "https"} or not host:
             return None
-        if not host or "." not in host or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+        try:
+            ipaddress.ip_address(host)
+            valid_host = True
+        except ValueError:
+            valid_host = (
+                host == "localhost"
+                or ("." in host and bool(re.fullmatch(r"[a-z0-9.-]+", host))
+                    and not host.startswith(".") and not host.endswith(".") and ".." not in host)
+            )
+        if not valid_host or parsed.username or parsed.password:
             return None
-        if host.startswith(".") or host.endswith(".") or ".." in host:
-            return None
+        # Accessing .port validates malformed and out-of-range ports.
+        _ = parsed.port
         return candidate
     except ValueError:
         return None
 
 
 def _browser_url(window, process_name: str) -> str:
-    if process_name.casefold() not in BROWSER_PROCESSES:
+    process = (process_name or "").casefold()
+    if process in UNSUPPORTED_BROWSER_PROCESSES:
+        raise DesktopAutomationError("Browser capture blocked: this browser is not yet supported.")
+    if process not in BROWSER_PROCESSES:
         return ""
-    candidates = []
+
+    # Only browser-owned, well-known chrome AutomationIds are trusted. Searching
+    # arbitrary Edit descendants lets a webpage spoof its own search/address field.
     for automation_id in BROWSER_ADDRESS_IDS:
         try:
             address = window.child_window(auto_id=automation_id, control_type="Edit").wrapper_object()
-            if address.is_visible() and address.is_enabled():
-                candidates.append(address)
-        except Exception:
-            pass
-    try:
-        for control in _iter_controls(window, max_nodes=3000, timeout_seconds=2.0):
-            try:
-                info = control.element_info
-                if (getattr(info, "control_type", "") or "").casefold() != "edit":
-                    continue
-                if not control.is_visible() or not control.is_enabled():
-                    continue
-                label = " ".join(str(getattr(info, key, "") or "") for key in ("name", "automation_id")).casefold()
-                if any(word in label for word in ("address", "search", "url", "omnibox", "location")):
-                    candidates.append(control)
-            except Exception:
+            if not address.is_visible() or not address.is_enabled():
                 continue
-    except Exception:
-        pass
-    seen = set()
-    for address in candidates:
-        try:
             info = address.element_info
-            marker = (getattr(info, "automation_id", ""), getattr(info, "name", ""))
-            if marker in seen:
+            actual_id = str(getattr(info, "automation_id", "") or "")
+            if actual_id != automation_id:
                 continue
-            seen.add(marker)
             normalized = _looks_like_web_address(address.get_value() or "")
             if normalized:
                 return normalized
         except Exception:
             continue
-    raise DesktopAutomationError("Browser capture blocked: Skyfall could not safely identify the current URL.")
+    raise DesktopAutomationError("Browser capture blocked: trusted browser address control was not found.")
 
 def _window_handle(window):
     """Read a pywinauto HWND whether the wrapper exposes handle as a method or int."""
@@ -133,6 +131,9 @@ def _context(safety_gate, target=None):
     else:
         window, title, process_name, pid = _active_window()
         hwnd = _window_handle(window)
+    # Unknown browser families fail closed instead of being captured without URL context.
+    if process_name.casefold() in UNSUPPORTED_BROWSER_PROCESSES:
+        raise DesktopAutomationError("Desktop capture blocked: this browser's URL cannot be verified.")
     # Apply title/process privacy rules before reading browser UI for its URL.
     safety_gate.assert_capture_allowed(title, process_name, url="")
     url = _browser_url(window, process_name)
