@@ -381,9 +381,11 @@ def test_probably_silence_gets_very_low_confidence(monkeypatch):
     assert voice_input.transcribe_detailed(np.ones(3200, dtype=np.float32)).confidence < 0.2
 
 
-def test_plain_segments_without_scores_still_work(monkeypatch):
+def test_plain_segments_without_scores_fail_closed_but_keep_transcript(monkeypatch):
     _install_fake_whisper(monkeypatch, [SimpleNamespace(text="hello")], [])
-    assert voice_input.transcribe_detailed(np.ones(3200, dtype=np.float32)).confidence == 1.0
+    transcript = voice_input.transcribe_detailed(np.ones(3200, dtype=np.float32))
+    assert transcript.text == "hello"
+    assert transcript.confidence == 0.0
 
 
 def test_whisper_model_is_loaded_once_and_cuda_is_opt_in(monkeypatch):
