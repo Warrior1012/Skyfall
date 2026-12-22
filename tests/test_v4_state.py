@@ -48,6 +48,17 @@ def make_store(tmp_path, *, save_history=True):
     return store, registry, validated
 
 
+
+def test_sensitive_parameter_metadata_is_part_of_registry_digest():
+    plain = SkillRegistry([
+        SkillSpec("read_file",1,"Read a file.",params=(ParamSpec("path",ValueType.STRING),))
+    ])
+    sensitive = SkillRegistry([
+        SkillSpec("read_file",1,"Read a file.",params=(ParamSpec("path",ValueType.STRING,sensitive=True),))
+    ])
+    assert plain.freeze() != sensitive.freeze()
+
+
 def test_v4_schema_migration_is_versioned_and_idempotent(tmp_path):
     path = tmp_path / "skyfall.db"
     StateStore(path)
