@@ -23,7 +23,7 @@ class VoiceInputError(RuntimeError):
 class Transcript:
     """A local transcription plus how sure the model was. Audio is never kept."""
     text: str
-    confidence: float = 1.0       # 0..1 (geometric-mean token probability of the best segments)
+    confidence: float = 0.0       # 0..1; unknown confidence must fail closed
     language: str = ""
 
 
@@ -193,7 +193,7 @@ def transcribe_detailed(audio, *, model_name: str | None = None, language: str |
     cleaned = " ".join(" ".join(pieces).split())
     if not cleaned:
         raise VoiceInputError("Speech was captured, but no words could be transcribed.")
-    confidence = 1.0
+    confidence = 0.0
     if logprobs:
         confidence = max(0.0, min(1.0, math.exp(sum(logprobs) / len(logprobs))))
     return Transcript(cleaned, round(confidence, 3), str(getattr(info, "language", "") or ""))

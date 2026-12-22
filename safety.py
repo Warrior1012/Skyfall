@@ -139,10 +139,10 @@ class SafetyGate:
     """Deterministic fail-closed permission and privacy gate."""
 
     L1_AUTO_ACTIONS = frozenset({
-        "open_app", "open_path", "open_url", "search_files", "stop", "inspect_window", "list_windows", "inspect_app",
+        "open_path", "search_files", "stop", "inspect_window", "list_windows", "inspect_app",
     })
     CONFIRM_ACTIONS = frozenset({
-        "move_many_files", "modify_important_document", "install_software",
+        "open_app", "open_url", "move_many_files", "modify_important_document", "install_software",
     })
     SENSITIVE_ACTIONS = frozenset({
         "send_message", "make_payment", "permanent_delete", "share_sensitive",

@@ -116,24 +116,9 @@ class VoiceInteraction:
             self.say("I did not get a clear yes, so I cancelled.")
             return ""
         if level == PermissionLevel.L3_EXPLICIT:
-            code = f"{self.rng.randrange(100):02d}"
-            spoken_code = " ".join(code)
-            for _ in range(self.retries + 1):
-                heard = self._hear(
-                    f"This needs explicit approval: {what}. To approve, say: approve {spoken_code}. "
-                    "To cancel, say no."
-                )
-                if heard is None:
-                    continue
-                reply = classify_reply(heard.text)
-                if reply in {"no", "stop"}:
-                    self.say("Cancelled.")
-                    return ""
-                if (heard.confidence >= self.min_confidence and has_approve_word(heard.text)
-                        and extract_code(heard.text, 2) == code):
-                    return "APPROVE"
-                self.say("That did not match the approval code.")
-            self.say("Approval was not given, so I cancelled.")
+            # Speech is replayable and ASR confidence is not an authenticator.
+            # High-risk approval must be typed in the local console.
+            self.say("Explicit approval must be typed at the Skyfall console. Voice approval is disabled.")
             return ""
         return None
 

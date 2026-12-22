@@ -196,9 +196,10 @@ def test_l2_recovers_after_a_noisy_first_attempt():
     assert ui.confirm(PermissionLevel.L2_CONFIRM, "open_app", "x") == "YES"
 
 
-def test_l3_needs_approve_and_the_spoken_code():
-    assert interaction("approve four seven")[0].confirm(PermissionLevel.L3_EXPLICIT, "open_path", "x.exe") == "APPROVE"
-    assert interaction("approve 47")[0].confirm(PermissionLevel.L3_EXPLICIT, "open_path", "x.exe") == "APPROVE"
+def test_l3_is_typed_only_and_never_accepts_spoken_approval():
+    ui, listen = interaction("approve four seven")
+    assert ui.confirm(PermissionLevel.L3_EXPLICIT, "open_path", "x.exe") == ""
+    assert listen.calls == []
 
 
 @pytest.mark.parametrize("replies", [
@@ -218,7 +219,7 @@ def test_l3_low_confidence_cannot_approve():
 
 def test_l1_needs_no_prompt():
     ui, listen = interaction()
-    assert ui.confirm(PermissionLevel.L1_AUTO, "open_app", "x") is None
+    assert ui.confirm(PermissionLevel.L1_AUTO, "inspect_window", "x") is None
     assert listen.calls == []
 
 

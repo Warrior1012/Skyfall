@@ -249,7 +249,7 @@ def test_B05_unknown_action_fails_closed_and_exe_needs_L3(tmp_db):
     gate = SafetyGate(tmp_db, "PRIVATE")
     assert gate.classify_permission("delete_all_files", "wipe stuff") == PermissionLevel.L2_CONFIRM
     assert gate.classify_permission("open_path", "open file danger.bat", target="danger.bat") == PermissionLevel.L3_EXPLICIT
-    assert gate.classify_permission("open_app", "open Notepad") == PermissionLevel.L1_AUTO
+    assert gate.classify_permission("open_app", "open Notepad") == PermissionLevel.L2_CONFIRM
 
 
 def test_B16_whitespace_payload_rejected_and_logged(tmp_db):
@@ -402,8 +402,7 @@ def test_B14_open_app_and_config_env(monkeypatch):
     cfg = load_config()
     assert cfg.privacy_mode == "PRIVATE"
 
-    with patch("shutil.which", return_value=r"C:\Windows\System32\notepad.exe"), \
-         patch.object(Path, "is_file", return_value=False), \
+    with patch.object(tools, "_resolve_system_app", return_value=r"C:\Windows\System32\notepad.exe"), \
          patch("os.startfile", create=True) as mock_start:
         tools.open_app("notepad")
         mock_start.assert_called_once_with(r"C:\Windows\System32\notepad.exe")
@@ -435,14 +434,14 @@ def test_v111_chrome_is_resolved_without_generic_allowlist():
     mock_start.assert_called_once_with(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 
 
-def test_v111_generic_installed_app_can_resolve_from_start_menu():
+def test_v111_unknown_app_is_not_launched_from_a_start_menu_shortcut():
     shortcut = r"C:\Users\tester\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Example Editor.lnk"
     with patch.object(tools, "_find_start_menu_shortcut", return_value=shortcut):
-        with patch("shutil.which", return_value=None):
-            with patch("os.startfile", create=True) as mock_start:
-                result = tools.open_app("Example Editor")
-    assert result == "Opened example editor."
-    mock_start.assert_called_once_with(shortcut)
+        with patch("os.startfile", create=True) as mock_start:
+            with pytest.raises(SafetyError) as exc:
+                tools.open_app("Example Editor")
+    assert exc.value.code == "E_SAFE_04"
+    mock_start.assert_not_called()
 
 
 @pytest.mark.parametrize("name", [

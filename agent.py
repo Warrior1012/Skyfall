@@ -67,6 +67,15 @@ def _safe_db(fn, *args, **kwargs):
         print(f"[DB warning] Could not record event: {type(db_exc).__name__}")
 
 
+def _permission_target(action: str, args: dict, default_target: str) -> str:
+    """Use the object being clicked as the permission target, not its containing window."""
+    if action == "click_ocr_text":
+        return str(args.get("text") or "")
+    if action in {"click_control", "click_control_in_app", "click_control_expect_text"}:
+        return str(args.get("target") or default_target or "")
+    return str(default_target or "")
+
+
 def _prompt_confirmation(level: PermissionLevel, action: str, target: str) -> str:
     if level == PermissionLevel.L3_EXPLICIT:
         ans = input(f"Explicit approval required for {action} ({target}). Type APPROVE to continue: ").strip()
@@ -295,22 +304,24 @@ def main():
                 task_created = True
                 stop.reset()
 
-                level = safety.classify_permission(action, instruction=instruction, target=target)
+                policy_target = _permission_target(action, route["args"], target)
+                level = safety.classify_permission(action, instruction=instruction, target=policy_target)
                 confirmation = None
                 if level in (PermissionLevel.L2_CONFIRM, PermissionLevel.L3_EXPLICIT):
-                    shown_target = target
+                    shown_target = policy_target or target
                     app_query = route["args"].get("app")
                     if app_query:
+                        shown_target = f"{shown_target} in {app_query}" if policy_target and policy_target != app_query else target
                         window_note = desktop_automation.describe_target(app_query)
                         if window_note:
-                            shown_target = f"{target} in {app_query} -> {window_note}"
+                            shown_target = f"{shown_target} -> {window_note}"
                     confirmation = ui.confirm(level, action, shown_target)
 
                 level = safety.authorize_action(
                     action,
                     instruction=instruction,
                     confirmation=confirmation,
-                    target=target,
+                    target=policy_target,
                     task_id=task_id,
                 )
                 stop.check()
@@ -485,9 +496,10 @@ def main():
                         route["args"]["text"], safety, target=route["args"]["app"],
                         stop_check=stop.check,
                     )
-                    result = f"Clicked the unique OCR match {input_result['matched_text']!r} in {input_result['window']['title']}."
+                    result = f"Clicked the unique OCR match in {input_result['window']['title']}."
                     verification = "not_checked"
-                    details = {"matched_text": input_result["matched_text"], "ocr_confidence": input_result["ocr_confidence"], "verification": input_result["verification"]}
+                    # OCR contents may include credentials or private messages. Never persist them.
+                    details = {"unique_ocr_match": True, "ocr_confidence": input_result["ocr_confidence"], "verification": input_result["verification"]}
                 elif action == "click_point":
                     input_result = input_automation.click_point(
                         route["args"]["x"], route["args"]["y"], safety,

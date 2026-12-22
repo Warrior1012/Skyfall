@@ -2,7 +2,7 @@
 
 Baseline: `54c14cf` (GitHub `main`) + `9e5f002` (V3) + `42a2fc3` (V3 review fixes). Neither V3 commit was on GitHub when this
 audit started (verified against the live remote). Audit environment: Linux sandbox, 1 CPU core, Python 3.12, real FFmpeg 6.1.
-**Nothing in this document was verified on Windows unless it says so, and no Windows run has been performed by the author.**
+**This document was initially written before Windows CI.** GitHub Actions run [51038286670](https://github.com/Warrior1012/Skyfall/actions/runs/51038286670) subsequently completed successfully on 2026-12-22: **466 passed, 19 skipped**, on `windows-latest`, with FFmpeg 9.1 installed. The Windows-only real process-tree test is not listed among skips and therefore ran in that job. Interactive desktop acceptance remains skipped and is not claimed as verified.
 
 | Area | Status | Evidence |
 |---|---|---|
@@ -13,9 +13,9 @@ audit started (verified against the live remote). Audit environment: Linux sandb
 | FFmpeg timeout / cancellation | Verified OK, no fix needed | Real 1080p encodes: stop ~2.2 s, timeout ~2.5 s, Ctrl+C ~2.0 s; zero leftover `ffmpeg` processes; no partial files; a normal job works afterwards. Locked in by `tests/test_v3_cancellation_real.py`. |
 | Linux process-tree test race | **Not reproduced** | 10 idle runs, 6 runs with 3 CPU hogs on 1 core, 5 runs with 12 hogs on 1 core (all process-tree tests): 100 % pass. A structural exposure exists (the timeout variant uses a fixed 0.8 s deadline), but no failure was observed, so no change was made. If you have a failing log, please share it. |
 | One transient failure | **Unexplained** | On the first run of the new real-cancellation tests, 3 tests reported a surviving process whose command line contained the test clip name. It could not be reproduced in 7 later runs (alone, together with other files, and in a standalone probe). The helper now reports pid/ppid/status/command of any survivor. |
-| Windows process-tree termination | **Not verified on Windows** | Logic covered by mock tests on every OS; real behaviour covered by opt-in `windows_real` test, which only runs on Windows (it runs in the Windows CI job). |
+| Windows process-tree termination | **Verified in Windows CI** | The real `windows_real` process-tree test ran in workflow 51038286670 and was not skipped; the job completed successfully. This is CI evidence, not a manual desktop acceptance test. |
 | Emergency-stop reliability on Windows | **Not verified on Windows** | Reviewed code: hook-registration failure is reported (not silent); Ctrl+C now works as a per-task stop; voice stop exists. Likely limitation (unverified): global keyboard hooks may not receive keys while an *elevated* window has focus, so Ctrl+C in the Skyfall console and voice stop are the more dependable stops there. |
-| Windows acceptance tests | **Open** | `tests/V3_ACCEPTANCE.md` sections A, A2, B and the V2 acceptance runner are manual and unrun. CI now runs on pushes to `v3-*`/`v4-*` and installs FFmpeg best-effort, so the next push to GitHub will produce the first Windows evidence. That workflow change itself is untested until it runs on GitHub. |
+| Windows acceptance tests | **Partially verified** | Automated Windows CI passed as recorded above. `tests/V3_ACCEPTANCE.md` sections A, A2, B and the V2 acceptance runner remain manual and unrun; interactive desktop smoke tests were skipped. |
 
 ## Known V3 acceptance gaps (carry into V4)
 1. No Windows run of the V3/V4 suite exists yet (CI will provide one once the branch is on GitHub).
@@ -23,3 +23,13 @@ audit started (verified against the live remote). Audit environment: Linux sandb
 3. The Windows Job Object/taskkill path has never executed against a real process tree.
 4. Emergency-stop hotkeys under elevated windows are unverified.
 5. Task rows can still be left `running` if the whole process is killed (power loss, force-kill). V4 crash recovery (M4) addresses this.
+
+
+## V4 pre-orchestration hardening (M0.5a, 2026-12-22)
+
+- OCR-click permission classification now evaluates the requested visible label rather than the application/window name.
+- Application launching now uses an explicit alias allow-list and no longer guesses executable names, searches PATH for arbitrary programs, or launches arbitrary Start Menu shortcuts. Shells, WSL and language interpreters remain blocked.
+- Windows-key shortcuts are blocked in desktop input, including the Run and Power User menus; Ctrl+Shift+Esc is also blocked.
+- Launching an app or URL now requires an affirmative L2 confirmation. Voice cannot grant L3 approval; L3 requires typed approval at the Skyfall console.
+- Unknown ASR confidence now fails closed (0.0), and raw OCR match text is no longer persisted in task-step details.
+- Tests were added/updated for each policy change. The CI result for this commit is the next validation gate; no result is claimed until GitHub Actions completes.

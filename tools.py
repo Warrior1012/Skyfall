@@ -23,6 +23,7 @@ RESTRICTED_APPS = frozenset({
     "registry editor", "registry editor (admin)", "regedit", "regedit.exe",
     "diskpart", "disk management", "computer management", "wscript", "cscript",
     "mshta", "rundll32", "regsvr32", "schtasks", "taskkill", "shutdown", "bcdedit", "wmic",
+    "wt", "wsl", "wslg", "python", "python3", "py", "py.exe", "python.exe", "pythonw",
 })
 SKIP_DIRS = frozenset({
     ".git", "node_modules", ".venv", "venv", "__pycache__", "$recycle.bin",
@@ -79,14 +80,12 @@ def _normalize_name(value: str) -> str:
 
 
 def _resolve_system_app(exe_name: str) -> str:
+    """Resolve an explicitly approved Windows executable from the Windows directory only."""
     sys_root = os.environ.get("SystemRoot") or r"C:\Windows"
     for candidate in (Path(sys_root) / "System32" / exe_name, Path(sys_root) / exe_name):
         if candidate.is_file():
-            return str(candidate)
-    resolved = shutil.which(exe_name)
-    if resolved:
-        return resolved
-    raise ToolError(f"Could not locate {exe_name} in System32 or PATH.")
+            return str(candidate.resolve())
+    raise ToolError(f"Could not locate the approved Windows application {exe_name}.")
 
 
 def _start_menu_roots():
@@ -116,12 +115,11 @@ def _find_start_menu_shortcut(app_name: str):
 
 
 def _resolve_app_executable(app_name: str) -> str:
+    """Resolve only a named application in KNOWN_APPS; never guess an executable or run a .lnk."""
     key = _normalize_name(app_name)
     exe_name = KNOWN_APPS.get(key)
     if not exe_name:
-        if not key or any(ch in key for ch in r"\\/:") or any(ch in key for ch in "&|<>"):
-            raise ToolError("Enter an application name, not a command or executable path.")
-        exe_name = key if key.endswith(".exe") else f"{key}.exe"
+        raise SafetyError("E_SAFE_04", "Only explicitly allow-listed applications may be launched.")
 
     if exe_name.casefold() in {"notepad.exe", "calc.exe", "mspaint.exe", "explorer.exe", "taskmgr.exe"}:
         return _resolve_system_app(exe_name)
@@ -130,31 +128,15 @@ def _resolve_app_executable(app_name: str) -> str:
         base = os.environ.get(env_parts[0])
         if base:
             candidate = Path(base).joinpath(*env_parts[1:])
-            if candidate.is_file():
-                return str(candidate)
+            try:
+                if candidate.is_file():
+                    return str(candidate.resolve())
+            except (OSError, RuntimeError):
+                continue
 
-    found = shutil.which(exe_name)
-    if found and Path(found).suffix.casefold() == ".exe":
-        resolved = Path(found).resolve()
-        trusted_roots = []
-        for variable in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA", "SystemRoot"):
-            base = os.environ.get(variable)
-            if base:
-                try:
-                    trusted_roots.append(Path(base).resolve())
-                except (OSError, RuntimeError):
-                    pass
-        if any(resolved.is_relative_to(root) for root in trusted_roots):
-            return str(resolved)
-
-    shortcut = _find_start_menu_shortcut(app_name)
-    if shortcut:
-        return shortcut
     raise ToolError(
-        f"Couldn't find an installed application named '{app_name}'. "
-        "Try its exact Start Menu name or executable name."
+        f"'{key}' is allow-listed, but its executable was not found in an approved install location."
     )
-
 
 def open_app(name: str) -> str:
     key = _normalize_name(name)
