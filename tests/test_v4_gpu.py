@@ -115,10 +115,10 @@ def test_gpu_skill_requires_manager_and_receives_lease(tmp_path):
 
 
 def test_gpu_memory_contract_is_versioned_and_required_for_gpu_skills():
+    bad_spec=SkillSpec("bad_gpu",1,"Bad",requires_gpu=True,gpu_memory_mb=0)
+    assert bad_spec.requires_gpu is True and bad_spec.gpu_memory_mb == 0
     with pytest.raises(RegistryError,match="at least 128 MiB"):
-        SkillRegistry([
-            SkillSpec("bad_gpu",1,"Bad",requires_gpu=True,gpu_memory_mb=0)
-        ])
+        SkillRegistry([bad_spec])
     first=SkillRegistry([SkillSpec("gpu_task",1,"GPU",requires_gpu=True,gpu_memory_mb=512)])
     second=SkillRegistry([SkillSpec("gpu_task",1,"GPU",requires_gpu=True,gpu_memory_mb=1024)])
     first.freeze(); second.freeze()

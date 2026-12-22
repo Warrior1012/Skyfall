@@ -71,6 +71,9 @@ class SkillRegistry:
         self._frozen = False
         self._digest: str | None = None
         for skill in skills:
+            if isinstance(skill, SkillSpec) and skill.requires_gpu:
+                if type(skill.gpu_memory_mb) is not int or skill.gpu_memory_mb < 128:
+                    raise RegistryError("GPU-bound skills must declare a reservation of at least 128 MiB.")
             self.register(skill)
 
     def register(self, spec: SkillSpec) -> None:
@@ -88,7 +91,7 @@ class SkillRegistry:
             raise RegistryError("Skill capability flags must be booleans.")
         if type(spec.gpu_memory_mb) is not int or spec.gpu_memory_mb < 0:
             raise RegistryError("GPU memory reservation must be a non-negative integer.")
-        if spec.requires_gpu and spec.gpu_memory_mb < 128:
+        if spec.requires_gpu is True and (type(spec.gpu_memory_mb) is not int or spec.gpu_memory_mb < 128):
             raise RegistryError("GPU-bound skills must reserve at least 128 MiB.")
         if not spec.requires_gpu and spec.gpu_memory_mb != 0:
             raise RegistryError("Non-GPU skills cannot declare a GPU memory reservation.")
