@@ -67,7 +67,7 @@ def test_code_proposal_is_local_review_only_and_never_overwrites_imported_source
     assert output["source_sha256"]
     assert output["candidate_sha256"]
     assert "No original file was modified" in output["summary"]
-    assert _verify_proposal(context, {}, output)
+    assert _verify_proposal(context, {"source": source_path}, output)
 
 
 def test_code_proposal_rejects_non_import_paths_and_non_text_extensions(tmp_path):
