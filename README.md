@@ -741,7 +741,7 @@ strict Ollama plan proposals, typed policy approvals, sequential execution,
 task-scoped artifacts, startup recovery inspection, V3 creator adapters,
 editable offline PowerPoint output, limited UIA inspect/exact-click/exact-Edit-text actions,
 explicit local file import, opt-in FTS5 notes, bounded public HTTPS source
-capture, local quote-grounded two-source research synthesis and a local review-only single-file and coordinated two-file code edit proposal workbench.
+capture, fixed-provider DuckDuckGo search discovery, local quote-grounded two-source research synthesis and a local review-only single-file and coordinated two-file code edit proposal workbench.
 
 To try it from that branch:
 
@@ -755,8 +755,7 @@ is no cloud fallback. Review each proposal, type RUN, and provide typed
 approval for L2/L3 operations. Each research fetch node captures one HTTPS URL. A separate planned synthesis
 node can send two captured sources to local Ollama and produce a quote-grounded
 draft that still requires human review. The code proposal skills take one or two
-explicitly imported files and write candidate/diff artifacts only to the task workspace. There is no search-engine discovery or
-crawling. Local memory is disabled by default and stores only notes the user
+explicitly imported files and write candidate/diff artifacts only to the task workspace. Search discovery uses one fixed DuckDuckGo endpoint; there is no automatic result fetching, multi-query search or crawling. Local memory is disabled by default and stores only notes the user
 explicitly saves.
 
 This is **not yet a V4 release** and is not merged into main. Wake-word/hands-free

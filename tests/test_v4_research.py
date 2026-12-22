@@ -306,3 +306,122 @@ def test_synthesis_skill_is_local_only_workspace_write_and_marks_outputs_untrust
     assert spec.params[0].value_type.value == "artifact"
     assert spec.outputs[0].taint_from_params == ("source_a", "source_b")
     assert spec.outputs[0].value_type.value == "artifact"
+
+
+
+def test_search_query_rejects_high_confidence_secrets_without_network(monkeypatch):
+    for query in (
+        "ghp_1234567890123456789012345678901234567890",
+        "Bearer abcdefghijklmnopqrstuvwxyz1234",
+        "123456789012",
+        "API_KEY=abcdefghijklmnopqrstuvwxyz123456",
+    ):
+        with pytest.raises(research.ResearchSkillError):
+            research._normalise_search_query(query)
+    assert research._normalise_search_query("local-first AI agent architecture") == "local-first AI agent architecture"
+
+
+def test_search_parser_extracts_only_public_https_result_links():
+    import html
+    page = (
+        '<a class="result__a" href="//duckduckgo.com/l/?uddg='
+        + html.escape("https://example.com/article?ref=search", quote=True)
+        + '">Example &amp; Research</a>'
+        '<a class="result__snippet">A useful public snippet.</a>'
+        '<a class="result__a" href="https://news.example.org/report#section">News report</a>'
+        '<a class="result__snippet">Second source description.</a>'
+        '<a class="result__a" href="http://insecure.example.org/">Insecure</a>'
+        '<a class="result__a" href="https://localhost/private">Local</a>'
+        '<a class="result__a" href="https://example.com/?access_token=secret">Credential URL</a>'
+        '<a class="result__a" href="javascript:alert(1)">Script</a>'
+    ).encode("utf-8")
+    results = research._parse_search_results(page, "text/html; charset=utf-8")
+    assert len(results) == 2
+    assert results[0]["title"] == "Example & Research"
+    assert results[0]["url"] == "https://example.com/article?ref=search"
+    assert results[0]["snippet"] == "A useful public snippet."
+    assert results[1]["url"] == "https://news.example.org/report"
+
+
+def test_search_fetch_uses_fixed_pinned_public_host_without_redirects(monkeypatch):
+    query = "Skyfall local agent"
+    body = (
+        '<a class="result__a" href="https://example.com/one">One</a>'
+        '<a class="result__snippet">First result snippet.</a>'
+        '<a class="result__a" href="https://example.org/two">Two</a>'
+        '<a class="result__snippet">Second result snippet.</a>'
+    ).encode("utf-8")
+    class SearchConnection(_FakeConnection):
+        def request(self, method, target, headers):
+            super().request(method, target, headers)
+            assert self.host == research._SEARCH_HOST
+            assert target == research._SEARCH_PATH + "?q=Skyfall+local+agent"
+            assert "Cookie" not in headers
+            assert headers["Accept-Encoding"] == "identity"
+        def getresponse(self):
+            self.response = _FakeResponse(body=body)
+            return self.response
+
+    SearchConnection.instances.clear()
+    monkeypatch.setattr(research, "_resolve_public_addresses", lambda host: (
+        ("93.184.216.34",) if host == research._SEARCH_HOST else ()
+    ))
+    monkeypatch.setattr(research, "_PinnedHTTPSConnection", SearchConnection)
+    results = research._fetch_search_results(query, stop_check=lambda: None)
+    assert [item["url"] for item in results] == [
+        "https://example.com/one", "https://example.org/two",
+    ]
+    assert SearchConnection.instances[-1].address == "93.184.216.34"
+    assert SearchConnection.instances[-1].closed is True
+
+
+def test_search_fetch_rejects_redirect_and_non_html_response(monkeypatch):
+    monkeypatch.setattr(research, "_resolve_public_addresses", lambda _host: ("93.184.216.34",))
+    class Redirect(_FakeConnection):
+        def getresponse(self):
+            self.response = _FakeResponse(
+                status=302, headers={"Location": "https://attacker.example/"},
+            )
+            return self.response
+    monkeypatch.setattr(research, "_PinnedHTTPSConnection", Redirect)
+    with pytest.raises(research.ResearchSkillError, match="redirects are not followed"):
+        research._fetch_search_results("safe public query", stop_check=lambda: None)
+
+    class JsonResponse(_FakeConnection):
+        def getresponse(self):
+            self.response = _FakeResponse(headers={"Content-Type": "application/json"})
+            return self.response
+    monkeypatch.setattr(research, "_PinnedHTTPSConnection", JsonResponse)
+    with pytest.raises(research.ResearchSkillError, match="non-HTML"):
+        research._fetch_search_results("safe public query", stop_check=lambda: None)
+
+
+def test_search_execution_saves_untrusted_discovery_artifact_without_query_text(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        research, "_fetch_search_results",
+        lambda query, **kwargs: [
+            {"title": "First", "url": "https://example.com/one", "snippet": "A public snippet"},
+        ],
+    )
+    workspace = Workspace(tmp_path / "workspaces", "search-task", min_free_disk_bytes=0)
+    context = ExecutionContext(
+        plan_id="search-task", node_id="search", workspace=workspace,
+        cancellation=CancellationToken(), policy_receipt=object(),
+    )
+    query = "private search string should not be persisted"
+    output = research._execute_search(context, {"query": query})
+    saved = workspace.read_bytes(output["artifact"]).decode("utf-8")
+    assert output["result_count"] == 1
+    assert "DuckDuckGo HTML Search" in saved
+    assert "https://example.com/one" in saved
+    assert query not in saved
+    assert research._verify_search(context, {}, output)
+
+
+def test_search_skill_contract_is_sensitive_read_only_network_and_untrusted():
+    spec = next(item for item in research.research_skill_specs() if item.name == "research_search_web")
+    assert spec.base_risk == RiskLevel.L2_CONFIRM
+    assert spec.side_effect == SideEffect.NETWORK
+    assert spec.uses_network and spec.network_read_only and spec.reads_untrusted
+    assert spec.params[0].sensitive is True
+    assert spec.outputs[0].taint_from_params == ("query",)

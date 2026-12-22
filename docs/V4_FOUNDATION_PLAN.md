@@ -1,7 +1,7 @@
 # Skyfall V4 foundation plan and implementation status
 
 **Branch:** v4-foundation  
-**Status:** experimental implementation through M17; not a release and not merged into main.
+**Status:** experimental implementation through M19; not a release and not merged into main.
 
 ## Product and safety invariants
 
@@ -39,6 +39,7 @@
 | M16 | Complete; covered by M17 Windows CI | Optional one-shot local voice task dictation with explicit microphone opt-in and confidence gating; all action approvals remain typed |
 | M17 | Complete; Windows CI passed | Local-only code edit proposal builder for explicitly imported text/code files; emits candidate and unified diff to workspace only, without editing originals or running code |
 | M18 | Implemented; Windows CI pending | Coordinated two-file local code proposal with exact source mapping, strict JSON output, per-file hashes and combined diff; review-only, no patch application or code execution |
+| M19 | Implemented; Windows CI pending | Fixed-provider public search discovery, pinned HTTPS request, five-result cap, credential screening, untrusted result artifact; no automatic fetching or crawling |
 
 ## Windows CI evidence
 
@@ -60,8 +61,8 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 
 1. **Desktop breadth:** V4 supports UIA inspect, exact-control click and exact UIA Edit text entry. Keyboard shortcuts, app launching, browser navigation and richer cross-app Observe–Act–Verify workflows remain deferred.
 2. **Voice:** M16 adds optional one-shot local push-to-talk task dictation to V4. It requires typed microphone opt-in and confidence-gates the transcript. It cannot approve or execute anything. Wake-word/hands-free sessions and V4 TTS remain deferred.
-3. **Research:** M13 fetches one provided/proposed public HTTPS URL per node. M14 can pass exactly two captured sources to local Ollama for a draft synthesis; every finding must include an exact quote from its named source. Exact quote matching does not prove entailment, so all findings require human review. Search-engine discovery, crawling and automatic source collection remain unimplemented.
-4. **Coding agent:** M17 adds a review-only local code edit proposal for one imported file. It does not apply changes to a repository or run tests/commands. Full repository indexing, multi-file planning, patch application, automated test execution and rollback are still deferred until isolation and review gates are implemented.
+3. **Research:** M13 fetches one provided/proposed public HTTPS URL per node. M14 can pass exactly two captured sources to local Ollama for a draft synthesis; every finding must include an exact quote from its named source. Exact quote matching does not prove entailment, so all findings require human review. Search discovery is implemented through one fixed DuckDuckGo HTML endpoint; multi-query search, crawling and automatic source collection remain unimplemented.
+4. **Coding agent:** M17 adds a review-only local code edit proposal for one imported file; M18 extends this to exactly two imported files with per-file hashes and exact diff verification. Neither applies changes to a repository or runs tests/commands. Full repository indexing, larger multi-file planning, patch application, automated test execution and rollback are still deferred until isolation and review gates are implemented.
 5. **Physical acceptance:** hosted CI does not validate the user's actual desktop, foreground window, microphone, SAPI voice, Edge profile, FFmpeg/Blender installation or hardware resource behavior.
 
 ## Next sequence
@@ -70,5 +71,6 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 - Continue desktop action contracts one at a time; no arbitrary keyboard or shell actions. M15 text entry and M16 microphone capture still need live Windows acceptance.
 - M14 adds a user-planned local-only synthesis step after two fetch nodes; keep quote verification strict and require human review.
 - M18 adds exactly two explicitly imported files to the coding proposal flow. The next coding milestone remains deferred: isolated repository worktrees, explicit diff approval, bounded test runners and rollback. Never let the agent modify Skyfall's own orchestrator by default.
+- M19 adds DuckDuckGo search discovery with a pinned HTTPS request, but results are only leads: the user must review each result and request a separate source fetch.
 
 The branch remains experimental throughout. No milestone authorizes merging into main without a separate review and explicit user decision.

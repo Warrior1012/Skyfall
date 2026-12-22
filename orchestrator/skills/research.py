@@ -19,7 +19,7 @@ import socket
 import ssl
 import time
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, quote_plus, urlsplit, urlunsplit
 
 from ..contracts import OutputSpec, ParamSpec, RiskLevel, SideEffect, SkillSpec, ValueType
 from ..workspace import WorkspaceError
@@ -117,6 +117,229 @@ class _HTMLTextExtractor(HTMLParser):
             if char in "\n\t" or ord(char) >= 32
         )[:MAX_SOURCE_TEXT_CHARS].strip()
         return title, cleaned
+
+
+MAX_SEARCH_QUERY_CHARS = 200
+MAX_SEARCH_RESULTS = 5
+_SEARCH_HOST = "html.duckduckgo.com"
+_SEARCH_PATH = "/html/"
+_SEARCH_SECRET_PATTERNS = (
+    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.IGNORECASE),
+    re.compile(r"\b(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|sk-[A-Za-z0-9]{32,})\b"),
+    re.compile(r"\bBearer\s+[A-Za-z0-9._~+/-]{12,}\b", re.IGNORECASE),
+    re.compile(r"\b\d{12,16}\b"),
+    re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|password|passwd)\s*[:=]\s*\S+"),
+)
+
+
+def _normalise_search_query(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise ResearchSkillError("Search query must be text.")
+    query = raw.strip()
+    if not 2 <= len(query) <= MAX_SEARCH_QUERY_CHARS:
+        raise ResearchSkillError(f"Search query must contain 2–{MAX_SEARCH_QUERY_CHARS} characters.")
+    if any(ord(char) < 32 for char in query):
+        raise ResearchSkillError("Search query contains unsupported control characters.")
+    if any(pattern.search(query) for pattern in _SEARCH_SECRET_PATTERNS):
+        raise ResearchSkillError("Search query appears to contain credential or personal-number data; it was not sent.")
+    return query
+
+
+class _DuckDuckGoResultParser(HTMLParser):
+    """Extract only result-title anchors and their adjacent snippets from DDG HTML."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.records: list[dict[str, str]] = []
+        self._active: dict[str, str] | None = None
+        self._target: str | None = None
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag.casefold() != "a":
+            return
+        attributes = {str(key).casefold(): str(value or "") for key, value in attrs}
+        classes = set(attributes.get("class", "").split())
+        if "result__a" in classes:
+            self._active = {"href": attributes.get("href", ""), "title": "", "snippet": ""}
+            self.records.append(self._active)
+            self._target = "title"
+        elif "result__snippet" in classes and self.records:
+            self._active = self.records[-1]
+            self._target = "snippet"
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.casefold() == "a":
+            self._target = None
+
+    def handle_data(self, data: str) -> None:
+        if self._active is not None and self._target in {"title", "snippet"}:
+            self._active[self._target] += data
+
+
+def _canonical_search_result_url(raw: str) -> str | None:
+    if not isinstance(raw, str) or not raw or len(raw) > MAX_URL_CHARS * 2:
+        return None
+    candidate = raw.strip()
+    if candidate.startswith("//"):
+        candidate = "https:" + candidate
+    elif candidate.startswith("/"):
+        candidate = "https://" + _SEARCH_HOST + candidate
+    try:
+        parsed = urlsplit(candidate)
+        host = (parsed.hostname or "").casefold().rstrip(".")
+        if host == "duckduckgo.com" or host.endswith(".duckduckgo.com"):
+            wrapped = parse_qs(parsed.query, keep_blank_values=True).get("uddg", [])
+            if len(wrapped) != 1:
+                return None
+            candidate = wrapped[0]
+            parsed = urlsplit(candidate)
+        candidate = urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", parsed.query, ""))
+        canonical, _host, _target = _normalise_url(candidate)
+    except (ValueError, ResearchSkillError):
+        return None
+    result_host = (urlsplit(canonical).hostname or "").casefold()
+    if result_host == _SEARCH_HOST or result_host.endswith(".duckduckgo.com"):
+        return None
+    try:
+        ip = ipaddress.ip_address(result_host)
+    except ValueError:
+        pass
+    else:
+        if not ip.is_global:
+            return None
+    return canonical
+
+
+def _parse_search_results(raw: bytes, content_type: str) -> list[dict[str, str]]:
+    header = Message()
+    header["content-type"] = content_type
+    if (header.get_content_type() or "").casefold() not in {"text/html", "application/xhtml+xml"}:
+        raise ResearchSkillError("Search provider returned a non-HTML response.")
+    charset = header.get_content_charset() or "utf-8"
+    try:
+        decoded = raw.decode(charset, errors="replace")
+    except LookupError:
+        decoded = raw.decode("utf-8", errors="replace")
+    parser = _DuckDuckGoResultParser()
+    try:
+        parser.feed(decoded)
+        parser.close()
+    except Exception:
+        raise ResearchSkillError("Search results could not be parsed safely.") from None
+    results = []
+    seen = set()
+    for record in parser.records:
+        url = _canonical_search_result_url(record.get("href", ""))
+        title = re.sub(r"\s+", " ", record.get("title", "")).strip()[:200]
+        snippet = re.sub(r"\s+", " ", record.get("snippet", "")).strip()[:500]
+        if not url or not title or url in seen:
+            continue
+        seen.add(url)
+        results.append({"title": title, "url": url, "snippet": snippet})
+        if len(results) >= MAX_SEARCH_RESULTS:
+            break
+    if not results:
+        raise ResearchSkillError("The search provider returned no usable public HTTPS results.")
+    return results
+
+
+def _fetch_search_results(query: str, *, stop_check) -> list[dict[str, str]]:
+    """Send one bounded query to the fixed public search provider; never follow result links."""
+    safe_query = _normalise_search_query(query)
+    host = _SEARCH_HOST
+    target = _SEARCH_PATH + "?q=" + quote_plus(safe_query)
+    addresses = _resolve_public_addresses(host)
+    deadline = time.monotonic() + 20
+    last_error = None
+    for address in addresses[:2]:
+        stop_check()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        connection = _PinnedHTTPSConnection(host, address, timeout=min(_REQUEST_TIMEOUT_SECONDS, remaining))
+        try:
+            connection.request(
+                "GET",
+                target,
+                headers={
+                    "User-Agent": "SkyfallResearch/1.0",
+                    "Accept": "text/html, application/xhtml+xml",
+                    "Accept-Encoding": "identity",
+                    "Connection": "close",
+                },
+            )
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ResearchSkillError(
+                    f"Search provider returned HTTP {response.status}; redirects are not followed."
+                )
+            encoding = (response.getheader("Content-Encoding") or "identity").casefold()
+            if encoding not in {"", "identity"}:
+                raise ResearchSkillError("Compressed search responses are not accepted.")
+            content_type = response.getheader("Content-Type") or ""
+            header = Message()
+            header["content-type"] = content_type
+            if (header.get_content_type() or "").casefold() not in {"text/html", "application/xhtml+xml"}:
+                raise ResearchSkillError("Search provider returned a non-HTML response.")
+            declared_length = response.getheader("Content-Length")
+            if declared_length:
+                try:
+                    length = int(declared_length)
+                except ValueError:
+                    raise ResearchSkillError("Search response has an invalid Content-Length.") from None
+                if length < 0 or length > MAX_RESPONSE_BYTES:
+                    raise ResearchSkillError("Search response exceeds the 1 MiB download limit.")
+            body = bytearray()
+            while True:
+                stop_check()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ResearchSkillError("Search request exceeded the 20-second response budget.")
+                active_socket = getattr(connection, "sock", None)
+                if active_socket is not None:
+                    active_socket.settimeout(remaining)
+                chunk = response.read(min(64 * 1024, MAX_RESPONSE_BYTES + 1 - len(body)))
+                if not chunk:
+                    break
+                body.extend(chunk)
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise ResearchSkillError("Search response exceeds the 1 MiB download limit.")
+            return _parse_search_results(bytes(body), content_type)
+        except ResearchSkillError:
+            raise
+        except (OSError, ssl.SSLError, http.client.HTTPException, TimeoutError) as exc:
+            last_error = type(exc).__name__
+        finally:
+            connection.close()
+    raise ResearchSkillError(f"Search provider connection failed ({last_error or 'connection error'}).")
+
+
+def _markdown_search_results(results: list[dict[str, str]]) -> bytes:
+    fetched = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    lines = [
+        "# Public search results — untrusted candidates",
+        "",
+        "Provider: DuckDuckGo HTML Search",
+        "",
+        f"Fetched: {fetched}",
+        "",
+        f"Result count: {len(results)}",
+        "",
+        "These results are discovery leads, not verified facts. Review each URL before fetching it.",
+        "",
+    ]
+    for index, item in enumerate(results, 1):
+        lines.extend([
+            f"## Result {index}",
+            "",
+            "<pre>",
+            f"Title: {escape(item['title'])}",
+            f"URL: {escape(item['url'])}",
+            f"Snippet: {escape(item['snippet'])}",
+            "</pre>",
+            "",
+        ])
+    return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
@@ -312,6 +535,28 @@ def _markdown_capture(url: str, title: str, body: str) -> bytes:
 def research_skill_specs() -> tuple[SkillSpec, ...]:
     return (
         SkillSpec(
+            name="research_search_web",
+            version=1,
+            description=(
+                "Search the public web through DuckDuckGo HTML Search for up to five "
+                "candidate HTTPS sources. The query is sent to DuckDuckGo; no cookies, "
+                "account or browser profile are used. Results are untrusted discovery leads."
+            ),
+            params=(ParamSpec("query", ValueType.STRING, max_length=MAX_SEARCH_QUERY_CHARS, sensitive=True),),
+            outputs=(
+                OutputSpec("artifact", ValueType.ARTIFACT, taint_from_params=("query",)),
+                OutputSpec("result_count", ValueType.INTEGER, taint_from_params=("query",)),
+                OutputSpec("summary", ValueType.STRING),
+            ),
+            base_risk=RiskLevel.L2_CONFIRM,
+            side_effect=SideEffect.NETWORK,
+            idempotent=True,
+            reads_untrusted=True,
+            uses_network=True,
+            network_read_only=True,
+            timeout_s=30,
+        ),
+        SkillSpec(
             name="research_fetch_url",
             version=1,
             description=(
@@ -355,6 +600,48 @@ def research_skill_specs() -> tuple[SkillSpec, ...]:
             timeout_s=90,
         ),
     )
+
+def _execute_search(context: ExecutionContext, params: Mapping[str, Any]) -> Mapping[str, Any]:
+    context.check_cancelled()
+    results = _fetch_search_results(params.get("query"), stop_check=context.check_cancelled)
+    context.check_cancelled()
+    relative = f"research/search/{context.node_id}/results.md"
+    artifact = context.workspace.write_bytes(relative, _markdown_search_results(results))
+    return {
+        "artifact": artifact.relative_path,
+        "result_count": len(results),
+        "summary": f"Found {len(results)} untrusted public HTTPS candidates; review the saved result list before fetching any source.",
+    }
+
+
+def _verify_search(
+    context: ExecutionContext,
+    _params: Mapping[str, Any],
+    outputs: Mapping[str, Any],
+) -> bool:
+    path = outputs.get("artifact")
+    count = outputs.get("result_count")
+    summary = outputs.get("summary")
+    if (
+        not isinstance(path, str)
+        or type(count) is not int
+        or not 1 <= count <= MAX_SEARCH_RESULTS
+        or not isinstance(summary, str)
+        or "untrusted public HTTPS candidates" not in summary
+        or not path.startswith(f"research/search/{context.node_id}/")
+    ):
+        return False
+    try:
+        content = context.workspace.read_bytes(path, max_bytes=64 * 1024).decode("utf-8")
+    except (OSError, UnicodeError, WorkspaceError):
+        return False
+    return (
+        content.startswith("# Public search results — untrusted candidates\n")
+        and f"Result count: {count}" in content
+        and content.count("## Result ") == count
+        and "review each URL before fetching it" in content
+    )
+
 
 def _execute(context: ExecutionContext, params: Mapping[str, Any]) -> Mapping[str, Any]:
     context.check_cancelled()
@@ -623,6 +910,7 @@ def _verify_synthesis(context: ExecutionContext, _params: Mapping[str, Any],
 
 
 def register_research_skill(runtime: SkillRuntimeRegistry, *, local_generator=None) -> None:
+    runtime.register("research_search_web", 1, execute=_execute_search, verify=_verify_search)
     runtime.register("research_fetch_url", 1, execute=_execute, verify=_verify)
     runtime.register(
         "research_synthesize_sources", 1,
@@ -633,5 +921,6 @@ def register_research_skill(runtime: SkillRuntimeRegistry, *, local_generator=No
 
 __all__ = [
     "ResearchSkillError", "research_skill_specs", "register_research_skill",
+    "_fetch_search_results", "_parse_search_results", "_execute_search", "_verify_search",
     "_execute_synthesis", "_validate_synthesis", "_verify_synthesis",
 ]

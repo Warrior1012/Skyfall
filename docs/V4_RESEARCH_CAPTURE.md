@@ -42,3 +42,24 @@ matching proves the quote exists, not that the paraphrase logically follows
 from it. The report says so explicitly and requires human review. Captured page
 text is untrusted input and synthesis output remains tainted; it is not sent
 back to the planner as trusted instructions.
+
+
+## Public search discovery (M19)
+
+The research_search_web skill sends one 2–200-character query to the fixed
+DuckDuckGo HTML Search endpoint over HTTPS. This is an external read-only
+request: the query is sent to DuckDuckGo, but Skyfall sends no cookies,
+browser profile, credentials or account state. The query is marked sensitive
+and is not copied into the resulting artifact. A typed L2 approval is required.
+
+The request uses the same pinned-public-DNS and TLS-hostname validation as
+M13, permits no redirects or compression, accepts only bounded HTML and
+stops after five results. It extracts only result-title anchors and snippets,
+unwraps only DuckDuckGo's own uddg link wrapper, and accepts only
+credential-free public HTTPS targets. Result links are never fetched
+automatically. The artifact is labelled as untrusted discovery leads; the user
+must review a result URL and explicitly request a separate M13 fetch.
+
+This is not a general crawler, authenticated search, or guarantee that
+DuckDuckGo is available in every region/network. Search snippets may be
+incomplete or misleading; validate claims from captured source pages.
