@@ -42,7 +42,7 @@ def import_skill_specs() -> tuple[SkillSpec, ...]:
                 "that downstream creator skills can consume using ParamRef."
             ),
             params=(
-                ParamSpec("source_path", ValueType.STRING, max_length=4096),
+                ParamSpec("source_path", ValueType.STRING, max_length=4096, sensitive=True),
                 ParamSpec("filename", ValueType.STRING, required=False, max_length=120),
             ),
             outputs=(
