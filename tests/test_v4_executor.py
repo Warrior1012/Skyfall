@@ -68,6 +68,10 @@ def test_executor_runs_sequentially_resolves_refs_and_verifies_artifact(tmp_path
     assert result.completed_nodes==("draft","save")
     assert order==["draft","save"]
     assert workspace.read_bytes("notes/result.txt")==b"Hello world"
+    artifacts=store.list_artifacts("plan-001")
+    assert len(artifacts)==1
+    assert artifacts[0]["relative_path"]=="notes/result.txt"
+    assert len(artifacts[0]["sha256"])==64
     assert [row["state"] for row in store.list_nodes("plan-001")]==["completed","completed"]
     assert store.get_plan("plan-001")["status"]=="completed"
 
