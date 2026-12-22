@@ -4,6 +4,10 @@ import json
 import pytest
 
 from orchestrator.contracts import RiskLevel, SideEffect, ValueType
+from orchestrator.planning import validate_plan_json
+from orchestrator.registry import SkillRegistry
+from orchestrator.skills.imports import import_skill_specs
+from llm_provider import MAX_OLLAMA_PROMPT_BYTES, MAX_OUTPUT_TOKENS
 from orchestrator.skills.base import CancellationToken, ExecutionContext
 from orchestrator.skills.coding import (
     CodingSkillError,
@@ -254,3 +258,43 @@ def test_two_file_bundle_skill_contract_is_local_untrusted_and_workspace_only():
     assert spec.reads_untrusted is True
     assert {param.name for param in spec.params} == {"source_a", "source_b", "instruction"}
     assert {output.name for output in spec.outputs} >= {"candidate_a", "candidate_b", "diff"}
+
+
+
+def test_two_file_bundle_plan_accepts_only_top_level_artifact_refs_and_provider_limits():
+    specs = (*import_skill_specs(), *coding_skill_specs())
+    registry = SkillRegistry(specs)
+    registry.freeze()
+    raw = json.dumps({
+        "version": 1,
+        "objective": "Propose a coordinated two-file code change",
+        "nodes": [
+            {
+                "id": "import_a",
+                "skill": "workspace_import_file",
+                "params": {"source_path": "C:/Projects/demo/service.py"},
+            },
+            {
+                "id": "import_b",
+                "skill": "workspace_import_file",
+                "params": {"source_path": "C:/Projects/demo/client.py"},
+            },
+            {
+                "id": "bundle",
+                "skill": "coding_propose_bundle",
+                "params": {
+                    "source_a": {"$ref": {"node": "import_a", "output": "artifact"}},
+                    "source_b": {"$ref": {"node": "import_b", "output": "artifact"}},
+                    "instruction": "Update the service and its client consistently",
+                },
+                "depends_on": ["import_a", "import_b"],
+            },
+        ],
+    })
+    validated = validate_plan_json(raw, registry)
+    bundle = next(node for node in validated.ordered_nodes if node.node_id == "bundle")
+    assert bundle.params["source_a"].from_node == "import_a"
+    assert bundle.params["source_b"].from_node == "import_b"
+    from orchestrator.skills.coding import MAX_BUNDLE_PROMPT_BYTES
+    assert MAX_BUNDLE_PROMPT_BYTES <= MAX_OLLAMA_PROMPT_BYTES
+    assert 2048 <= MAX_OUTPUT_TOKENS
