@@ -733,3 +733,27 @@ A running OS action may not be instantly interruptible. Roadmap items are intent
 ---
 
 **Current snapshot:** V1/V2 and P0–P3 are integrated on `main`. Real interactive desktop coverage and physical microphone acceptance remain separate checks from hosted CI.
+
+## V4 foundation branch (active development)
+
+The experimental `v4-foundation` branch now contains a guided V4 runtime:
+strict local-LLM plan proposals, typed policy approvals, sequential execution,
+task-scoped artifacts, startup recovery inspection, V3 creator adapters, and
+offline editable PowerPoint generation.
+
+To try it from that branch:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python skyfall_v4.py
+```
+
+Ollama must be running locally with the configured model already pulled. This
+entry point uses local Ollama only; there is no cloud fallback. Review each
+proposal, type `RUN`, and provide typed approval for L2/L3 operations.
+Interrupted work is reported on startup and never automatically replayed.
+
+This is **not yet a V4 release** and is not merged into `main`. Dedicated
+desktop/UIA skills, voice integration, explicit artifact import, research,
+opt-in memory and isolated coding remain unfinished. Physical Windows desktop,
+microphone, Edge, FFmpeg and Blender acceptance is still required.

@@ -44,3 +44,20 @@
 - Hands-free voice sessions: wake word, Hindi/Hinglish commands, spoken L2/L3 confirmations (L3 needs a spoken random code), numbered voice choices, spoken stop watcher, Windows SAPI text-to-speech, transcript confidence, cached Whisper model, opt-in CUDA.
 - Creator tools: FFmpeg (info, trim, audio, vertical, compress, frame), HTML pages and 1280x720 thumbnails, Blender low-poly characters (robot, hero, creature) with a statically validated script.
 - Tests: hardening, voice, creator (real FFmpeg) and end-to-end agent flows.
+
+## V4 foundation (branch: v4-foundation)
+
+### Added
+- Versioned contracts, frozen skill registry and strict JSON plan validation.
+- Confined task workspaces, atomic artifact writes, quotas and file verification.
+- Namespaced V4 SQLite state, typed single-use approvals, output-level taint,
+  sequential execution and startup-only crash recovery.
+- Local-Ollama-only structured plan proposer; malformed plans are rejected.
+- Workspace-scoped V3 creator adapters and offline editable PowerPoint output.
+- Guided `skyfall_v4.py` CLI with plan preview, RUN gate, just-in-time typed
+  approvals and startup recovery reporting without automatic replay.
+
+### Not yet complete
+- Dedicated desktop/UIA skills and voice-driven V4 host.
+- Artifact import, URL-first research, opt-in FTS5 memory and isolated coding.
+- Physical Windows desktop, microphone, Edge, FFmpeg and Blender acceptance.
