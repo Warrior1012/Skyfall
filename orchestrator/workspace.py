@@ -247,8 +247,10 @@ class Workspace:
         target = self.safe_path(relative_path)
         if not target.is_file() or _is_reparse_point(target):
             raise WorkspaceError("Requested artifact does not exist as a regular file.")
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 0):
+            raise WorkspaceError("max_bytes must be a non-negative integer.")
         limit = self.max_artifact_bytes if max_bytes is None else min(max_bytes, self.max_artifact_bytes)
-        if type(limit) is not int or limit < 0 or target.stat().st_size > limit:
+        if target.stat().st_size > limit:
             raise WorkspaceError("Artifact exceeds the read size limit.")
         _check_no_reparse_components(target)
         try:
