@@ -256,7 +256,12 @@ class PolicyGate:
                 entries = tuple(self.blocklist_provider())
             except Exception as exc:
                 raise PolicyError(f"Privacy blocklist could not be read; operation blocked ({type(exc).__name__}).") from None
-            blocked_reason = _matches_block_all(entries, context_text)
+            parameter_context = " ".join(
+                f"{key} {value}" for key, value in resolved_params.items()
+                if isinstance(value, (str, int, float, bool))
+            )
+            combined_context = " ".join(part for part in (context_text, spec.name, parameter_context) if part)
+            blocked_reason = _matches_block_all(entries, combined_context)
         if blocked_reason:
             reasons.append(blocked_reason)
 

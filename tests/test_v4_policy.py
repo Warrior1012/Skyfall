@@ -56,14 +56,14 @@ def test_taint_flows_through_only_declared_output_dependencies():
 
     # A local workspace write does not get a blanket taint escalation.
     deck_decision = gate.assess(
-        plan_digest="a"*64, node=deck,
+        plan_digest="a"*64, plan_id="plan-1", node=deck,
         resolved_params={"title":"Research title","theme":"corporate"},
     )
     assert deck_decision.risk_level == RiskLevel.L2_CONFIRM
     assert deck_decision.tainted_inputs == ("title",)
 
     upload_decision = gate.assess(
-        plan_digest="a"*64, node=upload, resolved_params={"file":"workspace/deck.pptx"},
+        plan_digest="a"*64, plan_id="plan-1", node=upload, resolved_params={"file":"workspace/deck.pptx"},
     )
     assert upload_decision.risk_level == RiskLevel.L3_EXPLICIT
     assert upload_decision.requires_approval
