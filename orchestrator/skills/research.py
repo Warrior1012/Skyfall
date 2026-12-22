@@ -639,7 +639,7 @@ def _verify_search(
         content.startswith("# Public search results — untrusted candidates\n")
         and f"Result count: {count}" in content
         and content.count("## Result ") == count
-        and "review each URL before fetching it" in content
+        and "review each url before fetching it" in content.casefold()
     )
 
 
