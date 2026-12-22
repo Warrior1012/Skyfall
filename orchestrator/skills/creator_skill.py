@@ -217,9 +217,12 @@ def _run_creator(
                     candidates[expected[path.suffix.casefold()]] = path
         except OSError:
             raise CreatorSkillError("Blender output folder is unavailable.") from None
-        if set(candidates) != set(output_keys):
+        artifact_keys = set(output_keys) - {"summary"}
+        if set(candidates) != artifact_keys:
             raise CreatorSkillError("Blender did not produce all required model artifacts.")
         for key in output_keys:
+            if key == "summary":
+                continue
             outputs[key] = _relative_artifact(context, candidates[key])
     else:
         output = details.get("output")
