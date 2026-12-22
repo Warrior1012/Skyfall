@@ -223,3 +223,23 @@ def test_executor_rejects_wrong_output_contract_without_marking_success(tmp_path
     )
     assert result.status=="failed"
     assert store.list_nodes("plan-001")[0]["state"]=="failed"
+def test_keyboard_interrupt_during_non_idempotent_skill_becomes_outcome_unknown(tmp_path):
+    registry=SkillRegistry([
+        SkillSpec(
+            "publish",1,"Publish an external item.",
+            params=(ParamSpec("text",ValueType.STRING),),
+            outputs=(),base_risk=RiskLevel.L3_EXPLICIT,
+            side_effect=SideEffect.NETWORK,idempotent=False,uses_network=True,
+        )
+    ])
+    raw='{"version":1,"nodes":[{"id":"publish","skill":"publish","params":{"text":"hello"}}]}'
+    validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
+    runtime.register("publish",1,execute=lambda _ctx,_params:(_ for _ in ()).throw(KeyboardInterrupt()))
+    runtime.freeze()
+    approve=lambda decision:policy.record_human_approval(decision,confirmation_channel="typed")
+    result=Executor(registry,store,policy,runtime).run(
+        validated,plan_id="plan-001",workspace=workspace,approval_handler=approve,
+    )
+    assert result.status=="interrupted"
+    assert store.list_nodes("plan-001")[0]["state"]=="outcome_unknown"
+    assert store.get_plan("plan-001")["status"]=="interrupted"
