@@ -1,26 +1,23 @@
 """Skyfall V4 orchestration foundation.
 
-This package starts as a pure contract/validation layer. It does not execute tools.
+Importing this package exposes validation and persistence primitives only.
+It does not start a planner, executor or desktop side effect.
 """
 from .contracts import (
-    OutputSpec,
-    ParamRef,
-    ParamSpec,
-    Plan,
-    RiskLevel,
-    SideEffect,
-    SkillSpec,
-    TaskNode,
-    ValidatedPlan,
-    ValueType,
+    OutputSpec, ParamRef, ParamSpec, Plan, RiskLevel, SideEffect,
+    SkillSpec, TaskNode, ValidatedPlan, ValueType,
 )
 from .registry import SkillRegistry
 from .planning import PlanValidationError, validate_plan_json
 from .workspace import Artifact, Workspace, WorkspaceError
+from .state import StateError, StateStore, approval_digest
+from .locking import InstanceAlreadyRunning, SingleInstanceLock
 
 __all__ = [
     "OutputSpec", "ParamRef", "ParamSpec", "Plan", "RiskLevel",
     "SideEffect", "SkillSpec", "TaskNode", "ValidatedPlan", "ValueType",
     "SkillRegistry", "PlanValidationError", "validate_plan_json",
     "Artifact", "Workspace", "WorkspaceError",
+    "StateError", "StateStore", "approval_digest",
+    "InstanceAlreadyRunning", "SingleInstanceLock",
 ]
