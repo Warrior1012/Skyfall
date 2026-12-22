@@ -58,6 +58,7 @@ def _spec_payload(spec: SkillSpec) -> dict:
         "risk_policy_id": spec.risk_policy_id,
         "risk_policy_version": spec.risk_policy_version,
         "requires_gpu": spec.requires_gpu,
+        "gpu_memory_mb": spec.gpu_memory_mb,
         "network_read_only": spec.network_read_only,
     }
 
@@ -85,6 +86,12 @@ class SkillRegistry:
             raise RegistryError("Skill safety flags must be booleans.")
         if type(spec.uses_network) is not bool or type(spec.requires_gpu) is not bool:
             raise RegistryError("Skill capability flags must be booleans.")
+        if type(spec.gpu_memory_mb) is not int or spec.gpu_memory_mb < 0:
+            raise RegistryError("GPU memory reservation must be a non-negative integer.")
+        if spec.requires_gpu and spec.gpu_memory_mb < 128:
+            raise RegistryError("GPU-bound skills must reserve at least 128 MiB.")
+        if not spec.requires_gpu and spec.gpu_memory_mb != 0:
+            raise RegistryError("Non-GPU skills cannot declare a GPU memory reservation.")
         if not isinstance(spec.name, str) or not _NAME_RE.fullmatch(spec.name):
             raise RegistryError(f"Invalid skill name: {spec.name!r}")
         if type(spec.version) is not int or spec.version < 1:
