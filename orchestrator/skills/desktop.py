@@ -63,7 +63,7 @@ def desktop_skill_specs() -> tuple[SkillSpec, ...]:
             ),
             outputs=(
                 OutputSpec("verified", ValueType.BOOLEAN),
-                OutputSpec("summary", ValueType.STRING, max_length=160),
+                OutputSpec("summary", ValueType.STRING),
             ),
             base_risk=RiskLevel.L2_CONFIRM, risk_fn=_click_risk,
             risk_policy_id="desktop.click-label", risk_policy_version=1,
