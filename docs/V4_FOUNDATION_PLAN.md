@@ -1,7 +1,7 @@
 # Skyfall V4 foundation plan and implementation status
 
 **Branch:** v4-foundation  
-**Status:** experimental implementation through M13; not a release and not merged into main.
+**Status:** experimental implementation through M16; not a release and not merged into main.
 
 ## Product and safety invariants
 
@@ -34,12 +34,13 @@
 | M11 | Complete | Guided CLI, proposal preview, RUN gate, typed approvals, single-instance lock and recovery report |
 | M12 | Complete | Manual opt-in local FTS5 memory, off by default, no automatic capture or prompt injection |
 | M13 | Complete; Windows CI passed | One-URL public HTTPS research capture with pinned DNS/IP, TLS validation, no redirects and bounded sanitized text |
-| M14 | Implemented; CI pending | Local-only two-source synthesis draft with strict JSON, verbatim quote validation, source hashes and mandatory human-review warning |
-| M15 | Implemented; CI pending | Exact UIA Edit text entry with fresh-snapshot matching, password-field rejection, typed L3 approval and in-memory read-back verification |
+| M14 | Complete; Windows CI passed | Local-only two-source synthesis draft with strict JSON, verbatim quote validation, source hashes and mandatory human-review warning |
+| M15 | Implemented; CI pending revalidation | Exact UIA Edit text entry with fresh-snapshot matching, password-field rejection, typed L3 approval and in-memory read-back verification |
+| M16 | Implemented; CI pending | Optional one-shot local voice task dictation with explicit microphone opt-in and confidence gating; all action approvals remain typed |
 
 ## Windows CI evidence
 
-The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 passed, 19 skipped**. The M13 branch head (commit 3a8b9352) passed the hosted Windows suite: **663 passed, 19 skipped**. The skips include POSIX-only and explicitly opt-in interactive-desktop tests. This is not proof of physical microphone, Edge, Blender, FFmpeg, SAPI or interactive UIA acceptance on the user's laptop.
+The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 passed, 19 skipped**. The M13 branch head (commit 3a8b9352) passed the hosted Windows suite: **663 passed, 19 skipped**. M14 (commit 073f521a) passed: **667 passed, 19 skipped**. The first M15 run exposed a branch-tree regression that had removed M14's research registration; the combined branch is being revalidated after restoring those files. The skips include POSIX-only and explicitly opt-in interactive-desktop tests. This is not proof of physical microphone, Edge, Blender, FFmpeg, SAPI or interactive UIA acceptance on the user's laptop.
 
 ## Current architecture
 
@@ -56,7 +57,7 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 ## Important limitations still open
 
 1. **Desktop breadth:** V4 supports UIA inspect, exact-control click and exact UIA Edit text entry. Keyboard shortcuts, app launching, browser navigation and richer cross-app Observe–Act–Verify workflows remain deferred.
-2. **Voice:** V3 voice modules exist, but a voice front-end for V4 planning is not integrated. Voice is not an approval channel for L3.
+2. **Voice:** M16 adds optional one-shot local push-to-talk task dictation to V4. It requires typed microphone opt-in and confidence-gates the transcript. It cannot approve or execute anything. Wake-word/hands-free sessions and V4 TTS remain deferred.
 3. **Research:** M13 fetches one provided/proposed public HTTPS URL per node. M14 can pass exactly two captured sources to local Ollama for a draft synthesis; every finding must include an exact quote from its named source. Exact quote matching does not prove entailment, so all findings require human review. Search-engine discovery, crawling and automatic source collection remain unimplemented.
 4. **Coding agent:** intentionally deferred until workspace isolation, repository allowlisting, credential protection, diff approval and test execution boundaries are implemented and reviewed.
 5. **Physical acceptance:** hosted CI does not validate the user's actual desktop, foreground window, microphone, SAPI voice, Edge profile, FFmpeg/Blender installation or hardware resource behavior.
@@ -64,7 +65,7 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 ## Next sequence
 
 - Validate M13 on Windows CI and review SSRF, parsing and artifact tests.
-- Continue desktop action contracts one at a time; no arbitrary keyboard or shell actions. M15 text entry still needs live Windows acceptance.
+- Continue desktop action contracts one at a time; no arbitrary keyboard or shell actions. M15 text entry and M16 microphone capture still need live Windows acceptance.
 - M14 adds a user-planned local-only synthesis step after two fetch nodes; keep quote verification strict and require human review.
 - Build the isolated coding agent last, using a dedicated workspace/worktree and human-reviewed diffs. Do not let it modify Skyfall's own orchestrator by default.
 

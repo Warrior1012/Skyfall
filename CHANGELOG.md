@@ -97,3 +97,14 @@
 - Password fields and unknown password-status providers fail closed.
 - Uses UIA set_edit_text only; no keyboard, clipboard, coordinate or OCR fallback.
 - Reads the value back in memory for verification without returning the value.
+
+
+### M16: optional one-shot local voice task dictation
+- Added an explicit \`:voice\` CLI command with a second typed \`START VOICE\`
+  opt-in before opening the microphone.
+- Captures exactly one utterance locally, discards audio after transcription,
+  enforces a 15-second recording budget, a 500-character task limit and a
+  minimum confidence threshold of 0.45.
+- Voice only supplies task text. The normal plan preview, typed RUN gate and
+  typed per-action YES/APPROVE approvals remain unchanged.
+- Voice dependencies remain optional in requirements-voice.txt.

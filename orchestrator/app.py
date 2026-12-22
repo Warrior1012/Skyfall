@@ -48,7 +48,7 @@ class SkillSystem:
     runtime: SkillRuntimeRegistry
 
 
-def build_skill_system(safety_gate) -> SkillSystem:
+def build_skill_system(safety_gate, *, ollama_generate: Callable[..., str] | None = None) -> SkillSystem:
     """Build and freeze the registered creator, desktop and presentation bindings."""
     specs = (*import_skill_specs(), *build_creator_skill_specs(), *deck_skill_specs(), *desktop_skill_specs(), *research_skill_specs())
     registry = SkillRegistry(specs)
@@ -58,7 +58,7 @@ def build_skill_system(safety_gate) -> SkillSystem:
     register_deck_skill_bindings(runtime)
     register_desktop_skills(runtime, safety_gate)
     register_import_skill(runtime)
-    register_research_skill(runtime)
+    register_research_skill(runtime, local_generator=ollama_generate)
     runtime.freeze()
     return SkillSystem(registry=registry, runtime=runtime)
 
@@ -148,7 +148,7 @@ def build_v4_session(
     else:
         local_generator = ollama_generate
 
-    skill_system = build_skill_system(safety_gate)
+    skill_system = build_skill_system(safety_gate, ollama_generate=local_generator)
     state_store = StateStore(db, save_history=config.save_history)
     policy = PolicyGate(
         skill_system.registry, state_store, blocklist_provider=db.get_blocklist,

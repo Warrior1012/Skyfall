@@ -65,11 +65,18 @@ On startup, interrupted tasks and `outcome_unknown` nodes are reported.
 Nothing is automatically replayed. The current CLI does not offer a one-key
 resume path; inspect existing artifacts and state before deciding what to do.
 
-Still unfinished: voice-front-end integration into V4 planning, richer desktop
-Observe–Act–Verify workflows, URL-first research, and the isolated coding agent.
-Interactive Windows desktop acceptance, physical microphone/SAPI, real Edge
-rendering, Blender and FFmpeg acceptance must still be performed on the target
-laptop; hosted CI does not prove those surfaces.
+Optional voice task dictation is available with `:voice`. It requires typing
+`START VOICE`, captures one utterance locally, rejects low/unknown confidence,
+and passes the transcript through the normal proposal preview. Audio is held in
+memory and discarded. It does not execute commands or approve actions; RUN/YES/
+APPROVE still require typed console input.
+
+Still unfinished: wake-word/hands-free V4 voice sessions, V4 TTS, richer desktop
+Observe–Act–Verify workflows, search discovery and the isolated coding agent.
+Interactive Windows desktop acceptance, physical microphone/SAPI and text entry,
+real Edge rendering, Blender and FFmpeg acceptance must still be performed on
+the target laptop; hosted CI does not prove those surfaces. Voice dependencies
+are optional and installed with `python -m pip install -r requirements-voice.txt`.
 
 ## Storage
 

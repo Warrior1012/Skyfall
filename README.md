@@ -752,11 +752,13 @@ python skyfall_v4.py
 
 Ollama must be running locally with the configured model already pulled. There
 is no cloud fallback. Review each proposal, type RUN, and provide typed
-approval for L2/L3 operations. The research skill fetches one HTTPS URL only;
-it does not crawl, search or automatically send source text to a model. Local
-memory is disabled by default and stores only notes the user explicitly saves.
+approval for L2/L3 operations. Each research fetch node captures one HTTPS URL. A separate planned synthesis
+node can send two captured sources to local Ollama and produce a quote-grounded
+draft that still requires human review. There is no search-engine discovery or
+crawling. Local memory is disabled by default and stores only notes the user
+explicitly saves.
 
-This is **not yet a V4 release** and is not merged into main. Voice-front-end
-integration, keyboard/app-launch workflows, voice-front-end integration and the isolated
-coding agent remain unfinished. Physical Windows desktop, microphone, Edge,
+This is **not yet a V4 release** and is not merged into main. Wake-word/hands-free
+V4 voice, richer keyboard/app-launch workflows and the isolated coding agent
+remain unfinished. Physical Windows desktop, microphone, Edge,
 FFmpeg, Blender and SAPI acceptance is still required.
