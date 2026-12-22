@@ -85,6 +85,7 @@ def test_sensitive_parameters_are_redacted_even_when_history_is_enabled(tmp_path
     store, _, _ = make_store(tmp_path, save_history=True)
     params = __import__("json").loads(store.list_nodes("plan-001")[0]["params_json"])
     assert params["path"] == "[redacted]"
+    assert store.get_plan("plan-001")["objective"] == "[redacted]"
 
 
 def test_save_history_false_redacts_objective_params_and_outputs(tmp_path):
