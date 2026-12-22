@@ -333,17 +333,24 @@ class Database:
                     )
 
     def update_task(self, task_id: str, status: str, error_code=_UNSET, checkpoint=_UNSET):
-        """Update status; error_code/checkpoint are left untouched unless explicitly passed."""
-        sets, params = ["status=?", "updated_at=?"], [status, utc_now()]
-        if error_code is not _UNSET:
-            sets.append("last_error_code=?")
-            params.append(error_code)
-        if checkpoint is not _UNSET:
-            sets.append("checkpoint_json=?")
-            params.append(json.dumps(checkpoint or {}, ensure_ascii=False))
-        params.append(task_id)
+        """Update task state while respecting per-task history privacy."""
         with self._write_lock:
             with closing(self.connect()) as con:
+                row = con.execute(
+                    "SELECT instruction FROM tasks WHERE task_id=?", (task_id,)
+                ).fetchone()
+                history_disabled = bool(row and row["instruction"] == "[redacted]")
+                sets, params = ["status=?", "updated_at=?"], [status, utc_now()]
+                if error_code is not _UNSET:
+                    sets.append("last_error_code=?")
+                    params.append(error_code)
+                if checkpoint is not _UNSET:
+                    # A task with history disabled must not retain URLs, paths,
+                    # window titles, OCR, or other caller-supplied checkpoint data.
+                    safe_checkpoint = {} if history_disabled else (checkpoint or {})
+                    sets.append("checkpoint_json=?")
+                    params.append(json.dumps(safe_checkpoint, ensure_ascii=False))
+                params.append(task_id)
                 with con:
                     # Column fragments above are fixed literals; every value is bound as a parameter.
                     con.execute(f"UPDATE tasks SET {', '.join(sets)} WHERE task_id=?", params)  # nosec B608
@@ -363,6 +370,14 @@ class Database:
     ):
         with self._write_lock:
             with closing(self.connect()) as con:
+                task = con.execute(
+                    "SELECT instruction FROM tasks WHERE task_id=?", (task_id,)
+                ).fetchone()
+                history_disabled = bool(task and task["instruction"] == "[redacted]")
+                # Keep structural execution status, but never persist caller data from a
+                # task whose history setting is off.
+                safe_details = {} if history_disabled else (details or {})
+                safe_undo_meta = {} if history_disabled else (undo_meta or {})
                 with con:
                     con.execute(
                         """INSERT INTO task_steps
@@ -378,8 +393,8 @@ class Database:
                             status,
                             verification_status,
                             error_code,
-                            json.dumps(undo_meta or {}, ensure_ascii=False),
-                            json.dumps(details or {}, ensure_ascii=False),
+                            json.dumps(safe_undo_meta, ensure_ascii=False),
+                            json.dumps(safe_details, ensure_ascii=False),
                             utc_now(),
                         ),
                     )

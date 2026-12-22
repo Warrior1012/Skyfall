@@ -18,11 +18,10 @@ audit started (verified against the live remote). Audit environment: Linux sandb
 | Windows acceptance tests | **Partially verified** | Automated Windows CI passed as recorded above. `tests/V3_ACCEPTANCE.md` sections A, A2, B and the V2 acceptance runner remain manual and unrun; interactive desktop smoke tests were skipped. |
 
 ## Known V3 acceptance gaps (carry into V4)
-1. No Windows run of the V3/V4 suite exists yet (CI will provide one once the branch is on GitHub).
-2. Real microphone, wake word, Hindi accuracy, SAPI speech, Edge thumbnail rendering and real Blender are untested.
-3. The Windows Job Object/taskkill path has never executed against a real process tree.
-4. Emergency-stop hotkeys under elevated windows are unverified.
-5. Task rows can still be left `running` if the whole process is killed (power loss, force-kill). V4 crash recovery (M4) addresses this.
+1. Real microphone, wake word, Hindi/Hinglish accuracy, SAPI speech, Edge thumbnail rendering and real Blender remain unverified by interactive acceptance.
+2. Interactive Windows desktop smoke tests remain skipped in CI; elevated-window emergency-stop behavior is unverified.
+3. The Windows process-tree termination test has passed in automated CI, but this does not prove every real desktop child-process scenario.
+4. Task rows can still be left `running` if the whole process is killed (power loss, force-kill). V4 state and recovery milestones address this.
 
 
 ## V4 pre-orchestration hardening (M0.5a, 2026-12-22)
@@ -33,3 +32,22 @@ audit started (verified against the live remote). Audit environment: Linux sandb
 - Launching an app or URL now requires an affirmative L2 confirmation. Voice cannot grant L3 approval; L3 requires typed approval at the Skyfall console.
 - Unknown ASR confidence now fails closed (0.0), and raw OCR match text is no longer persisted in task-step details.
 - Tests were added/updated for each policy change. The CI result for this commit is the next validation gate; no result is claimed until GitHub Actions completes.
+
+
+## V4 pre-orchestration hardening updates
+
+### M0.5b-c (2026-12-22)
+- Voice L3 approval is typed-only; missing ASR token confidence fails closed.
+- StopWatcher pause/stop uses a synchronized lifecycle and verifies worker termination; microphone capture is exclusive and Silero/Whisper inference is serialized.
+- Local Ollama requests use bounded prompt/response sizes, output limits, a 4K context and `keep_alive: 0`.
+- Cloud calls use provider-specific HTTPS host/path allowlists, bounded plain-text messages/responses, sensitive-pattern checks, output token limits and cancellation checks.
+- Paid BYOK calls require explicit non-zero prices and durable SQLite spend reservations before network requests; the hard cap cannot exceed US$1.
+- FFmpeg partial-output cleanup retries transient Windows file-lock failures after child-process termination.
+
+### M0.5c browser and privacy work
+- Browser URL discovery only trusts the known browser-owned address AutomationIds; generic Edit descendants are not treated as address bars.
+- Unsupported browser families fail closed; localhost and IPv4/IPv6 literal URLs can be parsed without dropping privacy context.
+- `BLOCK_ALL` rules are enforced for matching action targets and capture, while `SKIP_CAPTURE` remains a capture-only rule.
+
+### M0.5d history privacy
+- When `save_history=False`, task instructions, checkpoints, step details and undo metadata are redacted at the database write boundary.
