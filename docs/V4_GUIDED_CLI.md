@@ -45,3 +45,14 @@ still be completed on the target Windows machine.
 Task artifacts are stored under the Skyfall data directory in
 `v4_workspaces/<plan-id>/`. V4 state tables live in the existing SQLite
 database under the `v4_*` namespace; V1-V3 tables are not replaced.
+
+
+## Local file import
+
+The `workspace_import_file` skill imports supported video/audio, image, PDF,
+Office and text files from an absolute local path. It requires typed L3 approval,
+rejects network/device paths and protected credential/system folders, streams
+the file into the task workspace with a size limit and SHA-256 verification,
+and returns only a typed artifact reference. A downstream creator skill can use
+that artifact through `ParamRef`; raw file contents are never placed in the
+planner prompt.

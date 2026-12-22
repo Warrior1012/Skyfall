@@ -106,7 +106,12 @@ class V4Session:
             registry=self.registry, privacy_mode=self.config.privacy_mode,
             save_history=self.config.save_history,
         )
-        workspace = Workspace(self.workspace_root, proposal.plan_id)
+        workspace = Workspace(
+            self.workspace_root,
+            proposal.plan_id,
+            quota_bytes=4 * 1024 ** 3,
+            max_artifact_bytes=2 * 1024 ** 3,
+        )
         return self.executor.run(
             proposal.validated_plan, plan_id=proposal.plan_id, workspace=workspace,
             approval_handler=approval_handler, cancellation=cancellation,
