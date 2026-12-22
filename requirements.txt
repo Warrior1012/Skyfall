@@ -8,3 +8,4 @@ numpy>=1.26.0
 rapidocr>=3.10.0
 onnxruntime>=1.17.0
 pywin32>=306; sys_platform == "win32"
+python-pptx>=1.0.2,<2

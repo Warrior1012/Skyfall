@@ -10,6 +10,7 @@ IMPORT_TO_DIST = {
     "cv2": "opencv-python-headless", "PIL": "pillow", "faster_whisper": "faster-whisper", "silero_vad": "silero-vad",
     "win32gui": "pywin32", "win32api": "pywin32", "win32con": "pywin32", "win32com": "pywin32",
     "win32process": "pywin32", "pythoncom": "pywin32", "pywintypes": "pywin32",
+    "pptx": "python-pptx",
 }
 
 
@@ -34,10 +35,25 @@ def declared(file: str, seen=None) -> set:
     return names
 
 
-def third_party_imports() -> dict:
+def python_sources(*, include_tests: bool = False):
+    excluded = {".git", ".venv", "venv", "__pycache__"}
+    for path in sorted(ROOT.rglob("*.py")):
+        relative = path.relative_to(ROOT)
+        if any(part in excluded for part in relative.parts):
+            continue
+        if not include_tests and relative.parts and relative.parts[0] == "tests":
+            continue
+        yield path
+
+
+def third_party_imports(*, include_tests: bool = False) -> dict:
     local = {p.stem for p in ROOT.glob("*.py")}
+    local |= {
+        p.name for p in ROOT.iterdir()
+        if p.is_dir() and (p / "__init__.py").is_file()
+    }
     found = {}
-    for path in sorted(ROOT.glob("*.py")):
+    for path in python_sources(include_tests=include_tests):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.Import):
                 modules = [a.name for a in node.names]
@@ -54,7 +70,7 @@ def third_party_imports() -> dict:
 
 def test_every_third_party_import_is_declared_in_some_requirements_file():
     available = declared("requirements-dev.txt") | declared("requirements-voice.txt")
-    missing = {m: sorted(files) for m, files in third_party_imports().items()
+    missing = {m: sorted(files) for m, files in third_party_imports(include_tests=True).items()
                if normalise(IMPORT_TO_DIST.get(m, m)) not in available}
     assert not missing, f"imported but not declared: {missing}"
 

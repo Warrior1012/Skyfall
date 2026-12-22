@@ -18,6 +18,7 @@ from .skills.base import CancellationToken, ExecutionCancelled, ExecutionContext
 from .recovery import RecoveryError, RecoveryPlan, RecoveryScan, RecoveryManager, ResumePreparation
 from .skills.creator import creator_skill_specs, register_creator_skill_bindings
 from .planner_llm import ConstrainedPlanner, PlannerError
+from .skills.deck import DeckSkillError, deck_skill_specs, register_deck_skill_bindings
 from .gpu import GpuError, GpuBusyError, GpuBudgetError, GpuUnavailableError, GpuCleanupPendingError, GpuCleanupError, GpuLease, GpuLeaseInfo, GpuLeaseManager
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "ExecutionCancelled", "ExecutionContext", "SkillBindingError", "SkillRuntimeRegistry",
     "RecoveryError", "RecoveryPlan", "RecoveryScan", "RecoveryManager", "ResumePreparation",
     "creator_skill_specs", "register_creator_skill_bindings", "ConstrainedPlanner", "PlannerError",
+    "DeckSkillError", "deck_skill_specs", "register_deck_skill_bindings",
     "GpuError", "GpuBusyError", "GpuBudgetError", "GpuUnavailableError",
     "GpuCleanupPendingError", "GpuCleanupError", "GpuLease", "GpuLeaseInfo", "GpuLeaseManager",
 ]
