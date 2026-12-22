@@ -1,7 +1,7 @@
 # Skyfall V4 foundation plan and implementation status
 
 **Branch:** v4-foundation  
-**Status:** experimental implementation through M19; not a release and not merged into main.
+**Status:** experimental implementation through M20; not a release and not merged into main.
 
 ## Product and safety invariants
 
@@ -40,6 +40,7 @@
 | M17 | Complete; Windows CI passed | Local-only code edit proposal builder for explicitly imported text/code files; emits candidate and unified diff to workspace only, without editing originals or running code |
 | M18 | Implemented; Windows CI pending | Coordinated two-file local code proposal with exact source mapping, strict JSON output, per-file hashes and combined diff; review-only, no patch application or code execution |
 | M19 | Implemented; Windows CI pending | Fixed-provider public search discovery, pinned HTTPS request, five-result cap, credential screening, untrusted result artifact; no automatic fetching or crawling |
+| M20 | Implemented; Windows CI pending | Guided CLI prints registered artifact paths after task execution, with workspace-confinement checks and no automatic file opening |
 
 ## Windows CI evidence
 
@@ -72,5 +73,6 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 - M14 adds a user-planned local-only synthesis step after two fetch nodes; keep quote verification strict and require human review.
 - M18 adds exactly two explicitly imported files to the coding proposal flow. The next coding milestone remains deferred: isolated repository worktrees, explicit diff approval, bounded test runners and rollback. Never let the agent modify Skyfall's own orchestrator by default.
 - M19 adds DuckDuckGo search discovery with a pinned HTTPS request, but results are only leads: the user must review each result and request a separate source fetch.
+- M20 makes generated research and coding artifacts discoverable by printing only registered paths that resolve inside the task workspace.
 
 The branch remains experimental throughout. No milestone authorizes merging into main without a separate review and explicit user decision.

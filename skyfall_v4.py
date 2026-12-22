@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from importlib.util import find_spec
+from pathlib import Path
 
 from config import DATA_DIR
 from llm_provider import ProviderError
@@ -24,6 +25,47 @@ def _plain(value):
     if isinstance(value, (tuple, list)):
         return [_plain(child) for child in value]
     return value
+
+
+def _print_artifacts(session, plan_id: str) -> None:
+    """Show only registered artifacts that still resolve inside this task workspace."""
+    try:
+        registered = session.state_store.list_artifacts(plan_id)
+    except Exception as exc:
+        print(f"\\nWorkspace artifact listing unavailable ({type(exc).__name__}).")
+        return
+    if not registered:
+        return
+    try:
+        workspace_root = Path(session.workspace_root).expanduser().resolve()
+        plan_root = (workspace_root / plan_id).resolve()
+        plan_root.relative_to(workspace_root)
+    except (OSError, RuntimeError, ValueError, TypeError):
+        print("\\nWorkspace artifact root could not be resolved safely.")
+        return
+
+    printed = 0
+    print("\\nRegistered workspace artifacts (local files):")
+    for record in registered:
+        relative = record.get("relative_path") if isinstance(record, dict) else None
+        if not isinstance(relative, str) or not relative:
+            continue
+        try:
+            path = (plan_root / relative).resolve(strict=True)
+            path.relative_to(plan_root)
+            if not path.is_file():
+                continue
+            size = record.get("size_bytes")
+            if type(size) is int and size >= 0:
+                print(f"  {path} ({size:,} bytes)")
+            else:
+                print(f"  {path}")
+            printed += 1
+        except (OSError, RuntimeError, ValueError):
+            # A missing, escaped or replaced artifact is not exposed to the user.
+            continue
+    if printed == 0:
+        print("  No currently accessible registered artifact paths.")
 
 
 def _print_proposal(proposal) -> None:
@@ -292,6 +334,7 @@ def main() -> int:
                         cancellation=token,
                     )
                     print(f"\nTask {result.status}: {result.plan_id}")
+                    _print_artifacts(session, result.plan_id)
                     if result.completed_nodes:
                         print("Completed: " + ", ".join(result.completed_nodes))
                     if result.failed_node:

@@ -92,3 +92,11 @@ Task artifacts are stored under `<Skyfall data directory>/v4_workspaces/<plan-id
 V4 plan state uses `v4_*` tables in the existing Skyfall SQLite database.
 Opt-in notes are stored separately at `<Skyfall data directory>/v4_memory.sqlite3`.
 V1–V3 tables and CLI behavior are preserved.
+
+
+## Artifact visibility (M20)
+
+After a task finishes, the guided CLI lists the registered artifact paths and
+sizes. It resolves every path and verifies that it remains inside that task's
+workspace before printing it. Missing, escaped or unregistered paths are not
+shown. Skyfall does not automatically open files or launch Explorer.
