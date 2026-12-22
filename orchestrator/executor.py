@@ -223,8 +223,16 @@ class Executor:
                 outputs = {}
                 outputs_by_node[node.node_id] = outputs
             expected_keys = {output.name for output in spec.outputs}
-            if spec.outputs and set(outputs) != expected_keys:
+            missing = expected_keys - set(outputs)
+            missing_sensitive = {
+                output.name for output in spec.outputs if output.sensitive
+            } & missing
+            if missing - missing_sensitive:
                 raise ExecutionError("Completed node output set no longer matches its skill contract.")
+            if missing_sensitive and node.node_id in referenced:
+                raise ExecutionError(
+                    "Sensitive dependency outputs were intentionally redacted from history; safe resume is unavailable."
+                )
             known = self.policy_gate.taint_ledger.snapshot()
             if any((node.node_id, output.name) not in known for output in spec.outputs):
                 self.policy_gate.record_node_outputs(node)
