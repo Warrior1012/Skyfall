@@ -114,7 +114,14 @@ def _capture_voice_objective(*, confirmed: bool, listen=None, preflight=None):
                 + ". Install them with: python -m pip install -r requirements-voice.txt"
             )
     else:
-        preflight()
+        try:
+            preflight()
+        except VoiceCommandError:
+            raise
+        except Exception as exc:
+            raise VoiceCommandError(
+                f"Optional voice preflight failed ({type(exc).__name__})."
+            ) from None
     if listen is None:
         try:
             from voice_input import listen_detailed
