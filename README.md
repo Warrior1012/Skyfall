@@ -753,7 +753,8 @@ entry point uses local Ollama only; there is no cloud fallback. Review each
 proposal, type `RUN`, and provide typed approval for L2/L3 operations.
 Interrupted work is reported on startup and never automatically replayed.
 
-This is **not yet a V4 release** and is not merged into `main`. Dedicated
-desktop/UIA skills, voice integration, explicit artifact import, research,
-opt-in memory and isolated coding remain unfinished. Physical Windows desktop,
-microphone, Edge, FFmpeg and Blender acceptance is still required.
+This is **not yet a V4 release** and is not merged into `main`. The
+current branch has a limited UIA inspect/exact-click bridge, explicit local file
+import and opt-in FTS5 notes. Voice-front-end integration, richer desktop
+workflows, URL-first research and isolated coding remain unfinished. Physical
+Windows desktop, microphone, Edge, FFmpeg and Blender acceptance is still required.

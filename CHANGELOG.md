@@ -58,6 +58,16 @@
   approvals and startup recovery reporting without automatic replay.
 
 ### Not yet complete
-- Dedicated desktop/UIA skills and voice-driven V4 host.
-- Artifact import, URL-first research, opt-in FTS5 memory and isolated coding.
+- Voice-front-end integration into V4 natural-language planning.
+- Richer desktop workflows: typed input, keyboard, app launching and cross-app
+  Observe–Act–Verify loops. Current V4 desktop skills only inspect UIA and click
+  an exact fresh-snapshot control.
+- URL-first research and isolated coding agent (intentionally deferred).
 - Physical Windows desktop, microphone, Edge, FFmpeg and Blender acceptance.
+
+
+### M12: opt-in local memory
+- Added a separate FTS5 note store, disabled by default, with explicit enable,
+  save, recall, single-note delete and delete-all confirmations.
+- No automatic capture and no memory injection into model prompts; notes are
+  plain text on disk and credential-like strings are rejected conservatively.

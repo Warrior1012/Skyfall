@@ -2,7 +2,7 @@
 
 ## Start
 
-From the repository root, install the declared dependencies and run:
+From the repository root, install dependencies and run:
 
 ```powershell
 python -m pip install -r requirements-dev.txt
@@ -10,49 +10,70 @@ python skyfall_v4.py
 ```
 
 Ollama must be running locally and the configured model must already be available.
-Fresh installs default to PRIVATE mode and use only the existing localhost Ollama
-provider. This V4 entry point does not call a cloud model or silently fall back.
+Fresh installs default to PRIVATE mode. The V4 host injects only the local Ollama
+generator; there is no cloud fallback.
 
-## Safety flow
+## Task flow
 
 1. Enter a task in Hindi, Hinglish, or English.
-2. Skyfall asks local Ollama for a bounded JSON plan proposal.
-3. The strict validator checks the plan against the frozen registered skill set.
-4. The CLI prints all proposed nodes and parameters. Type `RUN` to continue.
+2. Skyfall asks local Ollama for a bounded JSON proposal.
+3. The strict validator checks every skill, parameter, dependency and output ref.
+4. Review the printed plan and type `RUN` to execute it.
 5. The deterministic PolicyGate recomputes risk immediately before each action.
 6. L2 actions require typed `YES`; L3 actions require typed `APPROVE` at the
    individual node. Voice is not an approval channel.
-7. Actions run sequentially inside a task-scoped workspace and must pass their
-   post-condition verifier before being marked complete.
+7. Actions run sequentially in a task workspace and must pass post-condition
+   verification before they are marked complete.
 
-The model does not choose permissions, execute tools, create approvals, or call
-cloud services. Invalid or unsupported proposals are rejected, not repaired.
+The model cannot choose permissions, approve itself, launch arbitrary shell
+commands, or call a cloud model. Malformed proposals are rejected, not repaired.
+
+## Registered skill families
+
+- **Creator:** Existing V3 FFmpeg, HTML/thumbnail and Blender adapters are scoped
+  to the task workspace and use strict executable validation.
+- **Presentation:** Offline editable PowerPoint generation with fixed layouts,
+  bounded text and built-in themes.
+- **File import:** `workspace_import_file` imports supported local media, images,
+  documents and text files after typed L3 approval. It returns a typed artifact
+  ref; raw contents are not placed in the planner prompt.
+- **Desktop:** `desktop_inspect_window` observes bounded UIA controls;
+  `desktop_click_control` clicks one exact visible/enabled control from a fresh
+  snapshot. Typing, keyboard shortcuts, app launching and general GUI workflows
+  are not exposed yet.
+
+## Explicit local memory
+
+Memory is separate from task history and is **disabled by default**:
+
+- `:memory on` asks for `ENABLE MEMORY`.
+- `:memory off` asks for `DISABLE MEMORY`; saved notes are retained.
+- `:remember <text>` asks for `SAVE MEMORY`.
+- `:recall <query>` searches only the local FTS5 index.
+- `:forget <id>` deletes one note after a matching confirmation.
+- `:forget all` asks for `DELETE ALL MEMORY`.
+
+Memory stores only text explicitly entered through `:remember`. It does not
+capture conversations, files, OCR, screenshots or audio and never injects saved
+notes into planner prompts. The separate SQLite file contains plain text and is
+not encrypted by Skyfall. Common credential patterns are rejected, but this is
+not a complete secrets detector.
 
 ## Recovery and limitations
 
-On startup, the session scans interrupted tasks and reports any
-`outcome_unknown` operations. It never replays them automatically. The guided
-CLI currently reports old tasks but does not yet offer a one-key resume path.
+On startup, interrupted tasks and `outcome_unknown` nodes are reported.
+Nothing is automatically replayed. The current CLI does not offer a one-key
+resume path; inspect existing artifacts and state before deciding what to do.
 
-This first host exposes the V3 creator adapters plus offline PowerPoint creation.
-Dedicated UIA/desktop skills, voice-front-end integration, artifact import,
-research, FTS5 memory and the coding agent remain separate milestones. Actual
-FFmpeg, Blender, Edge, microphone, SAPI and interactive desktop acceptance must
-still be completed on the target Windows machine.
+Still unfinished: voice-front-end integration into V4 planning, richer desktop
+Observe–Act–Verify workflows, URL-first research, and the isolated coding agent.
+Interactive Windows desktop acceptance, physical microphone/SAPI, real Edge
+rendering, Blender and FFmpeg acceptance must still be performed on the target
+laptop; hosted CI does not prove those surfaces.
 
-## Workspace
+## Storage
 
-Task artifacts are stored under the Skyfall data directory in
-`v4_workspaces/<plan-id>/`. V4 state tables live in the existing SQLite
-database under the `v4_*` namespace; V1-V3 tables are not replaced.
-
-
-## Local file import
-
-The `workspace_import_file` skill imports supported video/audio, image, PDF,
-Office and text files from an absolute local path. It requires typed L3 approval,
-rejects network/device paths and protected credential/system folders, streams
-the file into the task workspace with a size limit and SHA-256 verification,
-and returns only a typed artifact reference. A downstream creator skill can use
-that artifact through `ParamRef`; raw file contents are never placed in the
-planner prompt.
+Task artifacts are stored under `<Skyfall data directory>/v4_workspaces/<plan-id>/`.
+V4 plan state uses `v4_*` tables in the existing Skyfall SQLite database.
+Opt-in notes are stored separately at `<Skyfall data directory>/v4_memory.sqlite3`.
+V1–V3 tables and CLI behavior are preserved.

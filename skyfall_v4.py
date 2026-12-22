@@ -8,6 +8,7 @@ from llm_provider import ProviderError
 from orchestrator.app import V4AppError, build_v4_session
 from orchestrator.contracts import ParamRef, RiskLevel
 from orchestrator.locking import InstanceAlreadyRunning, SingleInstanceLock
+from orchestrator.memory import MemoryStore, MemoryStoreError
 from orchestrator.planner_llm import PlannerError
 from orchestrator.policy import PolicyError
 from orchestrator.skills.base import CancellationToken
@@ -87,14 +88,100 @@ def _approval_handler(session, token: CancellationToken):
     return approve
 
 
+def _handle_memory_command(memory, line: str) -> bool:
+    """Handle explicit local-memory commands without involving the planner."""
+    if not line.startswith(":"):
+        return False
+    command, _, argument = line.partition(" ")
+    argument = argument.strip()
+    if command not in {":memory", ":remember", ":recall", ":forget", ":help"}:
+        return False
+
+    if command == ":help":
+        print("Memory commands: :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
+        return True
+    if memory is None:
+        print("Local memory is unavailable on this SQLite build; no notes were stored.")
+        return True
+
+    try:
+        if command == ":memory":
+            if argument == "on":
+                print("Notes are stored as plain text in a local SQLite file and are not encrypted.")
+                confirmation = input("Type ENABLE MEMORY to opt in > ").strip()
+                memory.set_enabled(True, confirmation=confirmation)
+                print("Local memory enabled. Nothing will be captured automatically.")
+            elif argument == "off":
+                confirmation = input("Type DISABLE MEMORY to pause memory > ").strip()
+                memory.set_enabled(False, confirmation=confirmation)
+                print("Local memory disabled. Existing notes are retained.")
+            elif not argument:
+                print("Local memory: " + ("enabled" if memory.enabled else "disabled"))
+            else:
+                print("Usage: :memory [on|off]")
+            return True
+
+        if command == ":remember":
+            if not argument:
+                print("Usage: :remember <text you explicitly want to save>")
+                return True
+            confirmation = input("Type SAVE MEMORY to store this note locally > ").strip()
+            if confirmation != "SAVE MEMORY":
+                print("Note discarded.")
+                return True
+            note_id = memory.remember(argument)
+            print(f"Saved local note #{note_id}. It will not be sent to the planner.")
+            return True
+
+        if command == ":recall":
+            if not argument:
+                print("Usage: :recall <search words>")
+                return True
+            results = memory.search(argument)
+            if not results:
+                print("No matching saved notes.")
+            else:
+                for note in results:
+                    print(f"  #{note.note_id} [{note.created_at}] {note.snippet}")
+            return True
+
+        if command == ":forget":
+            if argument.casefold() == "all":
+                confirmation = input("Type DELETE ALL MEMORY to erase every saved note > ").strip()
+                removed = memory.clear(confirmation=confirmation)
+                print(f"Deleted {removed} local note(s).")
+            else:
+                try:
+                    note_id = int(argument)
+                except ValueError:
+                    print("Usage: :forget <note-id|all>")
+                    return True
+                confirmation = input(f"Type DELETE MEMORY {note_id} to remove that note > ").strip()
+                if confirmation != f"DELETE MEMORY {note_id}":
+                    print("Deletion cancelled.")
+                    return True
+                print("Note deleted." if memory.forget(note_id) else "No note with that ID.")
+            return True
+    except (MemoryStoreError, ValueError) as exc:
+        print(f"Memory command not completed: {type(exc).__name__}: {exc}")
+        return True
+    return False
+
+
 def main() -> int:
     print("Skyfall V4 | LOCAL-FIRST GUIDED MODE")
     print("Planner: local Ollama only | Cloud fallback: disabled")
     try:
         with SingleInstanceLock(DATA_DIR / "skyfall-v4.lock"):
             session = build_v4_session()
+            try:
+                memory = MemoryStore(DATA_DIR / "v4_memory.sqlite3")
+            except MemoryStoreError as exc:
+                memory = None
+                print(f"Local memory unavailable: {exc}")
             print(f"Model: {session.config.ollama_model}")
             print(f"Privacy mode: {session.config.privacy_mode}")
+            print("Explicit local memory: " + ("enabled" if memory is not None and memory.enabled else "disabled"))
             _show_recovery(session)
 
             while True:
@@ -106,6 +193,8 @@ def main() -> int:
                 if objective.casefold() in {"exit", "quit", "q"}:
                     return 0
                 if not objective:
+                    continue
+                if _handle_memory_command(memory, objective):
                     continue
 
                 token = CancellationToken()
