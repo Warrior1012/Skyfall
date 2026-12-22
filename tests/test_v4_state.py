@@ -17,7 +17,7 @@ def fixture_plan():
     registry = SkillRegistry([
         SkillSpec(
             "read_local", 1, "Read a local, non-mutating input.",
-            params=(ParamSpec("path", ValueType.PATH),),
+            params=(ParamSpec("path", ValueType.PATH, sensitive=True),),
             outputs=(OutputSpec("text", ValueType.STRING),),
             base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE, idempotent=True,
         ),
@@ -67,6 +67,13 @@ def test_create_plan_persists_schema_versions_and_dependency_order(tmp_path):
     assert [n["node_id"] for n in nodes] == ["read", "publish"]
     assert [n["skill_version"] for n in nodes] == [1, 2]
     assert nodes[1]["depends_on_json"] == '["read"]'
+
+
+
+def test_sensitive_parameters_are_redacted_even_when_history_is_enabled(tmp_path):
+    store, _, _ = make_store(tmp_path, save_history=True)
+    params = __import__("json").loads(store.list_nodes("plan-001")[0]["params_json"])
+    assert params["path"] == "[redacted]"
 
 
 def test_save_history_false_redacts_objective_params_and_outputs(tmp_path):
