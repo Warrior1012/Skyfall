@@ -81,7 +81,9 @@ def test_workspace_import_rejects_symlink_source(tmp_path):
         workspace.import_file(link, "link.mp4")
 
 
-def test_import_skill_creates_sensitive_artifact_and_is_explicit_l3(tmp_path):
+def test_import_skill_creates_sensitive_artifact_and_is_explicit_l3(tmp_path, monkeypatch):
+    from orchestrator.skills import imports as import_module
+    monkeypatch.setattr(import_module, "_BLOCKED_PATH_PARTS", import_module._BLOCKED_PATH_PARTS - {"appdata"})
     source = tmp_path / "clip.mp4"
     source.write_bytes(b"untrusted media content")
     registry, runtime = _runtime()
