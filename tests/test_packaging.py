@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # import name -> distribution name, where they differ (pywin32 ships several top-level modules)
 IMPORT_TO_DIST = {
+    # bpy is supplied by Blender only when its embedded Python runs this script.
     "cv2": "opencv-python-headless", "PIL": "pillow", "faster_whisper": "faster-whisper", "silero_vad": "silero-vad",
     "win32gui": "pywin32", "win32api": "pywin32", "win32con": "pywin32", "win32com": "pywin32",
     "win32process": "pywin32", "pythoncom": "pywin32", "pywintypes": "pywin32",
@@ -63,7 +64,7 @@ def third_party_imports(*, include_tests: bool = False) -> dict:
                 continue
             for module in modules:
                 top = module.split(".")[0]
-                if top not in sys.stdlib_module_names and top not in local:
+                if top not in sys.stdlib_module_names and top not in local and top != "bpy":
                     found.setdefault(top, set()).add(path.name)
     return found
 
