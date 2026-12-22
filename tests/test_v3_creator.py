@@ -468,7 +468,8 @@ def test_build_character_end_to_end_with_sanitised_parameters(monkeypatch, tmp_p
                                      opener=opened.append)
     assert result["verification"] == "passed" and result["details"]["problems"] == []
     params, args = captured["params"], captured["args"]
-    assert args[:4] == ["blender.exe", "--background", "--factory-startup", "--python-exit-code"] and "1" in args
+    assert args[:3] == ["blender.exe", "--background", "--factory-startup"]
+    assert "--disable-autoexec" in args and "--python-exit-code" in args and "1" in args
     folder = creator_folder / "blender"
     for key in ("blend_path", "glb_path", "preview_path"):
         assert os.path.commonpath([params[key], str(folder)]) == str(folder)   # nothing escapes the creator folder

@@ -99,9 +99,45 @@ def format_timestamp(seconds: float) -> str:
     return f"{whole // 3600:02d}:{whole % 3600 // 60:02d}:{whole % 60:02d}.{int(round((seconds - whole) * 1000)):03d}"
 
 
+def _strict_executable_path(raw: str, env_var: str, names) -> str:
+    """Resolve a creator binary to one regular file with an expected executable name."""
+    candidate = Path(raw).expanduser()
+    if not candidate.is_absolute():
+        raise CreatorError(f"{env_var} must be an absolute executable path in V4 mode.")
+    if candidate.is_symlink():
+        raise CreatorError(f"{env_var} must not reference a symlink or reparse point.")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise CreatorError(f"{env_var} points to a file that does not exist.") from None
+    if not resolved.is_file() or resolved.is_symlink():
+        raise CreatorError(f"{env_var} must point to a regular executable file.")
+    expected = {str(name).casefold() for name in names}
+    if resolved.stem.casefold() not in expected:
+        raise CreatorError(f"{env_var} must point to one of the approved executable names: {', '.join(sorted(expected))}.")
+    if os.name != "nt" and not os.access(resolved, os.X_OK):
+        raise CreatorError(f"{env_var} does not point to an executable file.")
+    if os.name == "nt":
+        try:
+            import ctypes
+            get_attributes = ctypes.WinDLL("kernel32", use_last_error=True).GetFileAttributesW
+            get_attributes.argtypes = (ctypes.c_wchar_p,)
+            get_attributes.restype = ctypes.c_uint32
+            attrs = get_attributes(str(resolved))
+            if attrs == 0xFFFFFFFF or attrs & 0x0400:
+                raise CreatorError(f"{env_var} points to a missing or reparse-point executable.")
+        except CreatorError:
+            raise
+        except Exception:
+            raise CreatorError(f"{env_var} executable could not be inspected safely.") from None
+    return str(resolved)
+
+
 def find_executable(env_var: str, names, windows_candidates=()):
     override = (os.environ.get(env_var) or "").strip().strip('"')
     if override:
+        if _STRICT_EXECUTABLES.get():
+            return _strict_executable_path(override, env_var, names)
         path = Path(override)
         if path.is_file():
             return str(path)
@@ -109,11 +145,11 @@ def find_executable(env_var: str, names, windows_candidates=()):
     for name in names:
         found = shutil.which(name)
         if found:
-            return found
+            return _strict_executable_path(found, env_var, names) if _STRICT_EXECUTABLES.get() else found
     for candidate in windows_candidates:
         expanded = Path(os.path.expandvars(candidate))
         if "%" not in str(expanded) and expanded.is_file():
-            return str(expanded)
+            return _strict_executable_path(str(expanded), env_var, names) if _STRICT_EXECUTABLES.get() else str(expanded)
     return None
 
 

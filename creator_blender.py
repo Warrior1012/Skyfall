@@ -251,7 +251,7 @@ def build_character(args: dict, *, stop_check=None, opener=None) -> dict:
     }
     encoded = base64.b64encode(json.dumps(params).encode("utf-8")).decode("ascii")
     code, err = run_bounded(
-        [blender, "--background", "--factory-startup", "--python-exit-code", "1",
+        [blender, "--background", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1",
          "--python", str(script_copy), "--", encoded],
         timeout=600, stop_check=stop_check, cwd=str(folder), env=_blender_env(),
     )
