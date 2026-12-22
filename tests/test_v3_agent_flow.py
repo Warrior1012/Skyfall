@@ -209,3 +209,42 @@ def test_declining_the_microphone_consent_never_starts_a_session(env, monkeypatc
     type_inputs(monkeypatch, "voice session", "NO", "exit")
     agent.main()
     assert started == [] and "Voice session not started" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------- Ctrl+C is an emergency stop for ONE task
+def test_ctrl_c_during_a_task_cancels_it_records_it_and_keeps_the_session(env, monkeypatch, capsys):
+    real_run, calls = agent.creator.run, []
+
+    def interrupt_the_first_task(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(agent.creator, "run", interrupt_the_first_task)
+    left = type_inputs(monkeypatch, "make html landing First", "YES", "make html landing Second", "YES", "exit")
+    agent.main()                                         # must not raise KeyboardInterrupt
+    assert left == []                                    # the later commands WERE read
+    assert rows(env.db, "SELECT status, last_error_code FROM tasks ORDER BY rowid") == [("cancelled", "E_SEC_02"), ("completed", None)]
+    assert rows(env.db, "SELECT status, error_code FROM task_steps WHERE action_name='html_page' ORDER BY rowid")[0] == ("skipped", "E_SEC_02")
+    assert len(list((env.creator / "html").glob("*.html"))) == 1      # only the second page exists
+    assert "cancelled by Ctrl+C" in capsys.readouterr().out
+
+
+def test_no_task_is_ever_left_running_after_ctrl_c_in_a_voice_session(env, monkeypatch):
+    events, ui = [], FakeVoiceUI("YES")
+    install_fake_voice(monkeypatch, FakeSession("make html links One", "make html links Two", None), ui, events)
+    calls, real_run = [], agent.creator.run
+
+    def interrupt_first(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        return real_run(*a, **k)
+
+    monkeypatch.setattr(agent.creator, "run", interrupt_first)
+    type_inputs(monkeypatch, "voice session", "YES", "exit")
+    agent.main()
+    assert rows(env.db, "SELECT COUNT(*) FROM tasks WHERE status='running'") == [(0,)]
+    assert events == ["watcher-start", "watcher-stop", "watcher-start", "watcher-stop"]     # watcher stopped both times
+    assert ("error", "Cancelled.") in ui.log and len(list((env.creator / "html").glob("*.html"))) == 1

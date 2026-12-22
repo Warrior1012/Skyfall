@@ -615,6 +615,19 @@ def main():
                     _safe_db(db.update_task, task_id, task_status, error_code=exc.code)
                 _safe_db(db.log_security_event, exc.code, "warning", str(exc), task_id=task_id if task_created else None)
                 ui.error(f"Blocked [{exc.code}]: {exc}", spoken="That was blocked for safety.")
+            except KeyboardInterrupt:
+                # Ctrl+C is an emergency stop for THIS task only: tool process trees were already killed by
+                # the runner; record the cancellation so the task is never left looking "running".
+                if task_created:
+                    _safe_db(
+                        db.log_step,
+                        task_id, 1, action, layer, level.value, "failed",
+                        status="skipped", error_code="E_SEC_02",
+                        details={"reason_code": "E_SEC_02", "interrupt": "ctrl_c"},
+                    )
+                    _safe_db(db.update_task, task_id, "cancelled", error_code="E_SEC_02")
+                _safe_db(db.log_security_event, "E_SEC_02", "warning", "KeyboardInterrupt", task_id=task_id if task_created else None)
+                ui.error("Task cancelled by Ctrl+C. Skyfall is still running; type exit to quit.", spoken="Cancelled.")
             except CreatorError as exc:
                 if task_created:
                     _safe_db(

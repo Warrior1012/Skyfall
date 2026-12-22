@@ -387,8 +387,8 @@ python -m pip install --upgrade pip
 # Remove conflicting OpenCV wheel variants before installing the headless build.
 python -m pip uninstall -y opencv-python opencv-python-headless opencv-contrib-python opencv-contrib-python-headless
 
-python -m pip install -r requirements.txt
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt     # runtime + tests (includes requirements.txt)
+# runtime only: python -m pip install -r requirements.txt
 python -m pip check
 ```
 

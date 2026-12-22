@@ -1,5 +1,20 @@
 # Changelog
 
+## V4 foundation, milestone M0: V3 stabilization (branch `v4-foundation`)
+
+### Fixed
+- **Ctrl+C during a task ended the whole session** and left the task row `running`. It now cancels only that task (`cancelled`, `E_SEC_02`), records it, and keeps the session (typed and voice).
+- **Dev setup was not self-sufficient:** `requirements-dev.txt` now includes `-r requirements.txt` (a dev-only install could not import `keyring`/`numpy`).
+
+### Added
+- `tests/test_packaging.py`: every third-party import must be declared; dev requirements must include runtime; CI must cover `v4-*` and print skip reasons.
+- `tests/test_v3_cancellation_real.py`: real FFmpeg stop/timeout/Ctrl+C tests that also check for leftover processes and partial files.
+- CI (`windows-tests.yml`) runs on pushes to `v3-*`/`v4-*`, installs FFmpeg best-effort and prints skip reasons.
+- `docs/V3_AUDIT.md` (what was verified, fixed, not reproduced, or not verifiable) and `docs/V4_FOUNDATION_PLAN.md`.
+
+### Investigated, no change
+- Linux process-tree test race: not reproduced in 21 loaded and idle runs. FFmpeg timeout/cancellation: verified correct on real encodes.
+
 ## V3 review fixes (branch `v3-voice-creator`, second commit)
 
 ### Fixed
