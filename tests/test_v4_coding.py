@@ -324,3 +324,62 @@ def test_two_file_bundle_enforces_combined_source_and_candidate_budgets(tmp_path
     })
     with pytest.raises(CodingSkillError, match="Combined candidate text exceeds"):
         _validate_bundle_candidate(oversized, sources)
+
+
+
+def test_single_file_verifier_binds_source_hash_and_exact_diff(tmp_path):
+    context = _context(tmp_path)
+    original = "def value():\n    return 1\n"
+    updated = "def value():\n    return 2\n"
+    source_path = _source(context, original)
+    output = _execute_proposal(
+        context,
+        {"source": source_path, "instruction": "Change the return value from one to two"},
+        lambda *_a, **_k: json.dumps({"updated_text": updated}),
+    )
+    assert _verify_proposal(context, {"source": source_path}, output)
+    forged_diff = context.workspace.write_bytes(
+        "coding/proposals/edit/forged.diff",
+        b"--- a/source.py\n+++ b/candidate.py\n@@ -1 +1 @@\n+unrelated\n",
+    )
+    forged = {**output, "diff": forged_diff.relative_path}
+    assert not _verify_proposal(context, {"source": source_path}, forged)
+
+
+def test_bundle_verifier_rejects_a_forged_but_well_shaped_diff(tmp_path):
+    context = _context(tmp_path)
+    path_a = _source(context, "print('a')\n", "imports/a/source.py")
+    path_b = _source(context, "print('b')\n", "imports/b/source.py")
+    output = _execute_bundle_proposal(
+        context,
+        {"source_a": path_a, "source_b": path_b,
+         "instruction": "Update the output messages consistently"},
+        lambda *_a, **_k: json.dumps({
+            "files": {"a": "print('A')\n", "b": "print('B')\n"}
+        }),
+    )
+    assert _verify_bundle_proposal(
+        context, {"source_a": path_a, "source_b": path_b}, output,
+    )
+    forged = context.workspace.write_bytes(
+        "coding/bundles/edit/forged.diff",
+        (
+            "--- a/source_a.py\n+++ b/candidate_a.py\n@@ -1 +1 @@\n+forged\n"
+            "--- a/source_b.py\n+++ b/candidate_b.py\n@@ -1 +1 @@\n+forged\n"
+        ).encode("utf-8"),
+    )
+    assert not _verify_bundle_proposal(
+        context,
+        {"source_a": path_a, "source_b": path_b},
+        {**output, "diff": forged.relative_path},
+    )
+
+
+def test_code_proposal_hash_outputs_are_sensitive_metadata():
+    specs = {item.name: item for item in coding_skill_specs()}
+    single = {item.name: item for item in specs["coding_propose_edit"].outputs}
+    bundle = {item.name: item for item in specs["coding_propose_bundle"].outputs}
+    for name in ("source_sha256", "candidate_sha256"):
+        assert single[name].sensitive is True
+    for name in ("source_sha256_a", "candidate_sha256_a", "source_sha256_b", "candidate_sha256_b"):
+        assert bundle[name].sensitive is True

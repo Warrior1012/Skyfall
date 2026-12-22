@@ -63,8 +63,8 @@ def coding_skill_specs() -> tuple[SkillSpec, ...]:
             outputs=(
                 OutputSpec("candidate", ValueType.ARTIFACT, taint_from_params=("source",), sensitive=True),
                 OutputSpec("diff", ValueType.ARTIFACT, taint_from_params=("source",), sensitive=True),
-                OutputSpec("source_sha256", ValueType.STRING, taint_from_params=("source",)),
-                OutputSpec("candidate_sha256", ValueType.STRING, taint_from_params=("source",)),
+                OutputSpec("source_sha256", ValueType.STRING, taint_from_params=("source",), sensitive=True),
+                OutputSpec("candidate_sha256", ValueType.STRING, taint_from_params=("source",), sensitive=True),
                 OutputSpec("summary", ValueType.STRING, taint_from_params=("source",)),
             ),
             base_risk=RiskLevel.L2_CONFIRM,
@@ -91,10 +91,10 @@ def coding_skill_specs() -> tuple[SkillSpec, ...]:
                 OutputSpec("candidate_a", ValueType.ARTIFACT, taint_from_params=("source_a",), sensitive=True),
                 OutputSpec("candidate_b", ValueType.ARTIFACT, taint_from_params=("source_b",), sensitive=True),
                 OutputSpec("diff", ValueType.ARTIFACT, taint_from_params=("source_a", "source_b"), sensitive=True),
-                OutputSpec("source_sha256_a", ValueType.STRING, taint_from_params=("source_a",)),
-                OutputSpec("candidate_sha256_a", ValueType.STRING, taint_from_params=("source_a",)),
-                OutputSpec("source_sha256_b", ValueType.STRING, taint_from_params=("source_b",)),
-                OutputSpec("candidate_sha256_b", ValueType.STRING, taint_from_params=("source_b",)),
+                OutputSpec("source_sha256_a", ValueType.STRING, taint_from_params=("source_a",), sensitive=True),
+                OutputSpec("candidate_sha256_a", ValueType.STRING, taint_from_params=("source_a",), sensitive=True),
+                OutputSpec("source_sha256_b", ValueType.STRING, taint_from_params=("source_b",), sensitive=True),
+                OutputSpec("candidate_sha256_b", ValueType.STRING, taint_from_params=("source_b",), sensitive=True),
                 OutputSpec("summary", ValueType.STRING, taint_from_params=("source_a", "source_b", "instruction")),
             ),
             base_risk=RiskLevel.L2_CONFIRM,
@@ -276,7 +276,7 @@ def _execute_proposal(context: ExecutionContext, params: Mapping[str, Any],
     }
 
 
-def _verify_proposal(context: ExecutionContext, _params: Mapping[str, Any],
+def _verify_proposal(context: ExecutionContext, params: Mapping[str, Any],
                      outputs: Mapping[str, Any]) -> bool:
     candidate_path = outputs.get("candidate")
     diff_path = outputs.get("diff")
@@ -291,24 +291,30 @@ def _verify_proposal(context: ExecutionContext, _params: Mapping[str, Any],
     ):
         return False
     try:
+        source_path, source_text, source_bytes = _read_source(context, params.get("source"))
         candidate = context.workspace.read_bytes(candidate_path, max_bytes=MAX_EDIT_BYTES)
         diff = context.workspace.read_bytes(diff_path, max_bytes=MAX_EDIT_BYTES)
-    except (OSError, WorkspaceError):
-        return False
-    if hashlib.sha256(candidate).hexdigest() != candidate_hash or not diff.startswith(b"--- a/source"):
-        return False
-    suffix = PurePosixPath(candidate_path).suffix.casefold()
-    try:
         text = candidate.decode("utf-8")
-        if suffix == ".py":
-            ast.parse(text, filename="candidate.py", type_comments=True)
-        elif suffix == ".json":
-            json.loads(text, object_pairs_hook=_strict_pairs)
-        elif suffix == ".toml":
-            tomllib.loads(text)
-    except (UnicodeError, SyntaxError, ValueError, CodingSkillError, RecursionError):
+    except (OSError, UnicodeError, WorkspaceError, CodingSkillError):
         return False
-    return b"+++ b/candidate" in diff and b"@@ " in diff
+    suffix = PurePosixPath(source_path).suffix.casefold()
+    if (
+        not candidate_path.startswith(f"coding/proposals/{context.node_id}/candidate-")
+        or not candidate_path.endswith(suffix)
+        or hashlib.sha256(source_bytes).hexdigest() != source_hash
+        or hashlib.sha256(candidate).hexdigest() != candidate_hash
+    ):
+        return False
+    try:
+        _validate_candidate(
+            json.dumps({"updated_text": text}, ensure_ascii=False),
+            source_text,
+            suffix,
+        )
+        expected_diff = _make_diff(source_text, text, suffix)
+    except (CodingSkillError, ValueError, RecursionError):
+        return False
+    return diff == expected_diff
 
 
 
@@ -473,6 +479,8 @@ def _verify_bundle_proposal(
     if not isinstance(summary, str) or "No original file was modified" not in summary:
         return False
     expected = {}
+    source_records = {}
+    candidate_texts = {}
     for key in ("a", "b"):
         source_hash = outputs.get(f"source_sha256_{key}")
         candidate_hash = outputs.get(f"candidate_sha256_{key}")
@@ -501,6 +509,8 @@ def _verify_bundle_proposal(
                 suffix,
             )
             expected[key] = suffix
+            source_records[key] = source
+            candidate_texts[key] = candidate_text
         except (OSError, UnicodeError, WorkspaceError, CodingSkillError):
             return False
     diff_path = outputs.get("diff")
@@ -514,13 +524,11 @@ def _verify_bundle_proposal(
         diff = context.workspace.read_bytes(diff_path, max_bytes=MAX_BUNDLE_DIFF_BYTES).decode("utf-8")
     except (OSError, UnicodeError, WorkspaceError):
         return False
-    return (
-        f"--- a/source_a{expected['a']}" in diff
-        and f"+++ b/candidate_a{expected['a']}" in diff
-        and f"--- a/source_b{expected['b']}" in diff
-        and f"+++ b/candidate_b{expected['b']}" in diff
-        and diff.count("@@ ") >= 2
-    )
+    try:
+        expected_diff = _make_bundle_diff(source_records, candidate_texts)
+    except CodingSkillError:
+        return False
+    return diff.encode("utf-8") == expected_diff
 
 
 def register_coding_skills(runtime: SkillRuntimeRegistry, *, local_generator=None) -> None:
