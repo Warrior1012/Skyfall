@@ -108,3 +108,15 @@
 - Voice only supplies task text. The normal plan preview, typed RUN gate and
   typed per-action YES/APPROVE approvals remain unchanged.
 - Voice dependencies remain optional in requirements-voice.txt.
+
+
+### M17: local review-only code edit proposals
+- Added a local-Ollama code proposal skill for one explicitly imported UTF-8
+  source file at a time.
+- Produces a candidate file and unified diff in the task workspace. The original
+  imported file is not overwritten; no repository path is written and no code
+  or test command is executed.
+- Rejects duplicate/invalid JSON, oversized content and common credential
+  patterns; treats source content as untrusted data.
+- Performs syntax-only validation for Python, JSON and TOML. All candidates
+  remain untrusted and require human review and manual testing.

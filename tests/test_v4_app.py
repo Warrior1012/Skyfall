@@ -45,6 +45,7 @@ def test_default_skill_system_is_frozen_and_has_creator_desktop_and_deck_binding
     assert "desktop_click_control" in system.registry.names()
     assert "desktop_set_edit_text" in system.registry.names()
     assert "research_synthesize_sources" in system.registry.names()
+    assert "coding_propose_edit" in system.registry.names()
     assert "workspace_import_file" in system.registry.names()
     assert "research_fetch_url" in system.registry.names()
     assert set(system.registry.names()) == {

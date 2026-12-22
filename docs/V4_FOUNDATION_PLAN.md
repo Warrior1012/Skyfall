@@ -1,7 +1,7 @@
 # Skyfall V4 foundation plan and implementation status
 
 **Branch:** v4-foundation  
-**Status:** experimental implementation through M16; not a release and not merged into main.
+**Status:** experimental implementation through M17; not a release and not merged into main.
 
 ## Product and safety invariants
 
@@ -37,6 +37,7 @@
 | M14 | Complete; Windows CI passed | Local-only two-source synthesis draft with strict JSON, verbatim quote validation, source hashes and mandatory human-review warning |
 | M15 | Implemented; CI pending revalidation | Exact UIA Edit text entry with fresh-snapshot matching, password-field rejection, typed L3 approval and in-memory read-back verification |
 | M16 | Implemented; CI pending | Optional one-shot local voice task dictation with explicit microphone opt-in and confidence gating; all action approvals remain typed |
+| M17 | Implemented; CI pending | Local-only code edit proposal builder for explicitly imported text/code files; emits candidate and unified diff to workspace only, without editing originals or running code |
 
 ## Windows CI evidence
 
@@ -59,7 +60,7 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 1. **Desktop breadth:** V4 supports UIA inspect, exact-control click and exact UIA Edit text entry. Keyboard shortcuts, app launching, browser navigation and richer cross-app Observe–Act–Verify workflows remain deferred.
 2. **Voice:** M16 adds optional one-shot local push-to-talk task dictation to V4. It requires typed microphone opt-in and confidence-gates the transcript. It cannot approve or execute anything. Wake-word/hands-free sessions and V4 TTS remain deferred.
 3. **Research:** M13 fetches one provided/proposed public HTTPS URL per node. M14 can pass exactly two captured sources to local Ollama for a draft synthesis; every finding must include an exact quote from its named source. Exact quote matching does not prove entailment, so all findings require human review. Search-engine discovery, crawling and automatic source collection remain unimplemented.
-4. **Coding agent:** intentionally deferred until workspace isolation, repository allowlisting, credential protection, diff approval and test execution boundaries are implemented and reviewed.
+4. **Coding agent:** M17 adds a review-only local code edit proposal for one imported file. It does not apply changes to a repository or run tests/commands. Full repository indexing, multi-file planning, patch application, automated test execution and rollback are still deferred until isolation and review gates are implemented.
 5. **Physical acceptance:** hosted CI does not validate the user's actual desktop, foreground window, microphone, SAPI voice, Edge profile, FFmpeg/Blender installation or hardware resource behavior.
 
 ## Next sequence
@@ -67,6 +68,6 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 - Validate M13 on Windows CI and review SSRF, parsing and artifact tests.
 - Continue desktop action contracts one at a time; no arbitrary keyboard or shell actions. M15 text entry and M16 microphone capture still need live Windows acceptance.
 - M14 adds a user-planned local-only synthesis step after two fetch nodes; keep quote verification strict and require human review.
-- Build the isolated coding agent last, using a dedicated workspace/worktree and human-reviewed diffs. Do not let it modify Skyfall's own orchestrator by default.
+- Extend the coding workbench only after review of the single-file proposal flow: add isolated multi-file worktrees, explicit diff approval, bounded test runners and rollback. Never let the agent modify Skyfall's own orchestrator by default.
 
 The branch remains experimental throughout. No milestone authorizes merging into main without a separate review and explicit user decision.

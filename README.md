@@ -741,7 +741,7 @@ strict Ollama plan proposals, typed policy approvals, sequential execution,
 task-scoped artifacts, startup recovery inspection, V3 creator adapters,
 editable offline PowerPoint output, limited UIA inspect/exact-click/exact-Edit-text actions,
 explicit local file import, opt-in FTS5 notes, bounded public HTTPS source
-capture and local quote-grounded two-source research synthesis.
+capture, local quote-grounded two-source research synthesis and a local review-only code edit proposal workbench.
 
 To try it from that branch:
 

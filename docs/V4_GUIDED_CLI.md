@@ -71,8 +71,20 @@ and passes the transcript through the normal proposal preview. Audio is held in
 memory and discarded. It does not execute commands or approve actions; RUN/YES/
 APPROVE still require typed console input.
 
-Still unfinished: wake-word/hands-free V4 voice sessions, V4 TTS, richer desktop
-Observe–Act–Verify workflows, search discovery and the isolated coding agent.
+Optional voice task dictation is available with :voice. It requires typing
+START VOICE, captures one utterance locally, rejects low/unknown confidence,
+and passes the transcript through the normal proposal preview. Audio is held in
+memory and discarded. It does not execute commands or approve actions; RUN/YES/
+APPROVE still require typed console input.
+
+coding_propose_edit accepts one explicitly imported text/code artifact and a
+bounded edit request. It returns a candidate file and unified diff inside the
+task workspace. It never edits the source or runs code. Review the diff and
+apply it manually only after your own checks.
+
+Still unfinished: wake-word/hands-free V4 voice sessions, V4 TTS, multi-file
+repository coding, patch application, automated test execution and richer
+cross-app Observe–Act–Verify workflows.
 Interactive Windows desktop acceptance, physical microphone/SAPI and text entry,
 real Edge rendering, Blender and FFmpeg acceptance must still be performed on
 the target laptop; hosted CI does not prove those surfaces. Voice dependencies

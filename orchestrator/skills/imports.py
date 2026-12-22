@@ -17,6 +17,7 @@ _ALLOWED_EXTENSIONS = frozenset({
     ".mp3", ".wav", ".m4a", ".flac", ".aac", ".ogg",
     ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif",
     ".pdf", ".docx", ".xlsx", ".pptx", ".txt", ".md", ".csv", ".json",
+    ".py", ".js", ".jsx", ".ts", ".tsx", ".css", ".html", ".yml", ".yaml", ".toml", ".sql",
 })
 _BLOCKED_PATH_PARTS = frozenset({
     "appdata", "windows", "system32", "program files", "program files (x86)",
