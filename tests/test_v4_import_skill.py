@@ -39,12 +39,12 @@ def test_workspace_import_streams_hashes_and_never_overwrites(tmp_path):
         tmp_path / "workspaces", "stream-test",
         quota_bytes=100_000, max_artifact_bytes=50_000, min_free_disk_bytes=0,
     )
-    artifact = workspace.import_file(source, "imports/source/sample.mp4")
+    artifact = workspace.import_file(source, "imports/source/source.mp4")
     assert artifact.size_bytes == source.stat().st_size
-    assert artifact.sha256 == workspace.describe("imports/source/sample.mp4").sha256
-    assert workspace.read_bytes("imports/source/sample.mp4") == source.read_bytes()
+    assert artifact.sha256 == workspace.describe("imports/source/source.mp4").sha256
+    assert workspace.read_bytes("imports/source/source.mp4") == source.read_bytes()
     with pytest.raises(WorkspaceError, match="already exists"):
-        workspace.import_file(source, "imports/source/sample.mp4")
+        workspace.import_file(source, "imports/source/source.mp4")
 
 
 def test_workspace_import_rejects_size_limit_before_copy(tmp_path):
@@ -93,7 +93,7 @@ def test_import_skill_creates_sensitive_artifact_and_is_explicit_l3(tmp_path):
     assert spec.outputs[0].sensitive is True
     context = _context(tmp_path)
     result = runtime.get("workspace_import_file").execute(context, {"source_path": str(source)})
-    assert result["artifact"] == "imports/import/clip.mp4"
+    assert result["artifact"] == "imports/import/source.mp4"
     assert result["size_bytes"] == source.stat().st_size
     assert runtime.get("workspace_import_file").verify(context, {"source_path": str(source)}, result)
 
@@ -157,5 +157,6 @@ def test_import_source_path_is_redacted_from_persisted_plan_history(tmp_path):
     store.create_plan(plan, plan_id="import-path-redaction", registry=registry)
     params = json.loads(store.list_nodes("import-path-redaction")[0]["params_json"])
     assert params["source_path"] == "[redacted]"
+    assert store.get_plan("import-path-redaction")["objective"] == "[redacted]"
 
 
