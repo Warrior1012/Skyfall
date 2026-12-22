@@ -327,6 +327,123 @@ class StateStore:
             ).fetchall()
         ))
 
+    def list_plans(self, statuses: tuple[str, ...] | list[str] | set[str] | None = None) -> tuple[dict, ...]:
+        """List plan metadata, optionally restricted to known lifecycle states."""
+        if statuses is None:
+            return self._read(lambda con: tuple(
+                dict(row) for row in con.execute(
+                    "SELECT * FROM v4_plans ORDER BY updated_at DESC, plan_id"
+                ).fetchall()
+            ))
+        selected = tuple(sorted(set(statuses)))
+        if not selected:
+            return ()
+        if any(status not in _PLAN_STATUSES for status in selected):
+            raise StateError("Unknown plan status filter.")
+        placeholders = ",".join("?" for _ in selected)
+        return self._read(lambda con: tuple(
+            dict(row) for row in con.execute(
+                f"SELECT * FROM v4_plans WHERE status IN ({placeholders}) "
+                "ORDER BY updated_at DESC, plan_id", selected
+            ).fetchall()
+        ))
+
+    def prepare_interrupted_plan_resume(
+        self,
+        plan_id: str,
+        *,
+        expected_plan_digest: str,
+        expected_registry_digest: str,
+        expected_nodes: Mapping[str, tuple[str, int, tuple[str, ...], bool, str]],
+    ) -> tuple[str, ...]:
+        """Atomically requeue only safe interrupted nodes and return plan to validated.
+
+        This method changes durable state only. It never executes skills. Caller
+        must invoke it only after an explicit user resume action. Executor will
+        verify persisted outputs/artifacts before starting subsequent nodes.
+        """
+        if not isinstance(expected_plan_digest, str) or len(expected_plan_digest) != 64:
+            raise StateError("Expected plan digest must be a SHA-256 digest.")
+        if not isinstance(expected_registry_digest, str) or len(expected_registry_digest) != 64:
+            raise StateError("Expected registry digest must be a SHA-256 digest.")
+        if not isinstance(expected_nodes, Mapping) or not expected_nodes:
+            raise StateError("Expected node contracts are required.")
+        now = utc_now()
+        safe_effects = {"none", "workspace_write"}
+        def prepare(con):
+            plan = con.execute("SELECT * FROM v4_plans WHERE plan_id=?", (plan_id,)).fetchone()
+            if plan is None:
+                raise StateError("Unknown plan.")
+            if plan["status"] != "interrupted":
+                raise StateError("Only an interrupted plan can be prepared for resume.")
+            if plan["plan_digest"] != expected_plan_digest:
+                raise StateError("Persisted plan digest changed; revalidate before resume.")
+            if plan["registry_digest"] != expected_registry_digest:
+                raise StateError("Registry digest changed; revalidate before resume.")
+            rows = con.execute(
+                "SELECT * FROM v4_plan_nodes WHERE plan_id=? ORDER BY ordinal", (plan_id,)
+            ).fetchall()
+            by_id = {row["node_id"]: row for row in rows}
+            if set(by_id) != set(expected_nodes):
+                raise StateError("Persisted node set differs from the validated plan.")
+            for node_id, contract in expected_nodes.items():
+                skill_name, skill_version, depends_on, idempotent, side_effect = contract
+                row = by_id.get(node_id)
+                if (row is None or row["skill_name"] != skill_name or
+                    row["skill_version"] != skill_version or
+                    bool(row["idempotent"]) is not idempotent or row["side_effect"] != side_effect):
+                    raise StateError(f"Persisted skill contract changed for node {node_id}.")
+                try:
+                    stored_dependencies = tuple(json.loads(row["depends_on_json"]))
+                except (TypeError, json.JSONDecodeError):
+                    raise StateError(f"Persisted dependencies are corrupt for node {node_id}.") from None
+                if stored_dependencies != tuple(depends_on):
+                    raise StateError(f"Persisted dependencies changed for node {node_id}.")
+                if row["state"] == "interrupted":
+                    if not row["idempotent"] or row["side_effect"] not in safe_effects:
+                        raise StateError(f"Node {node_id} is not safe for automatic requeue.")
+                elif row["state"] not in {"pending", "awaiting_approval", "completed"}:
+                    raise StateError(
+                        f"Node {node_id} is {row['state']}; reconcile or abandon before resume."
+                    )
+            # A node that already ran must never depend on an unfinished prerequisite.
+            for node_id, (_, _, dependencies, _, _) in expected_nodes.items():
+                current_state = by_id[node_id]["state"]
+                dependency_states = [by_id[dep]["state"] for dep in dependencies]
+                if current_state == "completed" and any(value != "completed" for value in dependency_states):
+                    raise StateError(f"Completed node {node_id} has an incomplete dependency.")
+                if current_state == "interrupted" and any(value not in {"completed", "interrupted"} for value in dependency_states):
+                    raise StateError(f"Interrupted node {node_id} has an unfinished dependency.")
+            requeued = []
+            for row in rows:
+                if row["state"] != "interrupted":
+                    continue
+                node_id = row["node_id"]
+                con.execute(
+                    """UPDATE v4_plan_nodes SET state='pending',error_code=NULL,started_at=NULL,
+                       finished_at=NULL,updated_at=? WHERE plan_id=? AND node_id=? AND state='interrupted'""",
+                    (now, plan_id, node_id),
+                )
+                con.execute(
+                    """INSERT INTO v4_state_events
+                       (plan_id,node_id,from_state,to_state,event_code,created_at)
+                       VALUES (?,?,'interrupted','pending','USER_CONFIRMED_SAFE_RESUME',?)""",
+                    (plan_id, node_id, now),
+                )
+                requeued.append(node_id)
+            con.execute(
+                "UPDATE v4_plans SET status='validated',updated_at=? WHERE plan_id=?",
+                (now, plan_id),
+            )
+            con.execute(
+                """INSERT INTO v4_state_events
+                   (plan_id,node_id,from_state,to_state,event_code,created_at)
+                   VALUES (?,NULL,'interrupted','validated','USER_CONFIRMED_SAFE_RESUME',?)""",
+                (plan_id, now),
+            )
+            return tuple(requeued)
+        return self._write(prepare)
+
     def set_plan_status(self, plan_id: str, new_status: str, *, event_code: str = "PLAN_STATE_CHANGED") -> None:
         if new_status not in _PLAN_STATUSES:
             raise StateError(f"Invalid plan status: {new_status!r}.")
@@ -472,12 +589,26 @@ class StateStore:
                     (row["plan_id"],row["node_id"],target,code,now),
                 )
                 counts[target] += 1
-            if rows:
-                for current_plan in sorted({row["plan_id"] for row in rows}):
+            # Also catch a crash after the last node completed but before
+            # the enclosing plan status was committed as completed.
+            query_plans = "SELECT plan_id FROM v4_plans WHERE status='running'"
+            plan_args: tuple = ()
+            if plan_id is not None:
+                query_plans += " AND plan_id=?"
+                plan_args = (plan_id,)
+            running_plans = [row["plan_id"] for row in con.execute(query_plans, plan_args).fetchall()]
+            for current_plan in running_plans:
+                con.execute(
+                    "UPDATE v4_plans SET status='interrupted',updated_at=? "
+                    "WHERE plan_id=? AND status='running'",
+                    (now,current_plan),
+                )
+                if not any(row["plan_id"] == current_plan for row in rows):
                     con.execute(
-                        "UPDATE v4_plans SET status='interrupted',updated_at=? "
-                        "WHERE plan_id=? AND status='running'",
-                        (now,current_plan),
+                        """INSERT INTO v4_state_events
+                           (plan_id,node_id,from_state,to_state,event_code,created_at)
+                           VALUES (?,NULL,'running','interrupted','E_RECOVERY_PLAN_FINALIZE_WINDOW',?)""",
+                        (current_plan, now),
                     )
         self._write(recover)
         return counts

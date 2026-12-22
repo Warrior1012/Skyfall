@@ -15,6 +15,7 @@ from .locking import InstanceAlreadyRunning, SingleInstanceLock
 from .policy import PolicyError, PolicyGate, PolicyDecision, PolicyReceipt, TaintLabel, TaintLedger
 from .executor import ExecutionError, ExecutionResult, Executor
 from .skills.base import CancellationToken, ExecutionCancelled, ExecutionContext, SkillBindingError, SkillRuntimeRegistry
+from .recovery import RecoveryError, RecoveryPlan, RecoveryScan, RecoveryManager, ResumePreparation
 
 __all__ = [
     "OutputSpec", "ParamRef", "ParamSpec", "Plan", "RiskLevel",
@@ -26,4 +27,5 @@ __all__ = [
     "PolicyError", "PolicyGate", "PolicyDecision", "PolicyReceipt", "TaintLabel", "TaintLedger",
     "ExecutionError", "ExecutionResult", "Executor", "CancellationToken",
     "ExecutionCancelled", "ExecutionContext", "SkillBindingError", "SkillRuntimeRegistry",
+    "RecoveryError", "RecoveryPlan", "RecoveryScan", "RecoveryManager", "ResumePreparation",
 ]
