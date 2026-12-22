@@ -409,6 +409,91 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     }
 
 
+
+def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None,
+                        automation_id: str = "", stop_check=None):
+    """Set text in one exact, non-password UIA Edit control; never sends keystrokes."""
+    wanted = (name or "").strip()
+    if not wanted or len(wanted) > 160:
+        raise DesktopAutomationError("Edit control name must contain 1–160 characters.")
+    if not isinstance(text, str) or not text or len(text) > 2000:
+        raise DesktopAutomationError("Text input must contain 1–2000 characters.")
+    if any(ord(char) < 32 and char not in "\n\t" for char in text):
+        raise DesktopAutomationError("Text input contains unsupported control characters.")
+    if automation_id and (not isinstance(automation_id, str) or len(automation_id) > 100):
+        raise DesktopAutomationError("Automation ID is invalid or too long.")
+
+    _stop(stop_check)
+    if window_target:
+        focus_target_window(window_target, safety_gate, stop_check=stop_check)
+    window, context = _context(safety_gate, target=window_target)
+    _assert_no_password_fields(window, stop_check=stop_check)
+    if not _window_is_foreground(window):
+        raise DesktopAutomationError("The selected application is not foregrounded; refusing text entry.")
+
+    matches = []
+    try:
+        for control in _iter_controls(
+            window, max_nodes=3000, timeout_seconds=3.0, stop_check=stop_check
+        ):
+            _stop(stop_check)
+            try:
+                info = control.element_info
+                record = _element_record(control)
+            except Exception:
+                continue
+            if (
+                record["name"].casefold() != wanted.casefold()
+                or record["control_type"].casefold() != "edit"
+                or not record["enabled"] or not record["visible"]
+                or (automation_id and record["automation_id"] != automation_id)
+            ):
+                continue
+            if _is_password_edit_control(control, info):
+                raise DesktopAutomationError("Password fields are never eligible for automated text entry.")
+            matches.append(control)
+    except DesktopAutomationError:
+        raise
+    except Exception as exc:
+        raise DesktopAutomationError(
+            f"UI Automation could not identify the requested edit control ({type(exc).__name__})."
+        ) from exc
+
+    if not matches:
+        raise DesktopAutomationError("No unique visible, enabled UIA Edit control matched the inspection snapshot.")
+    if len(matches) != 1:
+        raise DesktopAutomationError("More than one UIA Edit control matched; add its exact AutomationId and inspect again.")
+    selected = matches[0]
+    setter = getattr(selected, "set_edit_text", None)
+    getter = getattr(selected, "get_value", None)
+    if not callable(setter) or not callable(getter):
+        raise DesktopAutomationError("The selected control does not expose safe UIA set_edit_text/get_value methods.")
+
+    _stop(stop_check)
+    if not _window_is_foreground(window):
+        raise DesktopAutomationError("Foreground window changed before text entry; no value was written.")
+    _assert_foreground_window(context.get("hwnd"))
+    try:
+        setter(text)
+    except Exception as exc:
+        raise DesktopAutomationError(f"UIA text entry failed ({type(exc).__name__}).") from exc
+    _stop(stop_check)
+    try:
+        verified_value = getter()
+    except Exception as exc:
+        raise DesktopAutomationError(
+            f"UIA could not verify the text entry ({type(exc).__name__}); outcome may be unknown."
+        ) from exc
+    if verified_value != text:
+        raise DesktopAutomationError("UIA text entry was dispatched but exact value verification failed.")
+    return {
+        "verified": True,
+        "control_name": wanted,
+        "control_type": "Edit",
+        "summary": "The exact UIA Edit value was read back and matched in memory.",
+    }
+
+
 def _monitor_for_window(hwnd):
     """Resolve HWND monitor identity to DXcam's exact (device_idx, output_idx) pair."""
     import win32api

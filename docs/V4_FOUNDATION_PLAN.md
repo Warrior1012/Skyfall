@@ -35,6 +35,7 @@
 | M12 | Complete | Manual opt-in local FTS5 memory, off by default, no automatic capture or prompt injection |
 | M13 | Complete; Windows CI passed | One-URL public HTTPS research capture with pinned DNS/IP, TLS validation, no redirects and bounded sanitized text |
 | M14 | Implemented; CI pending | Local-only two-source synthesis draft with strict JSON, verbatim quote validation, source hashes and mandatory human-review warning |
+| M15 | Implemented; CI pending | Exact UIA Edit text entry with fresh-snapshot matching, password-field rejection, typed L3 approval and in-memory read-back verification |
 
 ## Windows CI evidence
 
@@ -54,7 +55,7 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 
 ## Important limitations still open
 
-1. **Desktop breadth:** only UIA inspect and exact-control click are wired in V4. Typed input, keyboard shortcuts, app launching, browser navigation and richer cross-app Observe–Act–Verify workflows are not yet exposed.
+1. **Desktop breadth:** V4 supports UIA inspect, exact-control click and exact UIA Edit text entry. Keyboard shortcuts, app launching, browser navigation and richer cross-app Observe–Act–Verify workflows remain deferred.
 2. **Voice:** V3 voice modules exist, but a voice front-end for V4 planning is not integrated. Voice is not an approval channel for L3.
 3. **Research:** M13 fetches one provided/proposed public HTTPS URL per node. M14 can pass exactly two captured sources to local Ollama for a draft synthesis; every finding must include an exact quote from its named source. Exact quote matching does not prove entailment, so all findings require human review. Search-engine discovery, crawling and automatic source collection remain unimplemented.
 4. **Coding agent:** intentionally deferred until workspace isolation, repository allowlisting, credential protection, diff approval and test execution boundaries are implemented and reviewed.
@@ -63,7 +64,7 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 ## Next sequence
 
 - Validate M13 on Windows CI and review SSRF, parsing and artifact tests.
-- Complete richer desktop action contracts one at a time (typed input before arbitrary keyboard actions), with live Windows acceptance.
+- Continue desktop action contracts one at a time; no arbitrary keyboard or shell actions. M15 text entry still needs live Windows acceptance.
 - M14 adds a user-planned local-only synthesis step after two fetch nodes; keep quote verification strict and require human review.
 - Build the isolated coding agent last, using a dedicated workspace/worktree and human-reviewed diffs. Do not let it modify Skyfall's own orchestrator by default.
 

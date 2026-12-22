@@ -87,3 +87,13 @@
   substring of the cited source. Reports include source URLs and text hashes.
 - Reports are explicitly drafts: quote matching does not prove entailment, so
   users must review every paraphrase. Outputs retain untrusted taint.
+
+
+### M15: exact UIA Edit text entry
+- Added a dedicated text-entry skill requiring a fresh inspection snapshot and
+  an exact visible, enabled UIA Edit control match.
+- Typed L3 approval is required; the value parameter is sensitive and never
+  appears in the skill result or durable parameter history.
+- Password fields and unknown password-status providers fail closed.
+- Uses UIA set_edit_text only; no keyboard, clipboard, coordinate or OCR fallback.
+- Reads the value back in memory for verification without returning the value.

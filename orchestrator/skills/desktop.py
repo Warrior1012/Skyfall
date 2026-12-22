@@ -53,6 +53,31 @@ def desktop_skill_specs() -> tuple[SkillSpec, ...]:
             idempotent=True, reads_untrusted=True, timeout_s=25,
         ),
         SkillSpec(
+            name="desktop_set_edit_text", version=1,
+            description=(
+                "Set text only in one uniquely identified visible enabled UIA Edit control "
+                "from a fresh desktop_inspect_window snapshot. Password fields are blocked."
+            ),
+            params=(
+                ParamSpec("target", ValueType.STRING, required=False, max_length=160, sensitive=True),
+                ParamSpec("control_name", ValueType.STRING, max_length=160, sensitive=True),
+                ParamSpec("automation_id", ValueType.STRING, required=False, max_length=100, sensitive=True),
+                ParamSpec("text", ValueType.STRING, max_length=2000, sensitive=True),
+                ParamSpec("snapshot", ValueType.JSON, sensitive=True),
+            ),
+            outputs=(
+                OutputSpec("verified", ValueType.BOOLEAN),
+                OutputSpec("summary", ValueType.STRING),
+            ),
+            base_risk=RiskLevel.L3_EXPLICIT,
+            side_effect=SideEffect.UI_INPUT,
+            idempotent=False,
+            reads_untrusted=True,
+            risk_policy_id="desktop.set-edit-text",
+            risk_policy_version=1,
+            timeout_s=35,
+        ),
+        SkillSpec(
             name="desktop_click_control", version=1,
             description="Click one visible enabled UIA control named in a fresh desktop_inspect_window snapshot. The snapshot must be a ParamRef.",
             params=(
@@ -203,6 +228,77 @@ def _verify_click(_context: ExecutionContext, _params: Mapping[str, Any], output
     )
 
 
+
+
+def _execute_set_text(safety_gate, context: ExecutionContext, params: Mapping[str, Any]):
+    target = params.get("target") or None
+    control_name = params["control_name"]
+    automation_id = params.get("automation_id", "")
+    text_value = params["text"]
+    snapshot = params["snapshot"]
+    if not isinstance(snapshot, Mapping):
+        raise DesktopSkillError("A prior desktop snapshot is required.")
+    if snapshot.get("target", "") != (target or ""):
+        raise DesktopSkillError("Snapshot target does not match the requested window.")
+    if not isinstance(text_value, str) or not text_value or len(text_value) > 2000:
+        raise DesktopSkillError("Text input must contain 1–2000 characters.")
+    if any(ord(char) < 32 and char not in "\n\t" for char in text_value):
+        raise DesktopSkillError("Text input contains unsupported control characters.")
+
+    def matches(item):
+        return (
+            isinstance(item, Mapping)
+            and item.get("name") == control_name
+            and item.get("control_type", "").casefold() == "edit"
+            and item.get("enabled") is True and item.get("visible") is True
+            and (not automation_id or item.get("automation_id") == automation_id)
+        )
+    prior = [item for item in snapshot.get("elements", []) if matches(item)]
+    if len(prior) != 1:
+        raise DesktopSkillError("Edit control is absent or ambiguous in the observed UIA snapshot.")
+
+    context.check_cancelled()
+    fresh = _make_snapshot(safety_gate, target, stop_check=context.check_cancelled)
+    for field in ("window_title_sha256", "process_name", "process_id", "fingerprint"):
+        if fresh.get(field) != snapshot.get(field):
+            raise DesktopSkillError("Desktop changed after inspection; inspect again before entering text.")
+    current = [item for item in fresh["elements"] if matches(item)]
+    if len(current) != 1:
+        raise DesktopSkillError("Edit control is no longer uniquely available; inspect again.")
+
+    confirmation = _receipt_confirmation(context)
+    if confirmation != "APPROVE":
+        raise DesktopSkillError("Typed L3 approval is required for desktop text entry.")
+    safety_gate.authorize_action(
+        "set_edit_text",
+        instruction=f"enter text into UIA Edit control {control_name}",
+        confirmation=confirmation,
+        target=control_name,
+        task_id=context.plan_id,
+    )
+    context.check_cancelled()
+    result = desktop_automation.set_edit_text_exact(
+        control_name, text_value, safety_gate,
+        window_target=target, automation_id=automation_id,
+        stop_check=context.check_cancelled,
+    )
+    context.check_cancelled()
+    if not isinstance(result, Mapping) or result.get("verified") is not True:
+        raise DesktopSkillError("Text entry was dispatched but exact UIA value verification failed.")
+    return {
+        "verified": True,
+        "summary": "The exact UIA Edit value was read back and matched in memory.",
+    }
+
+
+def _verify_set_text(_context: ExecutionContext, _params: Mapping[str, Any],
+                     outputs: Mapping[str, Any]) -> bool:
+    return (
+        isinstance(outputs, Mapping)
+        and outputs.get("verified") is True
+        and outputs.get("summary") == "The exact UIA Edit value was read back and matched in memory."
+    )
+
 def register_desktop_skills(runtime: SkillRuntimeRegistry, safety_gate) -> None:
     if not callable(getattr(safety_gate, "assert_capture_allowed", None)):
         raise DesktopSkillError("A privacy SafetyGate is required.")
@@ -216,6 +312,11 @@ def register_desktop_skills(runtime: SkillRuntimeRegistry, safety_gate) -> None:
         "desktop_click_control", 1,
         execute=lambda ctx, params: _execute_click(safety_gate, ctx, params),
         verify=_verify_click,
+    )
+    runtime.register(
+        "desktop_set_edit_text", 1,
+        execute=lambda ctx, params: _execute_set_text(safety_gate, ctx, params),
+        verify=_verify_set_text,
     )
 
 
