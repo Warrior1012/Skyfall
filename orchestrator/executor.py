@@ -146,11 +146,18 @@ class Executor:
             resolved[name] = value
         return resolved
 
-    def _validate_outputs(self, node_id, spec, raw_outputs, workspace) -> dict[str, Any]:
+    def _validate_outputs(
+        self, node_id, spec, raw_outputs, workspace, *, allow_missing_sensitive: bool = False,
+    ) -> dict[str, Any]:
         if not isinstance(raw_outputs, Mapping):
             raise ExecutionError("Skill execute() must return a mapping of declared outputs.")
         expected = {item.name: item for item in spec.outputs}
-        if set(raw_outputs) != set(expected):
+        actual = set(raw_outputs)
+        if allow_missing_sensitive:
+            allowed = {name for name, output in expected.items() if output.sensitive}
+            if actual - set(expected) or (set(expected) - actual) - allowed:
+                raise ExecutionError("Skill outputs do not match the registered output contract.")
+        elif actual != set(expected):
             raise ExecutionError("Skill outputs do not exactly match the registered output contract.")
         outputs = {}
         for name, value in raw_outputs.items():
@@ -190,7 +197,23 @@ class Executor:
                     outputs = json.loads(row["output_json"])
                 except (TypeError, json.JSONDecodeError):
                     raise ExecutionError("Persisted node outputs are corrupt; refusing resume.") from None
-                outputs = self._validate_outputs(node.node_id, spec, outputs, workspace)
+                expected_keys = {output.name for output in spec.outputs}
+                missing = expected_keys - set(outputs)
+                unexpected = set(outputs) - expected_keys
+                sensitive_missing = {
+                    output.name for output in spec.outputs if output.sensitive
+                } & missing
+                non_sensitive_missing = missing - sensitive_missing
+                if unexpected or non_sensitive_missing:
+                    raise ExecutionError("Completed node output set no longer matches its skill contract.")
+                if sensitive_missing and node.node_id in referenced:
+                    raise ExecutionError(
+                        "Sensitive dependency outputs were intentionally redacted from history; safe resume is unavailable."
+                    )
+                outputs = self._validate_outputs(
+                    node.node_id, spec, outputs, workspace,
+                    allow_missing_sensitive=bool(sensitive_missing),
+                )
                 outputs_by_node[node.node_id] = outputs
             elif spec.outputs and node.node_id in referenced:
                 raise ExecutionError(
@@ -377,8 +400,13 @@ class Executor:
                             node_id=node.node_id,
                         )
                 self.policy_gate.record_node_outputs(node)
+                durable_outputs = {
+                    output_spec.name: outputs[output_spec.name]
+                    for output_spec in spec.outputs
+                    if not output_spec.sensitive
+                }
                 self.state_store.transition_node(
-                    plan_id, node.node_id, "completed", output=outputs,
+                    plan_id, node.node_id, "completed", output=durable_outputs,
                 )
                 outputs_by_node[node.node_id] = outputs
                 completed.append(node.node_id)
