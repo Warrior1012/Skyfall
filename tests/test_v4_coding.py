@@ -167,7 +167,7 @@ def test_two_file_bundle_proposal_creates_review_only_candidates_and_combined_di
          "instruction": "Update the helper and its caller together"},
         local_generator,
     )
-    assert calls[0][1]["max_tokens"] == 8192
+    assert calls[0][1]["max_tokens"] == 2048
     assert calls[0][1]["task_id"] == "code-task"
     assert context.workspace.read_bytes(path_a) == original_a.encode("utf-8")
     assert context.workspace.read_bytes(path_b) == original_b.encode("utf-8")

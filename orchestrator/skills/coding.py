@@ -312,7 +312,7 @@ def _verify_proposal(context: ExecutionContext, _params: Mapping[str, Any],
 
 
 
-MAX_BUNDLE_PROMPT_BYTES = 96 * 1024
+MAX_BUNDLE_PROMPT_BYTES = 60 * 1024
 MAX_BUNDLE_OUTPUT_BYTES = 128 * 1024
 MAX_BUNDLE_DIFF_BYTES = 128 * 1024
 
@@ -415,7 +415,7 @@ def _execute_bundle_proposal(
         prompt,
         task_id=context.plan_id,
         stop_check=context.check_cancelled,
-        max_tokens=8192,
+        max_tokens=2048,
     )
     context.check_cancelled()
     updated = _validate_bundle_candidate(raw, sources)
