@@ -535,17 +535,15 @@ def _markdown_capture(url: str, title: str, body: str) -> bytes:
 def research_skill_specs() -> tuple[SkillSpec, ...]:
     return (
         SkillSpec(
-            name="research_search_web",
+            name="research_fetch_url",
             version=1,
             description=(
-                "Search the public web through DuckDuckGo HTML Search for up to five "
-                "candidate HTTPS sources. The query is sent to DuckDuckGo; no cookies, "
-                "account or browser profile are used. Results are untrusted discovery leads."
+                "Capture one public HTTPS HTML or text source as a bounded, "
+                "locally stored research artifact. No redirects or private hosts."
             ),
-            params=(ParamSpec("query", ValueType.STRING, max_length=MAX_SEARCH_QUERY_CHARS, sensitive=True),),
+            params=(ParamSpec("url", ValueType.STRING, max_length=MAX_URL_CHARS, sensitive=True),),
             outputs=(
-                OutputSpec("artifact", ValueType.ARTIFACT, taint_from_params=("query",)),
-                OutputSpec("result_count", ValueType.INTEGER, taint_from_params=("query",)),
+                OutputSpec("artifact", ValueType.ARTIFACT, taint_from_params=("url",)),
                 OutputSpec("summary", ValueType.STRING),
             ),
             base_risk=RiskLevel.L2_CONFIRM,
@@ -557,15 +555,17 @@ def research_skill_specs() -> tuple[SkillSpec, ...]:
             timeout_s=30,
         ),
         SkillSpec(
-            name="research_fetch_url",
+            name="research_search_web",
             version=1,
             description=(
-                "Capture one public HTTPS HTML or text source as a bounded, "
-                "locally stored research artifact. No redirects or private hosts."
+                "Search the public web through DuckDuckGo HTML Search for up to five "
+                "candidate HTTPS sources. The query is sent to DuckDuckGo; no cookies, "
+                "account or browser profile are used. Results are untrusted discovery leads."
             ),
-            params=(ParamSpec("url", ValueType.STRING, max_length=MAX_URL_CHARS, sensitive=True),),
+            params=(ParamSpec("query", ValueType.STRING, max_length=MAX_SEARCH_QUERY_CHARS, sensitive=True),),
             outputs=(
-                OutputSpec("artifact", ValueType.ARTIFACT, taint_from_params=("url",)),
+                OutputSpec("artifact", ValueType.ARTIFACT, taint_from_params=("query",)),
+                OutputSpec("result_count", ValueType.INTEGER, taint_from_params=("query",)),
                 OutputSpec("summary", ValueType.STRING),
             ),
             base_risk=RiskLevel.L2_CONFIRM,
