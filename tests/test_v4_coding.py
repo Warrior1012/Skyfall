@@ -8,8 +8,11 @@ from orchestrator.skills.base import CancellationToken, ExecutionContext
 from orchestrator.skills.coding import (
     CodingSkillError,
     _execute_proposal,
+    _execute_bundle_proposal,
     _validate_candidate,
+    _validate_bundle_candidate,
     _verify_proposal,
+    _verify_bundle_proposal,
     coding_skill_specs,
 )
 from orchestrator.skills.imports import _ALLOWED_EXTENSIONS
@@ -139,3 +142,115 @@ def test_code_proposal_contract_is_workspace_only_and_marks_content_untrusted():
     assert spec.reads_untrusted is True
     assert spec.params[0].value_type == ValueType.ARTIFACT
     assert spec.outputs[0].taint_from_params == ("source",)
+
+
+
+def test_two_file_bundle_proposal_creates_review_only_candidates_and_combined_diff(tmp_path):
+    context = _context(tmp_path)
+    original_a = "def add(a, b):\n    return a + b\n"
+    original_b = "from service import add\n\nresult = add(2, 3)\n"
+    updated_a = "def add(a, b):\n    return a + b + 1\n"
+    updated_b = "from service import add\n\nresult = add(2, 3)\nprint(result)\n"
+    path_a = _source(context, original_a, "imports/one/source.py")
+    path_b = _source(context, original_b, "imports/two/source.py")
+    calls = []
+
+    def local_generator(prompt, **kwargs):
+        calls.append((prompt, kwargs))
+        assert "UNTRUSTED SOURCE FILES" in prompt
+        assert '"id":"a"' in prompt and '"id":"b"' in prompt
+        return json.dumps({"files": {"a": updated_a, "b": updated_b}})
+
+    output = _execute_bundle_proposal(
+        context,
+        {"source_a": path_a, "source_b": path_b,
+         "instruction": "Update the helper and its caller together"},
+        local_generator,
+    )
+    assert calls[0][1]["max_tokens"] == 8192
+    assert calls[0][1]["task_id"] == "code-task"
+    assert context.workspace.read_bytes(path_a) == original_a.encode("utf-8")
+    assert context.workspace.read_bytes(path_b) == original_b.encode("utf-8")
+    assert context.workspace.read_bytes(output["candidate_a"]).decode("utf-8") == updated_a
+    assert context.workspace.read_bytes(output["candidate_b"]).decode("utf-8") == updated_b
+    diff = context.workspace.read_bytes(output["diff"]).decode("utf-8")
+    assert "--- a/source_a.py" in diff and "+++ b/candidate_a.py" in diff
+    assert "--- a/source_b.py" in diff and "+++ b/candidate_b.py" in diff
+    assert diff.count("@@ ") >= 2
+    assert len(output["source_sha256_a"]) == 64
+    assert len(output["source_sha256_b"]) == 64
+    assert len(output["candidate_sha256_a"]) == 64
+    assert len(output["candidate_sha256_b"]) == 64
+    assert "No original file was modified" in output["summary"]
+    assert _verify_bundle_proposal(
+        context,
+        {"source_a": path_a, "source_b": path_b},
+        output,
+    )
+
+
+def test_two_file_bundle_rejects_same_source_and_non_import_sources_before_model_call(tmp_path):
+    context = _context(tmp_path)
+    path_a = _source(context, "print('a')\n", "imports/one/source.py")
+    calls = []
+    with pytest.raises(CodingSkillError, match="two different imported artifacts"):
+        _execute_bundle_proposal(
+            context,
+            {"source_a": path_a, "source_b": path_a,
+             "instruction": "Make a coordinated change to both files"},
+            lambda *_a, **_k: calls.append("called") or "{}",
+        )
+    outside = context.workspace.write_bytes("research/source.py", b"print('b')\n")
+    with pytest.raises(CodingSkillError, match="explicitly imported"):
+        _execute_bundle_proposal(
+            context,
+            {"source_a": path_a, "source_b": outside.relative_path,
+             "instruction": "Make a coordinated change to both files"},
+            lambda *_a, **_k: calls.append("called") or "{}",
+        )
+    assert calls == []
+
+
+def test_two_file_bundle_rejects_partial_or_extra_model_outputs():
+    sources = {
+        "a": ("imports/a/source.py", "print('a')\n", b"print('a')\n"),
+        "b": ("imports/b/source.py", "print('b')\n", b"print('b')\n"),
+    }
+    with pytest.raises(CodingSkillError, match="exactly one candidate"):
+        _validate_bundle_candidate(
+            json.dumps({"files": {"a": "print('changed')\n"}}), sources,
+        )
+    with pytest.raises(CodingSkillError, match="exactly one candidate"):
+        _validate_bundle_candidate(
+            json.dumps({"files": {"a": "print('changed')\n", "b": "print('changed')\n", "c": "bad"}}),
+            sources,
+        )
+
+
+def test_two_file_bundle_rejects_duplicate_artifact_and_credential_content(tmp_path):
+    context = _context(tmp_path)
+    path_a = _source(context, "print('safe')\n", "imports/one/source.py")
+    path_b = _source(
+        context,
+        'TOKEN = "ghp_1234567890123456789012345678901234567890"\n',
+        "imports/two/source.py",
+    )
+    calls = []
+    with pytest.raises(CodingSkillError, match="credential material"):
+        _execute_bundle_proposal(
+            context,
+            {"source_a": path_a, "source_b": path_b,
+             "instruction": "Make a coordinated change to both files"},
+            lambda *_a, **_k: calls.append("called") or "{}",
+        )
+    assert calls == []
+
+
+def test_two_file_bundle_skill_contract_is_local_untrusted_and_workspace_only():
+    spec = next(item for item in coding_skill_specs() if item.name == "coding_propose_bundle")
+    assert spec.base_risk == RiskLevel.L2_CONFIRM
+    assert spec.side_effect == SideEffect.WORKSPACE_WRITE
+    assert spec.uses_network is False
+    assert spec.reads_untrusted is True
+    assert {param.name for param in spec.params} == {"source_a", "source_b", "instruction"}
+    assert {output.name for output in spec.outputs} >= {"candidate_a", "candidate_b", "diff"}
