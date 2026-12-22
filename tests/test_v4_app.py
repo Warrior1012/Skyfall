@@ -4,6 +4,7 @@ import json
 from config import AppConfig
 from orchestrator.app import build_skill_system, build_v4_session
 from orchestrator.contracts import RiskLevel
+from safety import SafetyGate
 from orchestrator.skills.base import CancellationToken
 
 
@@ -28,14 +29,20 @@ def _deck_response(objective):
     })
 
 
-def test_default_skill_system_is_frozen_and_has_creator_and_deck_bindings():
-    system = build_skill_system()
+def test_default_skill_system_is_frozen_and_has_creator_desktop_and_deck_bindings():
+    class EmptyBlocklistDB:
+        @staticmethod
+        def get_blocklist():
+            return ()
+    system = build_skill_system(SafetyGate(EmptyBlocklistDB(), "PRIVATE"))
     assert system.registry.frozen
     assert system.runtime.frozen
     assert "creator_video_trim" in system.registry.names()
     assert "creator_blender_character" in system.registry.names()
     assert "creator_html_page" in system.registry.names()
     assert "presentation_create" in system.registry.names()
+    assert "desktop_inspect_window" in system.registry.names()
+    assert "desktop_click_control" in system.registry.names()
     assert set(system.registry.names()) == {
         system.runtime.get(name).name for name in system.registry.names()
     }
