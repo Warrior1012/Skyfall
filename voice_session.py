@@ -38,23 +38,49 @@ class StopWatcher:
         self._idle = threading.Event()
         self._idle.set()
         self._thread = None
+        self._state_lock = threading.Lock()
 
     def start(self):
-        self._thread = threading.Thread(target=self._run, name="skyfall-stop-watch", daemon=True)
-        self._thread.start()
+        with self._state_lock:
+            if self._thread is not None:
+                raise RuntimeError("StopWatcher instances cannot be started more than once.")
+            self._thread = threading.Thread(target=self._run, name="skyfall-stop-watch", daemon=True)
+            self._thread.start()
         return self
 
     def stop(self):
-        self._halt.set()
-        if self._thread is not None:
-            self._thread.join(timeout=6.0)
+        with self._state_lock:
+            self._halt.set()
+            self._paused.clear()
+            thread = self._thread
+        if thread is None or thread is threading.current_thread():
+            return True
+        thread.join(timeout=10.0)
+        if thread.is_alive():
+            # Do not let the caller begin another task with a microphone watcher still alive.
+            self.stop_controller.request_stop()
+            raise VoiceInputError(
+                "The voice stop watcher did not terminate safely. The current session must stop."
+            )
+        return True
 
     def pause(self):
-        self._paused.set()
-        self._idle.wait(timeout=6.0)
+        with self._state_lock:
+            thread = self._thread
+            if thread is None or not thread.is_alive():
+                return
+            self._paused.set()
+            already_idle = self._idle.is_set()
+        if not already_idle and not self._idle.wait(timeout=10.0):
+            self.stop()
+            raise VoiceInputError(
+                "The voice stop watcher did not release the microphone safely."
+            )
 
     def resume(self):
-        self._paused.clear()
+        with self._state_lock:
+            if not self._halt.is_set():
+                self._paused.clear()
 
     def _check(self):
         if self._halt.is_set() or self._paused.is_set():
@@ -63,12 +89,21 @@ class StopWatcher:
 
     def _run(self):
         failures = 0
-        while not self._halt.is_set():
-            if self._paused.is_set():
-                time.sleep(0.05)
+        while True:
+            # The state lock closes the pause-vs-start race: once pause() sets the
+            # flag under this lock, this worker cannot begin another microphone read.
+            with self._state_lock:
+                if self._halt.is_set():
+                    break
+                if self._paused.is_set():
+                    should_wait = True
+                else:
+                    self._idle.clear()
+                    self._interrupted = False
+                    should_wait = False
+            if should_wait:
+                self._halt.wait(0.05)
                 continue
-            self._idle.clear()
-            self._interrupted = False
             try:
                 transcript = self.listen(
                     stop_check=self._check, max_seconds=4.0, silence_seconds=0.5,
@@ -90,7 +125,8 @@ class StopWatcher:
                 self.error = f"{type(exc).__name__}: {exc}"
                 return
             finally:
-                self._idle.set()
+                with self._state_lock:
+                    self._idle.set()
             if transcript.confidence >= self.min_confidence and is_stop_phrase(transcript.text):
                 self.fired = True
                 self.stop_controller.request_stop()

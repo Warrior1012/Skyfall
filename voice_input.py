@@ -29,6 +29,9 @@ class Transcript:
 
 _MODEL_CACHE = {}
 _MODEL_LOCK = threading.Lock()
+# The physical microphone and stateful local inference models are single-owner resources.
+_MICROPHONE_LOCK = threading.Lock()
+_INFERENCE_LOCK = threading.RLock()
 
 
 def _cached(key, factory):
@@ -47,7 +50,7 @@ def _whisper_runtime():
     return device, ("float16" if device == "cuda" else "int8")
 
 
-def record_utterance(
+def _record_utterance_unlocked(
     *,
     stop_check=None,
     sample_rate: int = 16000,
@@ -117,7 +120,8 @@ def record_utterance(
                     raise VoiceInputError("Microphone reported an audio stream error.")
                 tensor = torch.from_numpy(payload)
                 try:
-                    event = vad(tensor)
+                    with _INFERENCE_LOCK:
+                        event = vad(tensor)
                 except Exception as exc:
                     raise VoiceInputError(
                         f"Silero VAD failed while processing microphone audio ({type(exc).__name__})."
@@ -143,6 +147,27 @@ def record_utterance(
     return audio
 
 
+def record_utterance(
+    *,
+    stop_check=None,
+    sample_rate: int = 16000,
+    max_seconds: float = 15.0,
+    silence_seconds: float = 1.0,
+):
+    """Acquire exclusive microphone ownership for a single recording."""
+    if not _MICROPHONE_LOCK.acquire(timeout=10.0):
+        raise VoiceInputError("The microphone is already in use by another Skyfall voice task.")
+    try:
+        return _record_utterance_unlocked(
+            stop_check=stop_check,
+            sample_rate=sample_rate,
+            max_seconds=max_seconds,
+            silence_seconds=silence_seconds,
+        )
+    finally:
+        _MICROPHONE_LOCK.release()
+
+
 def transcribe_detailed(audio, *, model_name: str | None = None, language: str | None = None) -> Transcript:
     """Transcribe in-memory float32 audio locally and report a confidence score."""
     if audio is None:
@@ -162,28 +187,29 @@ def transcribe_detailed(audio, *, model_name: str | None = None, language: str |
     device, compute = _whisper_runtime()
     language = language or (os.getenv("SKYFALL_VOICE_LANGUAGE") or "").strip() or None
     try:
-        model = _cached(
-            ("whisper", id(WhisperModel), selected_model, device, compute),
-            lambda: WhisperModel(selected_model, device=device, compute_type=compute),
-        )
-        segments, info = model.transcribe(
-            samples,
-            language=language,
-            beam_size=1,
-            vad_filter=False,
-            condition_on_previous_text=False,
-        )
-        pieces, logprobs = [], []
-        for segment in segments:
-            text = segment.text.strip()
-            if not text:
-                continue
-            pieces.append(text)
-            logprob = getattr(segment, "avg_logprob", None)
-            no_speech = getattr(segment, "no_speech_prob", 0.0) or 0.0
-            if isinstance(logprob, (int, float)):
-                # A segment the model thinks is probably silence is heavily down-weighted.
-                logprobs.append(float(logprob) - 2.0 * float(no_speech))
+        with _INFERENCE_LOCK:
+            model = _cached(
+                ("whisper", id(WhisperModel), selected_model, device, compute),
+                lambda: WhisperModel(selected_model, device=device, compute_type=compute),
+            )
+            segments, info = model.transcribe(
+                samples,
+                language=language,
+                beam_size=1,
+                vad_filter=False,
+                condition_on_previous_text=False,
+            )
+            pieces, logprobs = [], []
+            for segment in segments:
+                text = segment.text.strip()
+                if not text:
+                    continue
+                pieces.append(text)
+                logprob = getattr(segment, "avg_logprob", None)
+                no_speech = getattr(segment, "no_speech_prob", 0.0) or 0.0
+                if isinstance(logprob, (int, float)):
+                    # A segment the model thinks is probably silence is heavily down-weighted.
+                    logprobs.append(float(logprob) - 2.0 * float(no_speech))
     except Exception as exc:
         raise VoiceInputError(
             f"Local speech transcription failed ({type(exc).__name__}). "

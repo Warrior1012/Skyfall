@@ -454,3 +454,30 @@ def test_stop_on_the_owning_thread_purges_immediately():
     backend = SlowBackend()
     Speaker(backend).stop()
     assert backend.purge_threads == [threading.get_ident()]
+
+
+def test_watcher_pause_prevents_a_new_capture_until_resumed():
+    calls = []
+    watcher = StopWatcher(FakeStop(), None, listen=_blocking_listen(calls)).start()
+    time.sleep(0.05)
+    watcher.pause()
+    paused_count = len(calls)
+    time.sleep(0.12)
+    assert len(calls) == paused_count
+    watcher.resume()
+    time.sleep(0.12)
+    assert len(calls) > paused_count
+    watcher.stop()
+    assert watcher._thread is not None and not watcher._thread.is_alive()
+
+
+def test_watcher_stop_verifies_the_worker_has_exited():
+    watcher = StopWatcher(FakeStop(), None, listen=_blocking_listen([])).start()
+    time.sleep(0.05)
+    assert watcher.stop() is True
+    assert not watcher._thread.is_alive()
+
+
+def test_voice_models_use_a_shared_inference_lock():
+    assert voice_input._INFERENCE_LOCK is not voice_input._MODEL_LOCK
+    assert voice_input._MICROPHONE_LOCK is not voice_input._MODEL_LOCK
