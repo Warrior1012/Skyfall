@@ -284,7 +284,16 @@ class StateStore:
         if not nodes:
             raise StateError("Validated plan has no nodes.")
         now = utc_now()
-        objective = plan.objective if persist_history else "[redacted]"
+        has_sensitive_params = any(
+            param.sensitive and param.name in node.params
+            for node in nodes
+            for param in registry.get(node.skill_name).params
+        )
+        objective = (
+            plan.objective
+            if persist_history and not has_sensitive_params
+            else "[redacted]"
+        )
 
         def insert(con):
             con.execute(
