@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from importlib.util import find_spec
 
 from config import DATA_DIR
 from llm_provider import ProviderError
@@ -88,6 +89,58 @@ def _approval_handler(session, token: CancellationToken):
     return approve
 
 
+
+class VoiceCommandError(RuntimeError):
+    """A one-shot local voice transcription could not safely become a task."""
+
+
+def _capture_voice_objective(*, confirmed: bool, listen=None, preflight=None):
+    """Capture one explicitly opted-in utterance; never handles approvals or actions."""
+    if confirmed is not True:
+        return None
+    if preflight is None:
+        required = ("sounddevice", "torch", "silero_vad", "faster_whisper")
+        missing = []
+        for name in required:
+            try:
+                available = find_spec(name) is not None
+            except (ImportError, ValueError):
+                available = False
+            if not available:
+                missing.append(name)
+        if missing:
+            raise VoiceCommandError(
+                "Optional voice packages are missing: " + ", ".join(missing)
+                + ". Install them with: python -m pip install -r requirements-voice.txt"
+            )
+    else:
+        preflight()
+    if listen is None:
+        try:
+            from voice_input import listen_detailed
+        except Exception as exc:
+            raise VoiceCommandError(
+                "Local voice input could not be loaded. Install requirements-voice.txt."
+            ) from exc
+        listen = listen_detailed
+    try:
+        transcript = listen(max_seconds=15.0, silence_seconds=1.0)
+    except Exception as exc:
+        message = str(exc)
+        if "missing" in message.casefold() or "install" in message.casefold():
+            raise VoiceCommandError(message) from None
+        raise VoiceCommandError(f"One-shot voice capture failed ({type(exc).__name__}).") from None
+    text_value = getattr(transcript, "text", None)
+    confidence = getattr(transcript, "confidence", None)
+    if not isinstance(text_value, str) or not text_value.strip():
+        raise VoiceCommandError("No usable words were transcribed; no task was created.")
+    text_value = " ".join(text_value.split())
+    if len(text_value) > 500:
+        raise VoiceCommandError("Voice transcript exceeds the 500-character task limit; no task was created.")
+    if type(confidence) not in (int, float) or not 0.45 <= float(confidence) <= 1.0:
+        raise VoiceCommandError("Speech confidence is too low or unavailable; transcript discarded. Type the task instead.")
+    return text_value, float(confidence)
+
 def _handle_memory_command(memory, line: str) -> bool:
     """Handle explicit local-memory commands without involving the planner."""
     if not line.startswith(":"):
@@ -98,7 +151,7 @@ def _handle_memory_command(memory, line: str) -> bool:
         return False
 
     if command == ":help":
-        print("Memory commands: :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
+        print("Commands: :voice (one-shot local task dictation), :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
         return True
     if memory is None:
         print("Local memory is unavailable on this SQLite build; no notes were stored.")
@@ -194,6 +247,24 @@ def main() -> int:
                     return 0
                 if not objective:
                     continue
+                if objective.casefold() == ":voice":
+                    print("\nVoice mode records one utterance locally. Audio is discarded after transcription.")
+                    print("Do not dictate passwords, OTPs, payment details or other secrets.")
+                    try:
+                        consent = input("Type START VOICE to open the microphone once > ").strip()
+                        captured = _capture_voice_objective(confirmed=(consent == "START VOICE"))
+                        if captured is None:
+                            print("Voice capture cancelled; microphone was not opened.")
+                            continue
+                        objective, confidence = captured
+                        print(f"Transcript ({confidence:.2f} confidence): {objective}")
+                        print("This transcript is only a task proposal. RUN and every approval still require typing.")
+                    except (VoiceCommandError, KeyboardInterrupt, EOFError) as exc:
+                        if isinstance(exc, (KeyboardInterrupt, EOFError)):
+                            print("Voice capture cancelled.")
+                        else:
+                            print(f"Voice task not created: {exc}")
+                        continue
                 if _handle_memory_command(memory, objective):
                     continue
 
