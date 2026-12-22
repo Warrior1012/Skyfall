@@ -139,3 +139,23 @@ def test_cancelled_import_does_not_copy(tmp_path):
     with pytest.raises(Exception):
         runtime.get("workspace_import_file").execute(context, {"source_path": str(source)})
     assert context.workspace.list_artifacts() == ()
+
+
+def test_import_source_path_is_redacted_from_persisted_plan_history(tmp_path):
+    source_path = str((tmp_path / "user" / "Downloads" / "clip.mp4").resolve())
+    raw = json.dumps({
+        "version": 1,
+        "objective": "Import a local clip",
+        "nodes": [{"id": "import", "skill": "workspace_import_file",
+                   "params": {"source_path": source_path}}],
+    })
+    registry = SkillRegistry(import_skill_specs())
+    registry.freeze()
+    from orchestrator.state import StateStore
+    plan = validate_plan_json(raw, registry)
+    store = StateStore(tmp_path / "state.db", save_history=True)
+    store.create_plan(plan, plan_id="import-path-redaction", registry=registry)
+    params = json.loads(store.list_nodes("import-path-redaction")[0]["params_json"])
+    assert params["source_path"] == "[redacted]"
+
+
