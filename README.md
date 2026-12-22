@@ -755,7 +755,7 @@ is no cloud fallback. Review each proposal, type RUN, and provide typed
 approval for L2/L3 operations. Each research fetch node captures one HTTPS URL. A separate planned synthesis
 node can send two captured sources to local Ollama and produce a quote-grounded
 draft that still requires human review. The code proposal skills take one or two
-explicitly imported files and write candidate/diff artifacts only to the task workspace. Search discovery uses one fixed DuckDuckGo endpoint; there is no automatic result fetching, multi-query search or crawling. Local memory is disabled by default and stores only notes the user
+explicitly imported files and write candidate/diff artifacts only to the task workspace. After execution, the guided CLI prints registered artifact paths that it verifies are confined to the task workspace. Search discovery uses one fixed DuckDuckGo endpoint; there is no automatic result fetching, multi-query search or crawling. Local memory is disabled by default and stores only notes the user
 explicitly saves.
 
 This is **not yet a V4 release** and is not merged into main. Wake-word/hands-free
