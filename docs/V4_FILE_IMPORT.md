@@ -9,8 +9,11 @@ The import implementation accepts absolute local paths only; rejects UNC/device
 paths, symlinks/reparse points, executable formats and protected system or
 credential-like locations; enforces per-file and task quotas; streams in bounded
 chunks while hashing; verifies the source did not change; fsyncs a temporary
-file; and atomically links a new artifact without overwriting an existing one.
+file; stores it under a neutral generated filename; and atomically links a new artifact without overwriting an existing one.
 
 A downstream V3 creator skill can consume the imported `artifact` using
 `ParamRef`, for example import → video trim. Imported media is untrusted and
 sensitive. It is not inserted into the LLM prompt.
+
+
+Sensitive source paths and their task objective are redacted from durable history even when general task history is enabled. The original filename is not copied into artifact metadata.
