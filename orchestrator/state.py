@@ -297,7 +297,14 @@ class StateStore:
             )
             for ordinal, node in enumerate(nodes):
                 spec = registry.get(node.skill_name)
-                params_json = _json_dump(node.params) if persist_history else "[redacted]"
+                if persist_history:
+                    safe_params = dict(node.params)
+                    for param_spec in spec.params:
+                        if param_spec.sensitive and param_spec.name in safe_params:
+                            safe_params[param_spec.name] = "[redacted]"
+                    params_json = _json_dump(safe_params)
+                else:
+                    params_json = "[redacted]"
                 depends_json = _json_dump(node.depends_on)
                 con.execute(
                     """INSERT INTO v4_plan_nodes
