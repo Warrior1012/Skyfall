@@ -234,7 +234,7 @@ def test_keyboard_interrupt_during_non_idempotent_skill_becomes_outcome_unknown(
     ])
     raw='{"version":1,"nodes":[{"id":"publish","skill":"publish","params":{"text":"hello"}}]}'
     validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
-    runtime.register("publish",1,execute=lambda _ctx,_params:(_ for _ in ()).throw(KeyboardInterrupt()))
+    runtime.register("publish",1,execute=lambda _ctx,_params:(_ for _ in ()).throw(KeyboardInterrupt()),verify=lambda _ctx,_params,_outputs: True)
     runtime.freeze()
     approve=lambda decision:policy.record_human_approval(decision,confirmation_channel="typed")
     result=Executor(registry,store,policy,runtime).run(
