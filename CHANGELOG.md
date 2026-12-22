@@ -100,7 +100,7 @@
 
 
 ### M16: optional one-shot local voice task dictation
-- Added an explicit \`:voice\` CLI command with a second typed \`START VOICE\`
+- Added an explicit `:voice` CLI command with a second typed `START VOICE`
   opt-in before opening the microphone.
 - Captures exactly one utterance locally, discards audio after transcription,
   enforces a 15-second recording budget, a 500-character task limit and a

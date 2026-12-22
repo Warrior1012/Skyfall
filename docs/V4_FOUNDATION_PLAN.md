@@ -35,13 +35,13 @@
 | M12 | Complete | Manual opt-in local FTS5 memory, off by default, no automatic capture or prompt injection |
 | M13 | Complete; Windows CI passed | One-URL public HTTPS research capture with pinned DNS/IP, TLS validation, no redirects and bounded sanitized text |
 | M14 | Complete; Windows CI passed | Local-only two-source synthesis draft with strict JSON, verbatim quote validation, source hashes and mandatory human-review warning |
-| M15 | Implemented; CI pending revalidation | Exact UIA Edit text entry with fresh-snapshot matching, password-field rejection, typed L3 approval and in-memory read-back verification |
-| M16 | Implemented; CI pending | Optional one-shot local voice task dictation with explicit microphone opt-in and confidence gating; all action approvals remain typed |
-| M17 | Implemented; CI pending | Local-only code edit proposal builder for explicitly imported text/code files; emits candidate and unified diff to workspace only, without editing originals or running code |
+| M15 | Complete; covered by M17 Windows CI | Exact UIA Edit text entry with fresh-snapshot matching, password-field rejection, typed L3 approval and in-memory read-back verification |
+| M16 | Complete; covered by M17 Windows CI | Optional one-shot local voice task dictation with explicit microphone opt-in and confidence gating; all action approvals remain typed |
+| M17 | Complete; Windows CI passed | Local-only code edit proposal builder for explicitly imported text/code files; emits candidate and unified diff to workspace only, without editing originals or running code |
 
 ## Windows CI evidence
 
-The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 passed, 19 skipped**. The M13 branch head (commit 3a8b9352) passed the hosted Windows suite: **663 passed, 19 skipped**. M14 (commit 073f521a) passed: **667 passed, 19 skipped**. The first M15 run exposed a branch-tree regression that had removed M14's research registration; the combined branch is being revalidated after restoring those files. The skips include POSIX-only and explicitly opt-in interactive-desktop tests. This is not proof of physical microphone, Edge, Blender, FFmpeg, SAPI or interactive UIA acceptance on the user's laptop.
+The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 passed, 19 skipped**. The M13 branch head (commit 3a8b9352) passed the hosted Windows suite: **663 passed, 19 skipped**. M14 (commit 073f521a) passed: **667 passed, 19 skipped**. The combined M15/M16 branch (commit e2c76f7f) passed: **682 passed, 19 skipped**. The M17 branch head (commit 3a6888d4) passed: **689 passed, 19 skipped**. An earlier M15 commit accidentally dropped M14 files due to an old tree base; the failure was caught by CI, the M14 files were restored, and the final M17 run passed with the combined feature set. The skips include POSIX-only and explicitly opt-in interactive-desktop tests. This is not proof of physical microphone, Edge, Blender, FFmpeg, SAPI or interactive UIA acceptance on the user's laptop.
 
 ## Current architecture
 
@@ -65,7 +65,7 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 
 ## Next sequence
 
-- Validate M13 on Windows CI and review SSRF, parsing and artifact tests.
+- Re-run the full Windows workflow after any further code changes; review CI skips and physical acceptance separately.
 - Continue desktop action contracts one at a time; no arbitrary keyboard or shell actions. M15 text entry and M16 microphone capture still need live Windows acceptance.
 - M14 adds a user-planned local-only synthesis step after two fetch nodes; keep quote verification strict and require human review.
 - Extend the coding workbench only after review of the single-file proposal flow: add isolated multi-file worktrees, explicit diff approval, bounded test runners and rollback. Never let the agent modify Skyfall's own orchestrator by default.

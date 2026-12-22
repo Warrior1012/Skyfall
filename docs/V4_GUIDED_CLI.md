@@ -39,8 +39,9 @@ commands, or call a cloud model. Malformed proposals are rejected, not repaired.
   ref; raw contents are not placed in the planner prompt.
 - **Desktop:** `desktop_inspect_window` observes bounded UIA controls;
   `desktop_click_control` clicks one exact visible/enabled control from a fresh
-  snapshot. Typing, keyboard shortcuts, app launching and general GUI workflows
-  are not exposed yet.
+  snapshot; `desktop_set_edit_text` writes one exact UIA Edit field from a fresh
+  snapshot after typed L3 approval and blocks password fields. Keyboard shortcuts,
+  app launching and general GUI workflows are not exposed yet.
 
 ## Explicit local memory
 
@@ -71,13 +72,8 @@ and passes the transcript through the normal proposal preview. Audio is held in
 memory and discarded. It does not execute commands or approve actions; RUN/YES/
 APPROVE still require typed console input.
 
-Optional voice task dictation is available with :voice. It requires typing
-START VOICE, captures one utterance locally, rejects low/unknown confidence,
-and passes the transcript through the normal proposal preview. Audio is held in
-memory and discarded. It does not execute commands or approve actions; RUN/YES/
-APPROVE still require typed console input.
 
-coding_propose_edit accepts one explicitly imported text/code artifact and a
+`coding_propose_edit` accepts one explicitly imported text/code artifact and a
 bounded edit request. It returns a candidate file and unified diff inside the
 task workspace. It never edits the source or runs code. Review the diff and
 apply it manually only after your own checks.
