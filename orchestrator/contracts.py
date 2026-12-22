@@ -53,6 +53,7 @@ class ParamSpec:
     minimum: int | float | None = None
     maximum: int | float | None = None
     choices: tuple[str, ...] = ()
+    sensitive: bool = False
 
 
 @dataclass(frozen=True)
