@@ -1,0 +1,225 @@
+"""M5 tests for sequential DAG execution, approvals, verification and cancellation."""
+import pytest
+
+from orchestrator.contracts import (
+    OutputSpec, ParamRef, ParamSpec, RiskLevel, SideEffect, SkillSpec, ValueType,
+)
+from orchestrator.executor import ExecutionError, Executor
+from orchestrator.policy import PolicyGate
+from orchestrator.planning import validate_plan_json
+from orchestrator.registry import SkillRegistry
+from orchestrator.skills.base import (
+    CancellationToken, SkillBindingError, SkillRuntimeRegistry,
+)
+from orchestrator.state import StateStore
+from orchestrator.workspace import Workspace
+
+
+def setup_plan(tmp_path, registry, raw, plan_id="plan-001"):
+    registry.freeze()
+    validated=validate_plan_json(raw,registry)
+    store=StateStore(tmp_path/"state.db")
+    store.create_plan(validated,plan_id=plan_id,registry=registry)
+    policy=PolicyGate(registry,store)
+    runtime=SkillRuntimeRegistry(registry)
+    return validated,store,policy,runtime,Workspace(tmp_path/"workspaces",plan_id,min_free_disk_bytes=0)
+
+
+def test_executor_runs_sequentially_resolves_refs_and_verifies_artifact(tmp_path):
+    registry=SkillRegistry([
+        SkillSpec(
+            "make_text",1,"Create text.",
+            params=(ParamSpec("prompt",ValueType.STRING),),
+            outputs=(OutputSpec("text",ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO,side_effect=SideEffect.NONE,
+        ),
+        SkillSpec(
+            "write_text",1,"Write a workspace artifact.",
+            params=(ParamSpec("body",ValueType.STRING),ParamSpec("path",ValueType.PATH)),
+            outputs=(OutputSpec("artifact",ValueType.ARTIFACT),),
+            base_risk=RiskLevel.L2_CONFIRM,side_effect=SideEffect.WORKSPACE_WRITE,
+            idempotent=True,
+        ),
+    ])
+    raw="""{
+      "version":1,"objective":"Create and save a note","nodes":[
+        {"id":"draft","skill":"make_text","params":{"prompt":"Hello"}},
+        {"id":"save","skill":"write_text","params":{
+          "body":{"$ref":{"node":"draft","output":"text"}},"path":"notes/result.txt"
+        },"depends_on":["draft"]}
+      ]
+    }"""
+    validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
+    order=[]
+    runtime.register("make_text",1,execute=lambda ctx,params:(order.append("draft") or {"text":params["prompt"]+" world"}))
+    def write(ctx,params):
+        order.append("save")
+        ctx.workspace.write_bytes(params["path"],params["body"].encode("utf-8"))
+        return {"artifact":params["path"]}
+    def verify(ctx,params,outputs):
+        return ctx.workspace.describe(outputs["artifact"]).size_bytes > 0
+    runtime.register("write_text",1,execute=write,verify=verify)
+    runtime.freeze()
+    executor=Executor(registry,store,policy,runtime)
+    def approve(decision):
+        return policy.record_human_approval(decision,confirmation_channel="typed")
+    result=executor.run(validated,plan_id="plan-001",workspace=workspace,approval_handler=approve)
+    assert result.status=="completed"
+    assert result.completed_nodes==("draft","save")
+    assert order==["draft","save"]
+    assert workspace.read_bytes("notes/result.txt")==b"Hello world"
+    assert [row["state"] for row in store.list_nodes("plan-001")]==["completed","completed"]
+    assert store.get_plan("plan-001")["status"]=="completed"
+
+
+def test_executor_pauses_for_approval_and_resumes_only_when_requested(tmp_path):
+    registry=SkillRegistry([
+        SkillSpec(
+            "write_file",1,"Write a file.",
+            params=(ParamSpec("path",ValueType.PATH),ParamSpec("body",ValueType.STRING)),
+            outputs=(OutputSpec("artifact",ValueType.ARTIFACT),),
+            base_risk=RiskLevel.L2_CONFIRM,side_effect=SideEffect.WORKSPACE_WRITE,
+        )
+    ])
+    raw='{"version":1,"nodes":[{"id":"write","skill":"write_file","params":{"path":"a.txt","body":"hello"}}]}'
+    validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
+    def execute(ctx,params):
+        ctx.workspace.write_bytes(params["path"],params["body"].encode())
+        return {"artifact":params["path"]}
+    runtime.register("write_file",1,execute=execute,verify=lambda ctx,p,o:ctx.workspace.describe(o["artifact"]).size_bytes==5)
+    runtime.freeze()
+    executor=Executor(registry,store,policy,runtime)
+    paused=executor.run(validated,plan_id="plan-001",workspace=workspace)
+    assert paused.status=="paused"
+    assert store.list_nodes("plan-001")[0]["state"]=="awaiting_approval"
+    assert not workspace.safe_path("a.txt").exists()
+    still_paused=executor.run(validated,plan_id="plan-001",workspace=workspace)
+    assert still_paused.status=="paused"
+    assert not workspace.safe_path("a.txt").exists()
+    approve=lambda decision:policy.record_human_approval(decision,confirmation_channel="typed")
+    completed=executor.run(
+        validated,plan_id="plan-001",workspace=workspace,
+        approval_handler=approve,resume=True,
+    )
+    assert completed.status=="completed"
+    assert workspace.read_bytes("a.txt")==b"hello"
+
+
+def test_uncertain_network_side_effect_becomes_outcome_unknown(tmp_path):
+    registry=SkillRegistry([
+        SkillSpec(
+            "publish",1,"Publish a remote item.",
+            params=(ParamSpec("text",ValueType.STRING),),
+            outputs=(),
+            base_risk=RiskLevel.L3_EXPLICIT,side_effect=SideEffect.NETWORK,
+            idempotent=False,uses_network=True,
+        )
+    ])
+    raw='{"version":1,"nodes":[{"id":"publish","skill":"publish","params":{"text":"hello"}}]}'
+    validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
+    side_effects=[]
+    runtime.register(
+        "publish",1,
+        execute=lambda ctx,params:(side_effects.append(params["text"]) or {}),
+        verify=lambda ctx,params,outputs:False,
+    )
+    runtime.freeze()
+    executor=Executor(registry,store,policy,runtime)
+    approve=lambda decision:policy.record_human_approval(decision,confirmation_channel="typed")
+    result=executor.run(validated,plan_id="plan-001",workspace=workspace,approval_handler=approve)
+    assert result.status=="interrupted"
+    assert side_effects==["hello"]
+    assert store.list_nodes("plan-001")[0]["state"]=="outcome_unknown"
+    assert store.get_plan("plan-001")["status"]=="interrupted"
+
+
+def test_task_cancellation_is_per_execution_and_stops_before_skill_start(tmp_path):
+    registry=SkillRegistry([
+        SkillSpec("simple",1,"No-op",outputs=(),base_risk=RiskLevel.L1_AUTO,side_effect=SideEffect.NONE)
+    ])
+    raw='{"version":1,"nodes":[{"id":"one","skill":"simple","params":{}}]}'
+    validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
+    calls=[]
+    runtime.register("simple",1,execute=lambda ctx,params:(calls.append(1) or {}))
+    runtime.freeze()
+    token=CancellationToken()
+    token.cancel()
+    result=Executor(registry,store,policy,runtime).run(
+        validated,plan_id="plan-001",workspace=workspace,cancellation=token,
+    )
+    assert result.status=="cancelled"
+    assert calls==[]
+    assert store.list_nodes("plan-001")[0]["state"]=="cancelled"
+
+
+def test_runtime_registry_requires_verifier_for_side_effecting_skill():
+    registry=SkillRegistry([
+        SkillSpec("write_file",1,"Write",side_effect=SideEffect.WORKSPACE_WRITE)
+    ])
+    registry.freeze()
+    runtime=SkillRuntimeRegistry(registry)
+    with pytest.raises(SkillBindingError,match="requires a post-condition verifier"):
+        runtime.register("write_file",1,execute=lambda ctx,params:{})
+
+
+def test_missing_runtime_binding_blocks_without_leaving_plan_running(tmp_path):
+    registry=SkillRegistry([
+        SkillSpec("unbound_skill",1,"No implementation",side_effect=SideEffect.NONE)
+    ])
+    raw='{"version":1,"nodes":[{"id":"one","skill":"unbound_skill","params":{}}]}'
+    validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
+    runtime.freeze()
+    result=Executor(registry,store,policy,runtime).run(
+        validated,plan_id="plan-001",workspace=workspace,
+    )
+    assert result.status=="blocked"
+    assert store.get_plan("plan-001")["status"]=="blocked"
+    assert store.list_nodes("plan-001")[0]["state"]=="blocked"
+
+
+def test_cancellation_after_remote_side_effect_marks_outcome_unknown(tmp_path):
+    registry=SkillRegistry([
+        SkillSpec(
+            "send_message",1,"Send one message.",
+            params=(ParamSpec("body",ValueType.STRING),),
+            outputs=(),base_risk=RiskLevel.L3_EXPLICIT,
+            side_effect=SideEffect.NETWORK,idempotent=False,uses_network=True,
+        )
+    ])
+    raw='{"version":1,"nodes":[{"id":"send","skill":"send_message","params":{"body":"hello"}}]}'
+    validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
+    sent=[]
+    token=CancellationToken()
+    def send(ctx,params):
+        sent.append(params["body"])
+        ctx.cancellation.cancel()
+        return {}
+    runtime.register("send_message",1,execute=send,verify=lambda ctx,p,o:False)
+    runtime.freeze()
+    approve=lambda decision:policy.record_human_approval(decision,confirmation_channel="typed")
+    result=Executor(registry,store,policy,runtime).run(
+        validated,plan_id="plan-001",workspace=workspace,
+        approval_handler=approve,cancellation=token,
+    )
+    assert sent==["hello"]
+    assert result.status=="interrupted"
+    assert store.list_nodes("plan-001")[0]["state"]=="outcome_unknown"
+
+
+def test_executor_rejects_wrong_output_contract_without_marking_success(tmp_path):
+    registry=SkillRegistry([
+        SkillSpec(
+            "make_value",1,"Returns a value.",
+            outputs=(OutputSpec("answer",ValueType.INTEGER),),
+            base_risk=RiskLevel.L1_AUTO,side_effect=SideEffect.NONE,
+        )
+    ])
+    raw='{"version":1,"nodes":[{"id":"one","skill":"make_value","params":{}}]}'
+    validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
+    runtime.register("make_value",1,execute=lambda ctx,p:{"answer":"not-an-int"})
+    runtime.freeze()
+    result=Executor(registry,store,policy,runtime).run(
+        validated,plan_id="plan-001",workspace=workspace,
+    )
+    assert result.status=="failed"
+    assert store.list_nodes("plan-001")[0]["state"]=="failed"
