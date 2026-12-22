@@ -60,6 +60,9 @@ class OutputSpec:
     name: str
     value_type: ValueType
     description: str = ""
+    # None conservatively inherits taint from every consumed input parameter.
+    # A tuple narrows propagation to explicitly declared source parameters.
+    taint_from_params: tuple[str, ...] | None = None
 
 
 RiskFunction = Callable[[Mapping[str, Any]], RiskLevel]

@@ -12,6 +12,7 @@ from .planning import PlanValidationError, validate_plan_json
 from .workspace import Artifact, Workspace, WorkspaceError
 from .state import StateError, StateStore, approval_digest
 from .locking import InstanceAlreadyRunning, SingleInstanceLock
+from .policy import PolicyError, PolicyGate, PolicyDecision, PolicyReceipt, TaintLabel, TaintLedger
 
 __all__ = [
     "OutputSpec", "ParamRef", "ParamSpec", "Plan", "RiskLevel",
@@ -20,4 +21,5 @@ __all__ = [
     "Artifact", "Workspace", "WorkspaceError",
     "StateError", "StateStore", "approval_digest",
     "InstanceAlreadyRunning", "SingleInstanceLock",
+    "PolicyError", "PolicyGate", "PolicyDecision", "PolicyReceipt", "TaintLabel", "TaintLedger",
 ]

@@ -40,7 +40,12 @@ def _spec_payload(spec: SkillSpec) -> dict:
             for p in sorted(spec.params, key=lambda x: x.name)
         ],
         "outputs": [
-            {"name": o.name, "type": o.value_type.value, "description": o.description}
+            {
+                "name": o.name,
+                "type": o.value_type.value,
+                "description": o.description,
+                "taint_from_params": list(o.taint_from_params) if o.taint_from_params is not None else None,
+            }
             for o in sorted(spec.outputs, key=lambda x: x.name)
         ],
         "base_risk": int(spec.base_risk),
@@ -115,8 +120,19 @@ class SkillRegistry:
         for output in spec.outputs:
             if not isinstance(output, OutputSpec) or not isinstance(output.value_type, ValueType):
                 raise RegistryError("Every skill output must be an OutputSpec with a ValueType.")
+            if output.taint_from_params is not None and (
+                not isinstance(output.taint_from_params, tuple)
+                or any(not isinstance(name, str) for name in output.taint_from_params)
+            ):
+                raise RegistryError("Output taint sources must be None or a tuple of parameter names.")
         param_names = [p.name for p in spec.params]
         output_names = [o.name for o in spec.outputs]
+        for output in spec.outputs:
+            if output.taint_from_params is not None and (
+                len(output.taint_from_params) != len(set(output.taint_from_params))
+                or not set(output.taint_from_params) <= set(param_names)
+            ):
+                raise RegistryError(f"Output {output.name!r} references unknown or duplicate taint sources.")
         if len(param_names) != len(set(param_names)):
             raise RegistryError(f"Duplicate parameter in skill {spec.name}.")
         if len(output_names) != len(set(output_names)):
