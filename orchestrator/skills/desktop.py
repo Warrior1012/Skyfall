@@ -47,7 +47,7 @@ def desktop_skill_specs() -> tuple[SkillSpec, ...]:
         SkillSpec(
             name="desktop_inspect_window", version=1,
             description="Inspect the active or named Windows UIA window and return bounded, sensitive control labels as local evidence.",
-            params=(ParamSpec("target", ValueType.STRING, required=False, max_length=160),),
+            params=(ParamSpec("target", ValueType.STRING, required=False, max_length=160, sensitive=True),),
             outputs=(OutputSpec("snapshot", ValueType.JSON, sensitive=True),),
             base_risk=RiskLevel.L2_CONFIRM, side_effect=SideEffect.NONE,
             idempotent=True, reads_untrusted=True, timeout_s=25,
@@ -57,7 +57,7 @@ def desktop_skill_specs() -> tuple[SkillSpec, ...]:
             description="Click one visible enabled UIA control named in a fresh desktop_inspect_window snapshot. The snapshot must be a ParamRef.",
             params=(
                 ParamSpec("target", ValueType.STRING, required=False, max_length=160),
-                ParamSpec("control_name", ValueType.STRING, max_length=160),
+                ParamSpec("control_name", ValueType.STRING, max_length=160, sensitive=True),
                 ParamSpec("control_type", ValueType.STRING, required=False, choices=tuple(sorted(_CLICKABLE_TYPES))),
                 ParamSpec("snapshot", ValueType.JSON),
             ),
