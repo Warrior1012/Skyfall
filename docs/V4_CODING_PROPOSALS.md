@@ -15,7 +15,9 @@ outputs as the top-level `source_a` and `source_b` parameters to one bundle
 node, with a short instruction describing the coordinated change.
 
 The local Ollama response must be strict JSON with exactly two keys, `a` and
-`b`. Skyfall validates both candidates, rejects secret-like content, performs
+`b`. The combined source is limited to 4,000 characters and combined candidate
+text to 6,000 characters so the request stays bounded for the configured local
+4,096-token context window. Skyfall validates both candidates, rejects secret-like content, performs
 syntax-only checks for Python/JSON/TOML, records per-file SHA-256 hashes, and
 writes two candidates plus a combined unified diff under the task workspace.
 The source-to-candidate mapping is fixed and cannot be changed by the model.

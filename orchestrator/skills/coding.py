@@ -313,6 +313,8 @@ def _verify_proposal(context: ExecutionContext, _params: Mapping[str, Any],
 
 
 MAX_BUNDLE_PROMPT_BYTES = 60 * 1024
+MAX_BUNDLE_SOURCE_CHARS = 4_000
+MAX_BUNDLE_CANDIDATE_CHARS = 6_000
 MAX_BUNDLE_OUTPUT_BYTES = 128 * 1024
 MAX_BUNDLE_DIFF_BYTES = 128 * 1024
 
@@ -367,10 +369,14 @@ def _validate_bundle_candidate(raw: Any, sources: Mapping[str, tuple[str, str, b
     if set(data["files"]) != set(sources):
         raise CodingSkillError("Local multi-file model must return exactly one candidate for each source ID.")
     updated = {}
+    total_chars = 0
     for key, (path, original, _raw) in sources.items():
         suffix = PurePosixPath(path).suffix.casefold()
         wrapped = json.dumps({"updated_text": data["files"][key]}, ensure_ascii=False, separators=(",", ":"))
         updated[key] = _validate_candidate(wrapped, original, suffix)
+        total_chars += len(updated[key])
+    if total_chars > MAX_BUNDLE_CANDIDATE_CHARS:
+        raise CodingSkillError("Combined candidate text exceeds the multi-file output budget.")
     return updated
 
 
@@ -408,6 +414,11 @@ def _execute_bundle_proposal(
     if source_a[0] == source_b[0]:
         raise CodingSkillError("Multi-file proposals require two different imported artifacts.")
     sources = {"a": source_a, "b": source_b}
+    combined_source_chars = len(source_a[1]) + len(source_b[1])
+    if combined_source_chars > MAX_BUNDLE_SOURCE_CHARS:
+        raise CodingSkillError(
+            f"Combined imported source exceeds the {MAX_BUNDLE_SOURCE_CHARS}-character model context budget."
+        )
     instruction = params.get("instruction")
     prompt = _build_bundle_prompt(sources, instruction)
     context.check_cancelled()

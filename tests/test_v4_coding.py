@@ -298,3 +298,29 @@ def test_two_file_bundle_plan_accepts_only_top_level_artifact_refs_and_provider_
     from orchestrator.skills.coding import MAX_BUNDLE_PROMPT_BYTES
     assert MAX_BUNDLE_PROMPT_BYTES <= MAX_OLLAMA_PROMPT_BYTES
     assert 2048 <= MAX_OUTPUT_TOKENS
+
+
+
+def test_two_file_bundle_enforces_combined_source_and_candidate_budgets(tmp_path):
+    context = _context(tmp_path)
+    path_a = _source(context, "a" * 2500, "imports/a/source.txt")
+    path_b = _source(context, "b" * 2500, "imports/b/source.txt")
+    calls = []
+    with pytest.raises(CodingSkillError, match="model context budget"):
+        _execute_bundle_proposal(
+            context,
+            {"source_a": path_a, "source_b": path_b,
+             "instruction": "Coordinate these two text documents"},
+            lambda *_a, **_k: calls.append("called") or "{}",
+        )
+    assert calls == []
+
+    sources = {
+        "a": ("imports/a/source.txt", "old a", b"old a"),
+        "b": ("imports/b/source.txt", "old b", b"old b"),
+    }
+    oversized = json.dumps({
+        "files": {"a": "a" * 3500, "b": "b" * 3500}
+    })
+    with pytest.raises(CodingSkillError, match="Combined candidate text exceeds"):
+        _validate_bundle_candidate(oversized, sources)
