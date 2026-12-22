@@ -71,3 +71,9 @@
   save, recall, single-note delete and delete-all confirmations.
 - No automatic capture and no memory injection into model prompts; notes are
   plain text on disk and credential-like strings are rejected conservatively.
+
+### M13: bounded HTTPS research capture
+- Added one-URL-per-node public HTTPS capture with DNS/IP pinning, TLS hostname validation,
+  no redirects, no URL credentials, content-type checks and strict response limits.
+- Scripts, styles, forms, frames, SVG and hidden HTML elements are excluded; captured
+  source text remains untrusted and is not automatically inserted into model prompts.

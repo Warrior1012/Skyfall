@@ -1,53 +1,71 @@
-# V4 foundation plan
+# Skyfall V4 foundation plan and implementation status
 
-Status: proposal. Only milestone M0 (stabilization) is implemented. Each later milestone is built, tested, committed and pushed on its own.
+**Branch:** v4-foundation  
+**Status:** experimental implementation through M13; not a release and not merged into main.
 
-## Principles (fixed constraints)
-- The LLM only produces a **structured plan** (data). Deterministic Python validates it, assigns risk, asks for approval and executes it.
-  The LLM never runs commands, never sets risk levels, never bypasses `PolicyGate`.
-- One orchestrator, not a society of agents. Skills are plain Python modules with typed inputs/outputs that never call each other freely.
-- Reuse V1-V3 (router, `SafetyGate`, `db.py`, creator and desktop modules). New code wraps them as skills; it does not rewrite them.
-- Windows 11, RTX 3050 6 GB, 16 GB RAM, $0 default (max about $1/month). Local first, cloud optional. One GPU-heavy model at a time.
+## Product and safety invariants
 
-## Proposed structure (new package; existing flat modules stay untouched)
-```
-orchestrator/
-  contracts.py   typed dataclasses/enums: SkillSpec, ParamSpec, TaskNode, Plan, RiskLevel, NodeState, ArtifactRef
-  registry.py    SkillRegistry: register/lookup skills; each skill declares params, risk, GPU need, resumability
-  planning.py    parse + validate LLM plan JSON against the registry (unknown skill, bad params, cycles, size limits)
-  policy.py      PolicyGate: risk from SkillSpec + parameters (never from the plan), approval pauses, bridge to safety.py
-  dag.py         DAG executor: topological order, retries, pause/resume/stop, per-node verification
-  state.py       SQLite persistence on top of db.py (plan, node states, checkpoints, approvals)
-  recovery.py    startup scan: mark interrupted tasks, offer resume/abandon, never auto-run risky nodes
-  workspace.py   per-task workspace + artifact registry (paths confined, hashes, size limits, retention)
-  gpu.py         single-slot GPU scheduler with VRAM budget and fair queue
-  skills/
-    research.py  presentations.py  coding.py  desktop.py  creative.py     thin adapters over existing modules
-```
+- Skyfall is a local-first desktop work agent for Windows 11. Default operating cost is zero; optional paid APIs are not required by this branch.
+- The planner proposes structured data only. The frozen skill registry, validator, PolicyGate and deterministic executor own permissions and execution.
+- No arbitrary shell, eval/exec, or planner-controlled commands. Each skill has typed parameters/outputs, risk, side-effect and verification contracts.
+- Sequential execution only. No desktop, microphone, GPU or subprocess parallelism is enabled by the V4 host.
+- Every workspace write is task-confined, size-limited, hashed and registered. Sensitive parameters and outputs are omitted from durable history; a resume that needs a redacted dependency is rejected.
+- The user sees the complete proposal, types RUN to begin, and supplies typed just-in-time approvals. L3 is never approved by voice.
+- Startup recovery is inspection-only. Interrupted work is never automatically replayed; non-idempotent outcomes become outcome_unknown and require human reconciliation.
+- Local Ollama is the only planner provider in the guided V4 entry point. There is no implicit cloud fallback.
 
-## Milestones (each is pushed on its own after tests pass)
-| # | Milestone | Notes |
+## Implemented milestones
+
+| Milestone | Status | Delivered |
 |---|---|---|
-| M0 | V3 stabilization (done locally) | packaging parity, Ctrl+C task cancel, real FFmpeg cancel tests, CI on `v4-*`, audit record |
-| M1 | **Typed contracts + skill registry + plan validator** | pure Python, no I/O; first V4 code |
-| M2 | SQLite task state and checkpoints | schema migration through `db.py` patterns |
-| M3 | DAG executor + pause/resume/stop | uses M1/M2; fake skills first |
-| M4 | Crash recovery and interrupted-task handling | `running` rows after a crash become `interrupted` |
-| M5 | PolicyGate with approval pauses | maps to existing L1-L4 and spoken/typed confirmation |
-| M6 | Workspace and artifact manager | confined paths, registry, retention |
-| M7 | GPU scheduler | single heavy slot; unload before load |
-| M8+ | Skills one at a time: desktop, creative, then research, coding, presentations | each independently testable, each with its own risk table |
+| M0 | Complete | V3 stabilization, cancellation and Windows CI baseline |
+| M1 | Complete | Typed contracts, frozen registry, strict JSON plan validation, stable schema digest |
+| M2 | Complete | Confined task workspaces, atomic no-overwrite writes, quotas, hashes, verification |
+| M3 | Complete | Namespaced V4 SQLite state, versioned migration, plans/nodes/events/approvals/artifacts |
+| M4 | Complete | PolicyGate, monotonic risk floors, typed approvals, single-use approval hashes, taint ledger |
+| M5 | Complete | Sequential DAG executor, typed ParamRef dataflow, cancellation and post-condition verification |
+| M6 | Complete | Startup recovery scan, interrupted/outcome_unknown classification, safe retry constraints |
+| M7 | Complete | Single-slot GPU lease and reservation validation |
+| M8a | Complete | Offline HTML page and thumbnail-layout creator skills |
+| M8b | Complete | UIA active-window inspection and exact fresh-snapshot click, with taint-aware typed approval |
+| M8c | Complete | Explicit L3 local-file import, streaming size/hash checks, creator artifact dataflow |
+| M9 | Complete | Bounded local-Ollama plan proposer; malformed proposals rejected, never repaired or executed directly |
+| M10 | Complete | Offline editable PowerPoint generator with fixed layouts and themes |
+| M11 | Complete | Guided CLI, proposal preview, RUN gate, typed approvals, single-instance lock and recovery report |
+| M12 | Complete | Manual opt-in local FTS5 memory, off by default, no automatic capture or prompt injection |
+| M13 | Implemented; CI pending | One-URL public HTTPS research capture with pinned DNS/IP, TLS validation, no redirects and bounded sanitized text |
 
-## M1 in detail (the exact first V4 milestone)
-Scope: `orchestrator/contracts.py`, `registry.py`, `planning.py` plus tests. No execution, no database, no model calls.
-- `RiskLevel` (READ, REVERSIBLE, CONFIRM, EXPLICIT, FORBIDDEN) and a total mapping to the existing `PermissionLevel`.
-- `SkillSpec`: name, typed `ParamSpec` list (type, required, bounds, allowed values, path/URL kinds), declared risk, `needs_gpu`, `resumable`, `verifies`.
-- `Plan` / `TaskNode`: nodes with `id`, `skill`, `params`, `depends_on`. Free-form command fields do not exist in the schema.
-- Validator rejects: unknown skills, unknown or missing parameters, wrong types, out-of-range values, paths outside the workspace, duplicate ids,
-  missing dependencies, cycles, more than N nodes, plans that try to supply their own risk level.
-- Acceptance: valid plans round-trip; each rejection class has a test; the validator is deterministic and has no side effects.
+## Windows CI evidence
 
-## Decisions and open questions
-- Package name `orchestrator` is a working name; flat modules at repo root are kept to avoid breaking V1-V3.
-- Plan generation (local LLM prompts and JSON repair) is deliberately **after** M5, so nothing unvalidated can run first.
-- Open: which local model runs on 6 GB for planning (to be benchmarked, not assumed); whether research uses cloud search (optional, off by default).
+The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 passed, 19 skipped**. The skips include POSIX-only and explicitly opt-in interactive-desktop tests. This is not proof of physical microphone, Edge, Blender, FFmpeg, SAPI or interactive UIA acceptance on the user's laptop.
+
+M13 is a new change and must pass its own Windows CI run before it is treated as validated.
+
+## Current architecture
+
+- orchestrator/contracts.py: versioned SkillSpec, ParamSpec, OutputSpec, TaskNode, Plan and ParamRef.
+- orchestrator/registry.py and planning.py: immutable catalog, schema digest and strict plan parser/validator.
+- orchestrator/policy.py: deterministic risk/approval decisions, typed approval receipts and provenance/taint.
+- orchestrator/state.py and recovery.py: durable SQLite lifecycle, approvals, artifact ledger and startup recovery.
+- orchestrator/executor.py: sequential dependency resolution, policy checks, verification and conservative interruption handling.
+- orchestrator/workspace.py: confined local artifacts, safe imports, hashing and quotas.
+- orchestrator/skills: narrowly scoped creator, desktop, import and research adapters.
+- orchestrator/app.py and skyfall_v4.py: composition root and guided local-only CLI.
+- orchestrator/memory.py: separate plaintext local FTS5 notes, explicitly opt-in.
+
+## Important limitations still open
+
+1. **Desktop breadth:** only UIA inspect and exact-control click are wired in V4. Typed input, keyboard shortcuts, app launching, browser navigation and richer cross-app Observe–Act–Verify workflows are not yet exposed.
+2. **Voice:** V3 voice modules exist, but a voice front-end for V4 planning is not integrated. Voice is not an approval channel for L3.
+3. **Research:** M13 fetches one provided/proposed public HTTPS URL. Search discovery, multi-source collection, source comparison and model-generated synthesis with citation verification are not implemented. Captured content is not automatically passed to an LLM.
+4. **Coding agent:** intentionally deferred until workspace isolation, repository allowlisting, credential protection, diff approval and test execution boundaries are implemented and reviewed.
+5. **Physical acceptance:** hosted CI does not validate the user's actual desktop, foreground window, microphone, SAPI voice, Edge profile, FFmpeg/Blender installation or hardware resource behavior.
+
+## Next sequence
+
+- Validate M13 on Windows CI and review SSRF, parsing and artifact tests.
+- Complete richer desktop action contracts one at a time (typed input before arbitrary keyboard actions), with live Windows acceptance.
+- Add user-controlled research synthesis only after source-taint boundaries and citation checks are independently tested.
+- Build the isolated coding agent last, using a dedicated workspace/worktree and human-reviewed diffs. Do not let it modify Skyfall's own orchestrator by default.
+
+The branch remains experimental throughout. No milestone authorizes merging into main without a separate review and explicit user decision.

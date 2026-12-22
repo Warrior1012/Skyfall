@@ -736,10 +736,12 @@ A running OS action may not be instantly interruptible. Roadmap items are intent
 
 ## V4 foundation branch (active development)
 
-The experimental `v4-foundation` branch now contains a guided V4 runtime:
-strict local-LLM plan proposals, typed policy approvals, sequential execution,
-task-scoped artifacts, startup recovery inspection, V3 creator adapters, and
-offline editable PowerPoint generation.
+The experimental v4-foundation branch now contains a guided local-first runtime:
+strict Ollama plan proposals, typed policy approvals, sequential execution,
+task-scoped artifacts, startup recovery inspection, V3 creator adapters,
+editable offline PowerPoint output, limited UIA inspect/exact-click actions,
+explicit local file import, opt-in FTS5 notes and bounded public HTTPS source
+capture.
 
 To try it from that branch:
 
@@ -748,13 +750,13 @@ python -m pip install -r requirements-dev.txt
 python skyfall_v4.py
 ```
 
-Ollama must be running locally with the configured model already pulled. This
-entry point uses local Ollama only; there is no cloud fallback. Review each
-proposal, type `RUN`, and provide typed approval for L2/L3 operations.
-Interrupted work is reported on startup and never automatically replayed.
+Ollama must be running locally with the configured model already pulled. There
+is no cloud fallback. Review each proposal, type RUN, and provide typed
+approval for L2/L3 operations. The research skill fetches one HTTPS URL only;
+it does not crawl, search or automatically send source text to a model. Local
+memory is disabled by default and stores only notes the user explicitly saves.
 
-This is **not yet a V4 release** and is not merged into `main`. The
-current branch has a limited UIA inspect/exact-click bridge, explicit local file
-import and opt-in FTS5 notes. Voice-front-end integration, richer desktop
-workflows, URL-first research and isolated coding remain unfinished. Physical
-Windows desktop, microphone, Edge, FFmpeg and Blender acceptance is still required.
+This is **not yet a V4 release** and is not merged into main. Voice-front-end
+integration, richer desktop workflows, research synthesis and the isolated
+coding agent remain unfinished. Physical Windows desktop, microphone, Edge,
+FFmpeg, Blender and SAPI acceptance is still required.

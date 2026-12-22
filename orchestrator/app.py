@@ -22,6 +22,7 @@ from .skills.creator_skill import build_creator_skill_specs, register_creator_sk
 from .skills.deck import deck_skill_specs, register_deck_skill_bindings
 from .skills.desktop import desktop_skill_specs, register_desktop_skills
 from .skills.imports import import_skill_specs, register_import_skill
+from .skills.research import research_skill_specs, register_research_skill
 from .state import StateStore
 from .workspace import Workspace
 
@@ -49,7 +50,7 @@ class SkillSystem:
 
 def build_skill_system(safety_gate) -> SkillSystem:
     """Build and freeze the registered creator, desktop and presentation bindings."""
-    specs = (*import_skill_specs(), *build_creator_skill_specs(), *deck_skill_specs(), *desktop_skill_specs())
+    specs = (*import_skill_specs(), *build_creator_skill_specs(), *deck_skill_specs(), *desktop_skill_specs(), *research_skill_specs())
     registry = SkillRegistry(specs)
     registry.freeze()
     runtime = SkillRuntimeRegistry(registry)
@@ -57,6 +58,7 @@ def build_skill_system(safety_gate) -> SkillSystem:
     register_deck_skill_bindings(runtime)
     register_desktop_skills(runtime, safety_gate)
     register_import_skill(runtime)
+    register_research_skill(runtime)
     runtime.freeze()
     return SkillSystem(registry=registry, runtime=runtime)
 

@@ -44,6 +44,7 @@ def test_default_skill_system_is_frozen_and_has_creator_desktop_and_deck_binding
     assert "desktop_inspect_window" in system.registry.names()
     assert "desktop_click_control" in system.registry.names()
     assert "workspace_import_file" in system.registry.names()
+    assert "research_fetch_url" in system.registry.names()
     assert set(system.registry.names()) == {
         system.runtime.get(name).name for name in system.registry.names()
     }
