@@ -16,6 +16,7 @@ from .policy import PolicyError, PolicyGate, PolicyDecision, PolicyReceipt, Tain
 from .executor import ExecutionError, ExecutionResult, Executor
 from .skills.base import CancellationToken, ExecutionCancelled, ExecutionContext, SkillBindingError, SkillRuntimeRegistry
 from .recovery import RecoveryError, RecoveryPlan, RecoveryScan, RecoveryManager, ResumePreparation
+from .gpu import GpuError, GpuBusyError, GpuBudgetError, GpuUnavailableError, GpuCleanupPendingError, GpuCleanupError, GpuLease, GpuLeaseInfo, GpuLeaseManager
 
 __all__ = [
     "OutputSpec", "ParamRef", "ParamSpec", "Plan", "RiskLevel",
@@ -28,4 +29,6 @@ __all__ = [
     "ExecutionError", "ExecutionResult", "Executor", "CancellationToken",
     "ExecutionCancelled", "ExecutionContext", "SkillBindingError", "SkillRuntimeRegistry",
     "RecoveryError", "RecoveryPlan", "RecoveryScan", "RecoveryManager", "ResumePreparation",
+    "GpuError", "GpuBusyError", "GpuBudgetError", "GpuUnavailableError",
+    "GpuCleanupPendingError", "GpuCleanupError", "GpuLease", "GpuLeaseInfo", "GpuLeaseManager",
 ]

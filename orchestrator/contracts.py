@@ -89,6 +89,8 @@ class SkillSpec:
     requires_gpu: bool = False
     # True only for inbound/read-only network skills; outbound network remains a taint sink.
     network_read_only: bool = False
+    # Conservative declared GPU reservation in MiB; required for GPU-bound skills.
+    gpu_memory_mb: int = 0
 
 
 @dataclass(frozen=True)

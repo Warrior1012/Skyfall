@@ -45,6 +45,7 @@ def _spec_payload(spec: SkillSpec) -> dict:
                 "type": o.value_type.value,
                 "description": o.description,
                 "taint_from_params": list(o.taint_from_params) if o.taint_from_params is not None else None,
+                "sensitive": o.sensitive,
             }
             for o in sorted(spec.outputs, key=lambda x: x.name)
         ],
@@ -121,6 +122,8 @@ class SkillRegistry:
         for output in spec.outputs:
             if not isinstance(output, OutputSpec) or not isinstance(output.value_type, ValueType):
                 raise RegistryError("Every skill output must be an OutputSpec with a ValueType.")
+            if type(output.sensitive) is not bool:
+                raise RegistryError("Output sensitive flag must be a boolean.")
             if output.taint_from_params is not None and (
                 not isinstance(output.taint_from_params, tuple)
                 or any(not isinstance(name, str) for name in output.taint_from_params)

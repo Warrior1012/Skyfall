@@ -20,6 +20,7 @@ from .skills.base import (
 )
 from .state import StateError, StateStore
 from .workspace import Workspace, WorkspaceError
+from .gpu import GpuError, GpuLeaseManager
 
 
 class ExecutionError(RuntimeError):
@@ -65,6 +66,7 @@ class Executor:
         state_store: StateStore,
         policy_gate: PolicyGate,
         runtime: SkillRuntimeRegistry,
+        gpu_manager: GpuLeaseManager | None = None,
     ):
         if not isinstance(registry, SkillRegistry) or not registry.frozen:
             raise ExecutionError("Executor requires a frozen SkillRegistry.")
@@ -79,7 +81,10 @@ class Executor:
         self.registry = registry
         self.state_store = state_store
         self.policy_gate = policy_gate
+        if gpu_manager is not None and not isinstance(gpu_manager, GpuLeaseManager):
+            raise ExecutionError("gpu_manager must be a GpuLeaseManager.")
         self.runtime = runtime
+        self.gpu_manager = gpu_manager
         self._session_outputs: dict[str, dict[str, dict[str, Any]]] = {}
 
     @staticmethod
@@ -264,6 +269,10 @@ class Executor:
                     return ExecutionResult(plan_id, "blocked", tuple(completed), node.node_id, "E_EXEC_DEPENDENCY")
 
             spec = self.registry.get(node.skill_name)
+            if spec.requires_gpu and self.gpu_manager is None:
+                self.state_store.transition_node(plan_id, node.node_id, "blocked", error_code="E_GPU_MANAGER_MISSING")
+                self.state_store.set_plan_status(plan_id, "blocked", event_code="GPU_MANAGER_MISSING")
+                return ExecutionResult(plan_id, "blocked", tuple(completed), node.node_id, "E_GPU_MANAGER_MISSING")
             try:
                 # Resolve the trusted implementation before asking for approval or
                 # marking the node running; a missing adapter must not strand a task.
@@ -323,6 +332,14 @@ class Executor:
                 self.state_store.set_plan_status(plan_id, "cancelled", event_code="TASK_CANCELLED_BEFORE_SKILL")
                 return ExecutionResult(plan_id, "cancelled", tuple(completed), node.node_id, "E_EXEC_CANCELLED")
 
+            gpu_lease = None
+            if spec.requires_gpu:
+                try:
+                    gpu_lease = self.gpu_manager.acquire(
+                        plan_id, node.node_id, requested_vram_mb=spec.gpu_memory_mb,
+                    )
+                except GpuError:
+                    return self._pause(plan_id, completed, node.node_id, "E_GPU_UNAVAILABLE")
             try:
                 binding_version = binding.version
                 if binding_version != spec.version:
@@ -333,6 +350,7 @@ class Executor:
                     workspace=workspace,
                     cancellation=token,
                     policy_receipt=receipt,
+                    gpu_lease=gpu_lease,
                 )
                 immutable_params = MappingProxyType(dict(resolved))
                 self.state_store.transition_node(plan_id, node.node_id, "running")
@@ -343,6 +361,9 @@ class Executor:
                     verified = binding.verify(context, immutable_params, MappingProxyType(outputs))
                     if verified is not True:
                         raise ExecutionError(f"Post-condition verification failed for {node.node_id}.")
+                if gpu_lease is not None:
+                    gpu_lease.release()
+                    gpu_lease = None
                 self.policy_gate.record_node_outputs(node)
                 self.state_store.transition_node(
                     plan_id, node.node_id, "completed", output=outputs,
@@ -350,6 +371,11 @@ class Executor:
                 outputs_by_node[node.node_id] = outputs
                 completed.append(node.node_id)
             except ExecutionCancelled:
+                if gpu_lease is not None:
+                    try:
+                        gpu_lease.release()
+                    except GpuError:
+                        pass
                 safe = self._safe_to_retry(spec)
                 target_state = "cancelled" if safe else "outcome_unknown"
                 plan_state = "cancelled" if safe else "interrupted"
@@ -359,6 +385,11 @@ class Executor:
                 self.state_store.set_plan_status(plan_id, plan_state, event_code="SKILL_CANCELLED")
                 return ExecutionResult(plan_id, plan_state, tuple(completed), node.node_id, "E_EXEC_CANCELLED")
             except Exception as exc:
+                if gpu_lease is not None:
+                    try:
+                        gpu_lease.release()
+                    except GpuError:
+                        pass
                 safe = self._safe_to_retry(spec)
                 target_state = "failed" if safe else "outcome_unknown"
                 plan_state = "failed" if safe else "interrupted"

@@ -6,7 +6,6 @@ engine, executor, or another skill adapter.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 import threading
 from typing import Any, Callable, Mapping
 
@@ -50,6 +49,7 @@ class ExecutionContext:
     workspace: Workspace
     cancellation: CancellationToken
     policy_receipt: object
+    gpu_lease: object | None = None
 
     def check_cancelled(self) -> None:
         self.cancellation.check()
