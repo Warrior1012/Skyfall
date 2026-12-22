@@ -36,6 +36,7 @@ def _spec_payload(spec: SkillSpec) -> dict:
                 "minimum": p.minimum,
                 "maximum": p.maximum,
                 "choices": list(p.choices),
+                "sensitive": p.sensitive,
             }
             for p in sorted(spec.params, key=lambda x: x.name)
         ],
@@ -120,6 +121,8 @@ class SkillRegistry:
                 raise RegistryError("Every skill parameter must be a ParamSpec with a ValueType.")
             if type(param.required) is not bool:
                 raise RegistryError(f"Parameter {param.name!r} required must be a boolean.")
+            if type(param.sensitive) is not bool:
+                raise RegistryError(f"Parameter {param.name!r} sensitive must be a boolean.")
             if param.max_length is not None and (type(param.max_length) is not int or param.max_length < 1):
                 raise RegistryError(f"Parameter {param.name!r} max_length must be a positive integer.")
             for bound in (param.minimum, param.maximum):
