@@ -9,6 +9,8 @@ Rules enforced here for every creator tool:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import os
 import re
 import shutil
@@ -26,7 +28,44 @@ class CreatorError(RuntimeError):
     """A creator tool could not complete. The message is safe to show or speak."""
 
 
+# Context-local overrides let V4 runs share the V3 implementation without
+# racing over a process-global output directory or executable policy.
+_CREATOR_ROOT_OVERRIDE: ContextVar[Path | None] = ContextVar(
+    "skyfall_creator_root_override", default=None
+)
+_STRICT_EXECUTABLES: ContextVar[bool] = ContextVar(
+    "skyfall_strict_creator_executables", default=False
+)
+
+
+@contextmanager
+def scoped_creator_root(root: str | os.PathLike, *, strict_executables: bool = False):
+    """Temporarily scope V3 creator output and executable rules to one V4 task."""
+    if type(strict_executables) is not bool:
+        raise CreatorError("strict_executables must be a boolean.")
+    candidate = Path(root).expanduser().absolute()
+    try:
+        candidate.mkdir(parents=True, exist_ok=True)
+        if _has_reparse_component(candidate):
+            raise CreatorError("V4 creator workspace may not contain symlinks or reparse points.")
+        trusted_root = candidate.resolve(strict=True)
+    except CreatorError:
+        raise
+    except (OSError, RuntimeError):
+        raise CreatorError("V4 creator workspace could not be safely prepared.") from None
+    root_token = _CREATOR_ROOT_OVERRIDE.set(trusted_root)
+    strict_token = _STRICT_EXECUTABLES.set(strict_executables)
+    try:
+        yield trusted_root
+    finally:
+        _STRICT_EXECUTABLES.reset(strict_token)
+        _CREATOR_ROOT_OVERRIDE.reset(root_token)
+
+
 def creator_root() -> Path:
+    override = _CREATOR_ROOT_OVERRIDE.get()
+    if override is not None:
+        return override
     root = Path(os.environ.get("SKYFALL_CREATOR_DIR") or (Path(DATA_DIR) / "creator"))
     root.mkdir(parents=True, exist_ok=True)
     return root
@@ -99,37 +138,56 @@ def format_timestamp(seconds: float) -> str:
     return f"{whole // 3600:02d}:{whole % 3600 // 60:02d}:{whole % 60:02d}.{int(round((seconds - whole) * 1000)):03d}"
 
 
+def _is_reparse_point(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    if os.name != "nt" or not path.exists():
+        return False
+    try:
+        import ctypes
+        get_attributes = ctypes.WinDLL("kernel32", use_last_error=True).GetFileAttributesW
+        get_attributes.argtypes = (ctypes.c_wchar_p,)
+        get_attributes.restype = ctypes.c_uint32
+        attrs = get_attributes(str(path))
+        if attrs == 0xFFFFFFFF:
+            raise CreatorError("Filesystem attributes could not be checked safely.")
+        return bool(attrs & 0x0400)
+    except CreatorError:
+        raise
+    except Exception:
+        raise CreatorError("Filesystem reparse-point status could not be checked safely.") from None
+
+
+def _has_reparse_component(path: Path) -> bool:
+    absolute = Path(os.path.abspath(path))
+    current = Path(absolute.anchor)
+    for part in absolute.parts[1:]:
+        current = current / part
+        if (current.exists() or current.is_symlink()) and _is_reparse_point(current):
+            return True
+    return False
+
+
 def _strict_executable_path(raw: str, env_var: str, names) -> str:
     """Resolve a creator binary to one regular file with an expected executable name."""
+    if is_unc_or_device_path(raw):
+        raise CreatorError(f"{env_var} may not point to a network or device path.")
     candidate = Path(raw).expanduser()
     if not candidate.is_absolute():
         raise CreatorError(f"{env_var} must be an absolute executable path in V4 mode.")
-    if candidate.is_symlink():
-        raise CreatorError(f"{env_var} must not reference a symlink or reparse point.")
+    if _has_reparse_component(candidate):
+        raise CreatorError(f"{env_var} must not contain symlinks or filesystem reparse points.")
     try:
         resolved = candidate.resolve(strict=True)
     except (OSError, RuntimeError):
         raise CreatorError(f"{env_var} points to a file that does not exist.") from None
-    if not resolved.is_file() or resolved.is_symlink():
+    if not resolved.is_file() or _has_reparse_component(resolved):
         raise CreatorError(f"{env_var} must point to a regular executable file.")
     expected = {str(name).casefold() for name in names}
     if resolved.stem.casefold() not in expected:
         raise CreatorError(f"{env_var} must point to one of the approved executable names: {', '.join(sorted(expected))}.")
     if os.name != "nt" and not os.access(resolved, os.X_OK):
         raise CreatorError(f"{env_var} does not point to an executable file.")
-    if os.name == "nt":
-        try:
-            import ctypes
-            get_attributes = ctypes.WinDLL("kernel32", use_last_error=True).GetFileAttributesW
-            get_attributes.argtypes = (ctypes.c_wchar_p,)
-            get_attributes.restype = ctypes.c_uint32
-            attrs = get_attributes(str(resolved))
-            if attrs == 0xFFFFFFFF or attrs & 0x0400:
-                raise CreatorError(f"{env_var} points to a missing or reparse-point executable.")
-        except CreatorError:
-            raise
-        except Exception:
-            raise CreatorError(f"{env_var} executable could not be inspected safely.") from None
     return str(resolved)
 
 
@@ -388,6 +446,6 @@ def png_dimensions(path: Path):
 
 __all__ = [
     "CreatorError", "SafetyError", "creator_root", "output_dir", "safe_stem", "unique_output",
-    "validate_input_file", "parse_timestamp", "format_timestamp", "find_executable", "run_bounded", "run_bounded_output",
+    "validate_input_file", "scoped_creator_root", "parse_timestamp", "format_timestamp", "find_executable", "run_bounded", "run_bounded_output",
     "png_dimensions", "parse_color", "hex_to_rgb",
 ]
