@@ -365,6 +365,17 @@ class Executor:
                 if gpu_lease is not None:
                     gpu_lease.release()
                     gpu_lease = None
+                # Register only verified workspace artifacts (never arbitrary paths).
+                for output_spec in spec.outputs:
+                    if output_spec.value_type == ValueType.ARTIFACT:
+                        artifact = workspace.describe(outputs[output_spec.name])
+                        self.state_store.add_artifact(
+                            plan_id,
+                            relative_path=artifact.relative_path,
+                            sha256=artifact.sha256,
+                            size_bytes=artifact.size_bytes,
+                            node_id=node.node_id,
+                        )
                 self.policy_gate.record_node_outputs(node)
                 self.state_store.transition_node(
                     plan_id, node.node_id, "completed", output=outputs,
