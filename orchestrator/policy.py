@@ -119,6 +119,8 @@ class TaintLedger:
                 labels.update(inputs.get(source_name, ()))
             if spec.reads_untrusted:
                 labels.add(TaintLabel.UNTRUSTED)
+            if output.sensitive:
+                labels.add(TaintLabel.SENSITIVE)
             frozen = frozenset(labels)
             key = (node_id, output.name)
             if key in self._outputs:
@@ -243,7 +245,11 @@ class PolicyGate:
         sink_taints = set()
         for labels in input_taints.values():
             sink_taints.update(labels)
-        if spec.side_effect in _TAINT_SINKS and (
+        is_taint_sink = (
+            spec.side_effect in _TAINT_SINKS
+            and not (spec.side_effect == SideEffect.NETWORK and spec.network_read_only)
+        )
+        if is_taint_sink and (
             TaintLabel.UNTRUSTED in sink_taints or TaintLabel.SENSITIVE in sink_taints
         ):
             if risk < RiskLevel.L3_EXPLICIT:

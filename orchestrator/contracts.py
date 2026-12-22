@@ -63,6 +63,8 @@ class OutputSpec:
     # None conservatively inherits taint from every consumed input parameter.
     # A tuple narrows propagation to explicitly declared source parameters.
     taint_from_params: tuple[str, ...] | None = None
+    # Mark outputs that may contain private user data, even when not untrusted.
+    sensitive: bool = False
 
 
 RiskFunction = Callable[[Mapping[str, Any]], RiskLevel]
@@ -85,6 +87,8 @@ class SkillSpec:
     risk_policy_version: int = 1
     risk_fn: RiskFunction | None = field(default=None, compare=False, repr=False)
     requires_gpu: bool = False
+    # True only for inbound/read-only network skills; outbound network remains a taint sink.
+    network_read_only: bool = False
 
 
 @dataclass(frozen=True)

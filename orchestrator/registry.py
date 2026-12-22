@@ -57,6 +57,7 @@ def _spec_payload(spec: SkillSpec) -> dict:
         "risk_policy_id": spec.risk_policy_id,
         "risk_policy_version": spec.risk_policy_version,
         "requires_gpu": spec.requires_gpu,
+        "network_read_only": spec.network_read_only,
     }
 
 

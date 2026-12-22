@@ -42,6 +42,7 @@ throws or returns anything other than RiskLevel fails closed.
 Taint labels are created by trusted runtime code, never by planner JSON.
 
 - An output of a skill declared `reads_untrusted=True` receives UNTRUSTED taint.
+- An output declared `sensitive=True` receives SENSITIVE taint.
 - An output inherits taint from its declared source input parameters.
 - `OutputSpec.taint_from_params=None` conservatively inherits from all input params.
 - An explicit tuple narrows inheritance to the listed parameter names.

@@ -191,3 +191,17 @@ def test_output_taint_ledger_is_append_only_and_prevents_declassification():
     ledger.record_outputs("one",spec,{})
     with pytest.raises(PolicyError,match="immutable"):
         ledger.record_outputs("one",spec,{})
+
+
+def test_network_direction_is_pinned_in_registry_digest():
+    inbound = SkillSpec(
+        "network_task",1,"Network",side_effect=SideEffect.NETWORK,
+        uses_network=True,network_read_only=True,
+    )
+    outbound = SkillSpec(
+        "network_task",1,"Network",side_effect=SideEffect.NETWORK,
+        uses_network=True,network_read_only=False,
+    )
+    first=SkillRegistry([inbound]); first.freeze()
+    second=SkillRegistry([outbound]); second.freeze()
+    assert first.digest != second.digest
