@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from orchestrator.creator_skill import creator_skill_specs
+from orchestrator.skills.creator import creator_skill_specs
 from orchestrator.planner_llm import ConstrainedPlanner, PlannerError
 from orchestrator.registry import SkillRegistry
 
