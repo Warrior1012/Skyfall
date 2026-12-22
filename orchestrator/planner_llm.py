@@ -61,6 +61,7 @@ class ConstrainedPlanner:
                         "minimum": p.minimum,
                         "maximum": p.maximum,
                         "choices": list(p.choices),
+                        "sensitive": p.sensitive,
                     }
                     for p in spec.params
                 ],
