@@ -33,13 +33,11 @@
 | M10 | Complete | Offline editable PowerPoint generator with fixed layouts and themes |
 | M11 | Complete | Guided CLI, proposal preview, RUN gate, typed approvals, single-instance lock and recovery report |
 | M12 | Complete | Manual opt-in local FTS5 memory, off by default, no automatic capture or prompt injection |
-| M13 | Implemented; CI pending | One-URL public HTTPS research capture with pinned DNS/IP, TLS validation, no redirects and bounded sanitized text |
+| M13 | Complete; Windows CI passed | One-URL public HTTPS research capture with pinned DNS/IP, TLS validation, no redirects and bounded sanitized text |
 
 ## Windows CI evidence
 
-The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 passed, 19 skipped**. The skips include POSIX-only and explicitly opt-in interactive-desktop tests. This is not proof of physical microphone, Edge, Blender, FFmpeg, SAPI or interactive UIA acceptance on the user's laptop.
-
-M13 is a new change and must pass its own Windows CI run before it is treated as validated.
+The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 passed, 19 skipped**. The M13 branch head (commit 3a8b9352) passed the hosted Windows suite: **663 passed, 19 skipped**. The skips include POSIX-only and explicitly opt-in interactive-desktop tests. This is not proof of physical microphone, Edge, Blender, FFmpeg, SAPI or interactive UIA acceptance on the user's laptop.
 
 ## Current architecture
 
