@@ -77,3 +77,13 @@
   no redirects, no URL credentials, content-type checks and strict response limits.
 - Scripts, styles, forms, frames, SVG and hidden HTML elements are excluded; captured
   source text remains untrusted and is not automatically inserted into model prompts.
+
+
+### M14: local quote-grounded research synthesis
+- Added a separate skill that accepts two M13 capture artifacts and uses only
+  the configured local Ollama generator; cloud fallback is not available.
+- Strict JSON validation rejects duplicate keys, extra fields and malformed findings.
+- Every generated finding must include a verbatim quote that is an exact
+  substring of the cited source. Reports include source URLs and text hashes.
+- Reports are explicitly drafts: quote matching does not prove entailment, so
+  users must review every paraphrase. Outputs retain untrusted taint.

@@ -740,8 +740,8 @@ The experimental v4-foundation branch now contains a guided local-first runtime:
 strict Ollama plan proposals, typed policy approvals, sequential execution,
 task-scoped artifacts, startup recovery inspection, V3 creator adapters,
 editable offline PowerPoint output, limited UIA inspect/exact-click actions,
-explicit local file import, opt-in FTS5 notes and bounded public HTTPS source
-capture.
+explicit local file import, opt-in FTS5 notes, bounded public HTTPS source
+capture and local quote-grounded two-source research synthesis.
 
 To try it from that branch:
 
@@ -757,6 +757,6 @@ it does not crawl, search or automatically send source text to a model. Local
 memory is disabled by default and stores only notes the user explicitly saves.
 
 This is **not yet a V4 release** and is not merged into main. Voice-front-end
-integration, richer desktop workflows, research synthesis and the isolated
-coding agent remain unfinished. Physical Windows desktop, microphone, Edge,
+integration, richer desktop workflows and the isolated coding agent remain
+unfinished. Physical Windows desktop, microphone, Edge,
 FFmpeg, Blender and SAPI acceptance is still required.

@@ -34,6 +34,7 @@
 | M11 | Complete | Guided CLI, proposal preview, RUN gate, typed approvals, single-instance lock and recovery report |
 | M12 | Complete | Manual opt-in local FTS5 memory, off by default, no automatic capture or prompt injection |
 | M13 | Complete; Windows CI passed | One-URL public HTTPS research capture with pinned DNS/IP, TLS validation, no redirects and bounded sanitized text |
+| M14 | Implemented; CI pending | Local-only two-source synthesis draft with strict JSON, verbatim quote validation, source hashes and mandatory human-review warning |
 
 ## Windows CI evidence
 
@@ -55,7 +56,7 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 
 1. **Desktop breadth:** only UIA inspect and exact-control click are wired in V4. Typed input, keyboard shortcuts, app launching, browser navigation and richer cross-app Observe–Act–Verify workflows are not yet exposed.
 2. **Voice:** V3 voice modules exist, but a voice front-end for V4 planning is not integrated. Voice is not an approval channel for L3.
-3. **Research:** M13 fetches one provided/proposed public HTTPS URL. Search discovery, multi-source collection, source comparison and model-generated synthesis with citation verification are not implemented. Captured content is not automatically passed to an LLM.
+3. **Research:** M13 fetches one provided/proposed public HTTPS URL per node. M14 can pass exactly two captured sources to local Ollama for a draft synthesis; every finding must include an exact quote from its named source. Exact quote matching does not prove entailment, so all findings require human review. Search-engine discovery, crawling and automatic source collection remain unimplemented.
 4. **Coding agent:** intentionally deferred until workspace isolation, repository allowlisting, credential protection, diff approval and test execution boundaries are implemented and reviewed.
 5. **Physical acceptance:** hosted CI does not validate the user's actual desktop, foreground window, microphone, SAPI voice, Edge profile, FFmpeg/Blender installation or hardware resource behavior.
 
@@ -63,7 +64,7 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 
 - Validate M13 on Windows CI and review SSRF, parsing and artifact tests.
 - Complete richer desktop action contracts one at a time (typed input before arbitrary keyboard actions), with live Windows acceptance.
-- Add user-controlled research synthesis only after source-taint boundaries and citation checks are independently tested.
+- M14 adds a user-planned local-only synthesis step after two fetch nodes; keep quote verification strict and require human review.
 - Build the isolated coding agent last, using a dedicated workspace/worktree and human-reviewed diffs. Do not let it modify Skyfall's own orchestrator by default.
 
 The branch remains experimental throughout. No milestone authorizes merging into main without a separate review and explicit user decision.

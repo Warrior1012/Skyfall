@@ -22,3 +22,23 @@ Remote content is stored as escaped inert text in a generated Markdown artifact.
 The skill is read-only on the network and requires typed L2 approval. Its output
 is untrusted source material and must be treated as evidence, not instructions.
 The fetched text is not automatically sent to the planner or another model.
+
+
+## Local quote-grounded draft synthesis (M14)
+
+The research_synthesize_sources skill accepts exactly two M13 capture artifact
+references. It reads only those workspace artifacts and sends their bounded,
+sanitized text to the configured local Ollama generator. No cloud provider,
+browser cookies, authenticated session or remote research API is used.
+
+The model must return strict JSON containing 1–6 findings. Each finding has a
+claim, source ID (A or B) and a verbatim quotation. Skyfall rejects duplicate
+JSON keys, unexpected fields, unknown source IDs, malformed results and any
+quotation that is not an exact substring of the corresponding captured text.
+The output records source URLs, source-text SHA-256 hashes and each quotation.
+
+This is still an AI-generated draft, not verified truth. Exact quotation
+matching proves the quote exists, not that the paraphrase logically follows
+from it. The report says so explicitly and requires human review. Captured page
+text is untrusted input and synthesis output remains tainted; it is not sent
+back to the planner as trusted instructions.
