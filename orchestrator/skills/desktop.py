@@ -56,7 +56,7 @@ def desktop_skill_specs() -> tuple[SkillSpec, ...]:
             name="desktop_click_control", version=1,
             description="Click one visible enabled UIA control named in a fresh desktop_inspect_window snapshot. The snapshot must be a ParamRef.",
             params=(
-                ParamSpec("target", ValueType.STRING, required=False, max_length=160),
+                ParamSpec("target", ValueType.STRING, required=False, max_length=160, sensitive=True),
                 ParamSpec("control_name", ValueType.STRING, max_length=160, sensitive=True),
                 ParamSpec("control_type", ValueType.STRING, required=False, choices=tuple(sorted(_CLICKABLE_TYPES))),
                 ParamSpec("snapshot", ValueType.JSON),
