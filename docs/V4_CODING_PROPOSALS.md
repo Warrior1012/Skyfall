@@ -17,9 +17,13 @@ node, with a short instruction describing the coordinated change.
 The local Ollama response must be strict JSON with exactly two keys, `a` and
 `b`. The combined source is limited to 4,000 characters and combined candidate
 text to 6,000 characters so the request stays bounded for the configured local
-4,096-token context window. Skyfall validates both candidates, rejects secret-like content, performs
-syntax-only checks for Python/JSON/TOML, records per-file SHA-256 hashes, and
+4,096-token context window. The prompt is capped at 60 KiB and generation at
+2,048 tokens to match the actual local Ollama adapter. Skyfall validates both
+candidates, rejects secret-like content, performs syntax-only checks for
+Python/JSON/TOML, records per-file SHA-256 hashes as sensitive metadata, and
 writes two candidates plus a combined unified diff under the task workspace.
+The verifier rereads both source artifacts, recomputes source and candidate
+hashes, and compares the exact regenerated diff before accepting completion.
 The source-to-candidate mapping is fixed and cannot be changed by the model.
 
 ## Safety boundaries
@@ -46,4 +50,5 @@ It has bounded source, prompt, candidate and diff sizes. It does not index
 repositories, follow imports, resolve dependency graphs, apply patches, run
 tests, rollback edits or modify Skyfall's own orchestrator automatically.
 Those operations remain deferred until a stronger filesystem/process
-isolation model and explicit diff-approval workflow are implemented.
+isolation model, explicit diff-approval workflow and bounded Windows test-runner
+sandbox are implemented.

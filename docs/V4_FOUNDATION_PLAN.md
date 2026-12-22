@@ -38,9 +38,9 @@
 | M15 | Complete; covered by M17 Windows CI | Exact UIA Edit text entry with fresh-snapshot matching, password-field rejection, typed L3 approval and in-memory read-back verification |
 | M16 | Complete; covered by M17 Windows CI | Optional one-shot local voice task dictation with explicit microphone opt-in and confidence gating; all action approvals remain typed |
 | M17 | Complete; Windows CI passed | Local-only code edit proposal builder for explicitly imported text/code files; emits candidate and unified diff to workspace only, without editing originals or running code |
-| M18 | Implemented; Windows CI pending | Coordinated two-file local code proposal with exact source mapping, strict JSON output, per-file hashes and combined diff; review-only, no patch application or code execution |
-| M19 | Implemented; Windows CI pending | Fixed-provider public search discovery, pinned HTTPS request, five-result cap, credential screening, untrusted result artifact; no automatic fetching or crawling |
-| M20 | Implemented; Windows CI pending | Guided CLI prints registered artifact paths after task execution, with workspace-confinement checks and no automatic file opening |
+| M18 | Complete; Windows CI passed | Coordinated two-file local code proposal with exact source mapping, strict JSON output, per-file hashes and combined diff; review-only, no patch application or code execution |
+| M19 | Complete; Windows CI passed | Fixed-provider public search discovery, pinned HTTPS request, five-result cap, credential screening, untrusted result artifact; no automatic fetching or crawling |
+| M20 | Complete; Windows CI passed | Guided CLI prints registered artifact paths after task execution, with workspace-confinement checks and no automatic file opening |
 
 ## Windows CI evidence
 
@@ -62,8 +62,8 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 
 1. **Desktop breadth:** V4 supports UIA inspect, exact-control click and exact UIA Edit text entry. Keyboard shortcuts, app launching, browser navigation and richer cross-app Observe–Act–Verify workflows remain deferred.
 2. **Voice:** M16 adds optional one-shot local push-to-talk task dictation to V4. It requires typed microphone opt-in and confidence-gates the transcript. It cannot approve or execute anything. Wake-word/hands-free sessions and V4 TTS remain deferred.
-3. **Research:** M13 fetches one provided/proposed public HTTPS URL per node. M14 can pass exactly two captured sources to local Ollama for a draft synthesis; every finding must include an exact quote from its named source. Exact quote matching does not prove entailment, so all findings require human review. Search discovery is implemented through one fixed DuckDuckGo HTML endpoint; multi-query search, crawling and automatic source collection remain unimplemented.
-4. **Coding agent:** M17 adds a review-only local code edit proposal for one imported file; M18 extends this to exactly two imported files with per-file hashes and exact diff verification. Neither applies changes to a repository or runs tests/commands. Full repository indexing, larger multi-file planning, patch application, automated test execution and rollback are still deferred until isolation and review gates are implemented.
+3. **Research:** M13 fetches one provided/proposed public HTTPS URL per node. M14 can pass exactly two captured sources to local Ollama for a draft synthesis; every finding must include an exact quote from its named source. Exact quote matching does not prove entailment, so all findings require human review. Search discovery is implemented through one fixed DuckDuckGo HTML endpoint, one query per task and at most five results. Queries are sent to DuckDuckGo after typed L2 approval; result links are not fetched automatically. Multi-query search, crawling and automatic source collection remain unimplemented.
+4. **Coding agent:** M17 adds a review-only local code edit proposal for one imported file; M18 extends this to exactly two imported files with per-file hashes and exact diff verification. Neither applies changes to a repository or runs tests/commands. Full repository indexing, changes spanning more than two imported files, repository patch application, isolated test execution and rollback are still deferred until stronger workspace/process isolation and explicit diff-review gates are implemented.
 5. **Physical acceptance:** hosted CI does not validate the user's actual desktop, foreground window, microphone, SAPI voice, Edge profile, FFmpeg/Blender installation or hardware resource behavior.
 
 ## Next sequence
@@ -74,5 +74,6 @@ The M12 branch head (commit 506d79ff) passed the hosted Windows suite: **654 pas
 - M18 adds exactly two explicitly imported files to the coding proposal flow. The next coding milestone remains deferred: isolated repository worktrees, explicit diff approval, bounded test runners and rollback. Never let the agent modify Skyfall's own orchestrator by default.
 - M19 adds DuckDuckGo search discovery with a pinned HTTPS request, but results are only leads: the user must review each result and request a separate source fetch.
 - M20 makes generated research and coding artifacts discoverable by printing only registered paths that resolve inside the task workspace.
+- Before calling V4 release-ready, complete the manual checklist in docs/V4_PHYSICAL_ACCEPTANCE.md on the target Windows laptop; hosted CI does not perform these interactive checks.
 
 The branch remains experimental throughout. No milestone authorizes merging into main without a separate review and explicit user decision.
