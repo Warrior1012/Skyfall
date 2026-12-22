@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-import re
 from typing import Any
 
 from safety import is_unc_or_device_path
@@ -43,7 +42,6 @@ def import_skill_specs() -> tuple[SkillSpec, ...]:
             ),
             params=(
                 ParamSpec("source_path", ValueType.STRING, max_length=4096, sensitive=True),
-                ParamSpec("filename", ValueType.STRING, required=False, max_length=120),
             ),
             outputs=(
                 OutputSpec("artifact", ValueType.ARTIFACT, sensitive=True),
@@ -56,24 +54,6 @@ def import_skill_specs() -> tuple[SkillSpec, ...]:
             timeout_s=600,
         ),
     )
-
-
-def _safe_filename(source: Path, supplied: Any) -> str:
-    name = source.name if supplied is None or supplied == "" else supplied
-    if not isinstance(name, str) or not name.strip() or len(name) > 120:
-        raise ImportSkillError("Import filename must be 1–120 characters.")
-    if name in {".", ".."} or "/" in name or "\\" in name or ":" in name:
-        raise ImportSkillError("Import filename must be a plain filename, not a path.")
-    candidate = Path(name)
-    suffix = candidate.suffix.casefold()
-    if suffix not in _ALLOWED_EXTENSIONS:
-        raise ImportSkillError("This file type is not supported for import.")
-    if suffix != source.suffix.casefold():
-        raise ImportSkillError("Import filename must retain the source file extension.")
-    stem = re.sub(r"[^A-Za-z0-9_-]+", "-", candidate.stem).strip("-_")
-    if not stem:
-        stem = "imported-file"
-    return f"{stem[:80]}{suffix}"
 
 
 def _validate_source_path(raw: Any) -> Path:
@@ -97,8 +77,8 @@ def _validate_source_path(raw: Any) -> Path:
 def _execute_import(context: ExecutionContext, params: Mapping[str, Any]) -> Mapping[str, Any]:
     context.check_cancelled()
     source = _validate_source_path(params.get("source_path"))
-    filename = _safe_filename(source, params.get("filename"))
-    relative = f"imports/{context.node_id}/{filename}"
+    # Never copy the user's original filename into durable artifact metadata.
+    relative = f"imports/{context.node_id}/source{source.suffix.casefold()}"
     artifact = context.workspace.import_file(
         source, relative, max_bytes=context.workspace.max_artifact_bytes,
     )
