@@ -247,3 +247,30 @@ def test_keyboard_interrupt_during_non_idempotent_skill_becomes_outcome_unknown(
     assert result.status=="interrupted"
     assert store.list_nodes("plan-001")[0]["state"]=="outcome_unknown"
     assert store.get_plan("plan-001")["status"]=="interrupted"
+
+
+def test_sensitive_outputs_are_not_persisted_in_v4_history(tmp_path):
+    registry=SkillRegistry([
+        SkillSpec(
+            "inspect_sensitive",1,"Inspect private UI labels.",
+            params=(),
+            outputs=(OutputSpec("snapshot",ValueType.JSON,sensitive=True),),
+            base_risk=RiskLevel.L1_AUTO,side_effect=SideEffect.NONE,
+            reads_untrusted=True,
+        )
+    ])
+    raw='{"version":1,"nodes":[{"id":"inspect","skill":"inspect_sensitive","params":{}}]}'
+    validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
+    runtime.register(
+        "inspect_sensitive",1,
+        execute=lambda _ctx,_params:{"snapshot":{"private_title":"Banking"}},
+    )
+    runtime.freeze()
+    result=Executor(registry,store,policy,runtime).run(
+        validated,plan_id="plan-001",workspace=workspace,
+    )
+    assert result.status=="completed"
+    row=store.list_nodes("plan-001")[0]
+    assert row["output_json"]=="{}"
+    assert "Banking" not in row["output_json"]
+
