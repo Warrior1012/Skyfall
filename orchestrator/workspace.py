@@ -12,6 +12,7 @@ import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
+import stat
 import tempfile
 import threading
 from typing import Iterable
@@ -242,6 +243,135 @@ class Workspace:
                 size_bytes=size,
                 sha256=self._hash_file(target),
             )
+
+    def import_file(
+        self,
+        source_path: str | os.PathLike,
+        relative_path: str,
+        *,
+        max_bytes: int | None = None,
+    ) -> Artifact:
+        """Stream one regular local file into the workspace without overwriting.
+
+        The source is checked for network/device paths, symlinks and reparse
+        points before and after opening. Copying is bounded, hashed while
+        streaming, fsynced, and atomically linked into a new destination.
+        """
+        if not isinstance(source_path, (str, os.PathLike)):
+            raise WorkspaceError("Import source must be a filesystem path.")
+        raw_source = os.fspath(source_path)
+        if not isinstance(raw_source, str) or not raw_source.strip() or len(raw_source) > 4096:
+            raise WorkspaceError("Import source path must be non-empty text of at most 4096 characters.")
+        # UNC and Win32 device namespaces are intentionally outside the import trust boundary.
+        normalised_source = raw_source.replace("/", "\\")
+        if normalised_source.startswith("\\\\") or raw_source.startswith("//"):
+            raise WorkspaceError("Network, UNC and device paths cannot be imported.")
+        if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 1):
+            raise WorkspaceError("max_bytes must be a positive integer.")
+        limit = self.max_artifact_bytes if max_bytes is None else min(max_bytes, self.max_artifact_bytes)
+
+        source = Path(raw_source).expanduser()
+        if not source.is_absolute():
+            raise WorkspaceError("Import source must be an absolute path.")
+        try:
+            _check_no_reparse_components(source)
+            resolved_source = source.resolve(strict=True)
+            _check_no_reparse_components(resolved_source)
+            before = resolved_source.stat()
+        except WorkspaceError:
+            raise
+        except (OSError, RuntimeError):
+            raise WorkspaceError("Import source could not be safely resolved.") from None
+        if not stat.S_ISREG(before.st_mode) or _is_reparse_point(resolved_source):
+            raise WorkspaceError("Only regular non-reparse files can be imported.")
+        if before.st_size < 1 or before.st_size > limit:
+            raise WorkspaceError("Import source is empty or exceeds the configured file-size limit.")
+
+        with self._lock:
+            target = self.safe_path(relative_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _check_no_reparse_components(target.parent)
+            if target.exists():
+                raise WorkspaceError("Artifact already exists; import never overwrites.")
+            self._check_capacity(before.st_size)
+            fd, temporary_name = tempfile.mkstemp(prefix=".skyfall-tmp-", dir=str(target.parent))
+            temporary = Path(temporary_name)
+            digest = hashlib.sha256()
+            copied = 0
+            try:
+                # O_NOFOLLOW protects platforms that expose it; Windows receives
+                # the pre/post reparse checks and identity/size/mtime comparison.
+                flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+                source_fd = os.open(str(resolved_source), flags)
+                try:
+                    opened = os.fstat(source_fd)
+                    if not stat.S_ISREG(opened.st_mode):
+                        raise WorkspaceError("Import source changed to a non-regular file.")
+                    if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns) != (
+                        before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns
+                    ):
+                        raise WorkspaceError("Import source changed while being opened.")
+                    with os.fdopen(fd, "wb") as destination, os.fdopen(source_fd, "rb") as origin:
+                        fd = -1
+                        source_fd = -1
+                        while True:
+                            chunk = origin.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            copied += len(chunk)
+                            if copied > limit or copied > self.max_artifact_bytes:
+                                raise WorkspaceError("Import source exceeded the configured size limit while copying.")
+                            destination.write(chunk)
+                            digest.update(chunk)
+                        destination.flush()
+                        os.fsync(destination.fileno())
+                        after_open = os.fstat(origin.fileno())
+                finally:
+                    if source_fd >= 0:
+                        os.close(source_fd)
+
+                try:
+                    after_path = resolved_source.stat()
+                    _check_no_reparse_components(resolved_source)
+                except (OSError, RuntimeError):
+                    raise WorkspaceError("Import source changed or became inaccessible during copying.") from None
+                identity_before = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+                identity_after = (after_open.st_dev, after_open.st_ino, after_open.st_size, after_open.st_mtime_ns)
+                path_after = (after_path.st_dev, after_path.st_ino, after_path.st_size, after_path.st_mtime_ns)
+                if copied != before.st_size or identity_after != identity_before or path_after != identity_before:
+                    raise WorkspaceError("Import source changed during copying; partial import discarded.")
+
+                _check_no_reparse_components(target.parent)
+                try:
+                    os.link(temporary, target)
+                except FileExistsError:
+                    raise WorkspaceError("Artifact appeared during import; refusing to overwrite.") from None
+                temporary.unlink(missing_ok=True)
+
+                if not target.is_file() or _is_reparse_point(target):
+                    raise WorkspaceError("Imported artifact failed post-write verification.")
+                if target.stat().st_size != copied or self._hash_file(target) != digest.hexdigest():
+                    raise WorkspaceError("Imported artifact hash or size verification failed.")
+                return Artifact(
+                    relative_path="/".join(_relative_parts(relative_path)),
+                    absolute_path=target,
+                    size_bytes=copied,
+                    sha256=digest.hexdigest(),
+                )
+            except WorkspaceError:
+                raise
+            except OSError as exc:
+                raise WorkspaceError(f"Atomic file import failed ({type(exc).__name__}).") from None
+            finally:
+                if fd >= 0:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def read_bytes(self, relative_path: str, *, max_bytes: int | None = None) -> bytes:
         target = self.safe_path(relative_path)
