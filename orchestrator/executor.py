@@ -325,7 +325,8 @@ class Executor:
 
             try:
                 token.check()
-            except ExecutionCancelled:
+            except (ExecutionCancelled, KeyboardInterrupt):
+                token.cancel()
                 state = current_row["state"]
                 if state in {"pending", "awaiting_approval"}:
                     self.state_store.transition_node(plan_id, node.node_id, "cancelled", error_code="E_EXEC_CANCELLED")
@@ -370,7 +371,8 @@ class Executor:
                 )
                 outputs_by_node[node.node_id] = outputs
                 completed.append(node.node_id)
-            except ExecutionCancelled:
+            except (ExecutionCancelled, KeyboardInterrupt):
+                token.cancel()
                 if gpu_lease is not None:
                     try:
                         gpu_lease.release()
