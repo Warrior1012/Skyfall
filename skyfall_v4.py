@@ -119,6 +119,9 @@ def _capture_voice_objective(*, confirmed: bool, listen=None, preflight=None):
         except VoiceCommandError:
             raise
         except Exception as exc:
+            detail = str(exc).strip()
+            if detail and ("missing" in detail.casefold() or "install" in detail.casefold()):
+                raise VoiceCommandError(detail[:300]) from None
             raise VoiceCommandError(
                 f"Optional voice preflight failed ({type(exc).__name__})."
             ) from None
