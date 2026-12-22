@@ -106,7 +106,7 @@ def _browser_url(window, process_name: str) -> str:
                 return normalized
         except Exception:
             continue
-    raise DesktopAutomationError("Browser capture blocked: trusted browser address control was not found.")
+    raise DesktopAutomationError("Browser capture blocked: trusted browser address control for the current URL was not found.")
 
 def _window_handle(window):
     """Read a pywinauto HWND whether the wrapper exposes handle as a method or int."""

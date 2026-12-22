@@ -59,7 +59,7 @@ def is_unc_or_device_path(path_str: str) -> bool:
     if raw.startswith("\\\\") or raw.startswith("//"):
         return True
     lowered = raw.casefold()
-    return lowered.startswith("\\\\?\\") or lowered.startswith("\\\.\\")
+    return lowered.startswith(chr(92) * 2 + "?" + chr(92)) or lowered.startswith(chr(92) * 2 + "." + chr(92))
 
 
 class StopController:

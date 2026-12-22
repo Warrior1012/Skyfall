@@ -16,9 +16,11 @@ from .contracts import (
 )
 from .registry import SkillRegistry
 from .planning import PlanValidationError, validate_plan_json
+from .workspace import Artifact, Workspace, WorkspaceError
 
 __all__ = [
     "OutputSpec", "ParamRef", "ParamSpec", "Plan", "RiskLevel",
     "SideEffect", "SkillSpec", "TaskNode", "ValidatedPlan", "ValueType",
     "SkillRegistry", "PlanValidationError", "validate_plan_json",
+    "Artifact", "Workspace", "WorkspaceError",
 ]
