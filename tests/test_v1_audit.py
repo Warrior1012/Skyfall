@@ -34,8 +34,12 @@ class _FakeHTTPResponse:
         self._payload = payload.encode("utf-8")
         self.status = status
 
-    def read(self):
-        return self._payload
+    def read(self, size=-1):
+        if size is None or size < 0:
+            chunk, self._payload = self._payload, b""
+            return chunk
+        chunk, self._payload = self._payload[:size], self._payload[size:]
+        return chunk
 
     def __enter__(self):
         return self
@@ -576,3 +580,76 @@ def test_B04_upi_title_match_uses_word_boundaries(tmp_db):
         with pytest.raises(SafetyError) as exc:
             gate.assert_capture_allowed(title, "chrome.exe")
         assert exc.value.code == "E_PRIV_02"
+
+
+def test_cloud_endpoint_must_match_the_selected_provider_host(tmp_db):
+    gate = SafetyGate(tmp_db, "FREE_CLOUD_OPT_IN")
+    cfg = AppConfig(
+        privacy_mode="FREE_CLOUD_OPT_IN",
+        cloud_base_url="https://evil.example.com/openai/v1",
+        cloud_model="model",
+        cloud_provider="groq",
+    )
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    with patch.object(provider, "_credential", return_value="fake-key"):
+        with pytest.raises(SafetyError, match="allow-listed"):
+            provider.cloud_chat(
+                [{"role": "user", "content": "hello"}],
+                payload_cropped=True, contains_sensitive=False, user_consented=True,
+            )
+
+
+def test_cloud_payload_sensitive_scan_cannot_be_overridden_by_false_flag(tmp_db):
+    gate = SafetyGate(tmp_db, "FREE_CLOUD_OPT_IN")
+    cfg = AppConfig(privacy_mode="FREE_CLOUD_OPT_IN", cloud_model="model")
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    with patch.object(provider, "_credential", return_value="fake-key"):
+        with pytest.raises(SafetyError):
+            provider.cloud_chat(
+                [{"role": "user", "content": "My OTP is 123456"}],
+                payload_cropped=True, contains_sensitive=False, user_consented=True,
+            )
+
+
+def test_ollama_request_is_bounded_and_unloads_after_generation(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    cfg = AppConfig(privacy_mode="PRIVATE", ollama_base_url="http://127.0.0.1:11434", ollama_model="local")
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    observed = {}
+    def fake_open(req):
+        observed.update(json.loads(req.data.decode("utf-8")))
+        return _FakeHTTPResponse(json.dumps({"response": "ok"}))
+    with patch.object(provider, "_open_no_redirect", side_effect=fake_open):
+        assert provider.ollama_generate("hello") == "ok"
+    assert observed["keep_alive"] == 0
+    assert observed["options"]["num_ctx"] == 4096
+    assert observed["options"]["num_predict"] == 512
+
+
+def test_paid_spend_reservation_is_atomic_and_conservative(tmp_db):
+    one = tmp_db.reserve_llm_call(
+        provider="groq", model="test", budget_usd=1.0, reserve_cost_usd=0.7,
+        estimated_input_tokens=20, reserve_output_tokens=100,
+    )
+    with pytest.raises(ValueError, match="exceeded"):
+        tmp_db.reserve_llm_call(
+            provider="groq", model="test", budget_usd=1.0, reserve_cost_usd=0.4,
+            estimated_input_tokens=20, reserve_output_tokens=100,
+        )
+    tmp_db.finalize_reserved_llm_call(
+        one, input_tokens=10, cached_tokens=0, output_tokens=20,
+        cost_usd=0.03, latency_ms=10, http_status=200,
+    )
+    assert tmp_db.get_monthly_spend_usd() == pytest.approx(0.03)
+
+
+def test_paid_cloud_requires_pricing_and_durable_budget_tracking(tmp_db):
+    gate = SafetyGate(tmp_db, "PAID_BYOK")
+    cfg = AppConfig(privacy_mode="PAID_BYOK", cloud_model="paid-model", monthly_budget_usd=2.0)
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    with patch.object(provider, "_credential", return_value="fake-key"):
+        with pytest.raises(SafetyError, match="non-zero"):
+            provider.cloud_chat(
+                [{"role": "user", "content": "hello"}],
+                payload_cropped=True, contains_sensitive=False, user_consented=True,
+            )

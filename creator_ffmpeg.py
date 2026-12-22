@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from pathlib import Path
 
 from creator_common import (
@@ -96,17 +97,38 @@ def _video_attempts(ffmpeg: str, crf: int, cq: int):
     return [nvenc, x264] if has_nvenc(ffmpeg) else [x264]
 
 
+def _remove_partial_output(out: Path, *, retries: int = 30, delay_s: float = 0.1) -> bool:
+    """Remove a cancelled encoder's output, retrying transient Windows file locks."""
+    for attempt in range(retries):
+        try:
+            out.unlink(missing_ok=True)
+            return True
+        except PermissionError:
+            if attempt + 1 == retries:
+                return False
+            time.sleep(delay_s)
+    return False
+
+
 def _encode(ffmpeg, build_args, out: Path, attempts, stop_check):
     last_error = ""
     for name, vargs in attempts:
         try:
             code, err = run_bounded([ffmpeg, *build_args(vargs), str(out)], timeout=ENCODE_TIMEOUT, stop_check=stop_check)
-        except BaseException:
-            out.unlink(missing_ok=True)  # never leave a half-written file behind
+        except BaseException as original:
+            # On Windows the OS can keep an encoder's output handle alive briefly
+            # after process-tree termination. Retry cleanup without masking Ctrl+C
+            # or the caller's cancellation exception.
+            if not _remove_partial_output(out):
+                try:
+                    original.add_note("Skyfall could not remove the partial FFmpeg output because it remained locked.")
+                except Exception:
+                    pass
             raise
         if code == 0 and out.exists() and out.stat().st_size > 0:
             return name
-        out.unlink(missing_ok=True)
+        if not _remove_partial_output(out):
+            raise CreatorError("FFmpeg failed and its partial output remained locked; no new encode was started.")
         last_error = (err.strip().splitlines() or ["unknown error"])[-1][:200]
     raise CreatorError(f"FFmpeg could not create the file ({last_error}).")
 

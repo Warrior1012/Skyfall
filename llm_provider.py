@@ -1,5 +1,8 @@
 """Optional model adapters for Skyfall V2. PRIVATE mode never calls a cloud endpoint."""
 import json
+import math
+import re
+import sqlite3
 import time
 import urllib.error
 import urllib.request
@@ -9,6 +12,17 @@ from safety import PrivacyMode, SafetyError
 
 SERVICE_NAME = "Skydive-Lite"
 ALLOWED_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+ALLOWED_CLOUD_ENDPOINTS = {
+    "groq": {"api.groq.com": "/openai/v1"},
+    "openrouter": {"openrouter.ai": "/api/v1"},
+    "openai": {"api.openai.com": "/v1"},
+    "gemini": {"generativelanguage.googleapis.com": "/v1beta/openai"},
+}
+MAX_CLOUD_REQUEST_BYTES = 512 * 1024
+MAX_CLOUD_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_OLLAMA_PROMPT_BYTES = 64 * 1024
+MAX_OLLAMA_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_OUTPUT_TOKENS = 2048
 
 
 class ProviderError(RuntimeError):
@@ -43,19 +57,78 @@ def _validate_local_url(url: str) -> str:
     return cleaned.rstrip("/")
 
 
-def _validate_cloud_url(url: str) -> str:
+def _validate_cloud_url(url: str, provider: str) -> str:
+    """Allow only a known provider hostname and its expected API base path."""
     cleaned = (url or "").strip()
     try:
         parsed = urlparse(cleaned)
+        port = parsed.port
     except ValueError as exc:
         raise SafetyError("E_PRIV_01", "Invalid cloud base URL.") from exc
-    if parsed.scheme.casefold() != "https":
-        raise SafetyError("E_PRIV_01", "Cloud endpoints must use https://.")
-    if not parsed.hostname:
-        raise SafetyError("E_PRIV_01", "Cloud endpoint hostname is missing.")
-    if parsed.username or parsed.password:
-        raise SafetyError("E_PRIV_01", "Cloud URL must not include embedded credentials.")
-    return cleaned.rstrip("/")
+    provider_key = (provider or "").strip().casefold()
+    expected = ALLOWED_CLOUD_ENDPOINTS.get(provider_key)
+    host = (parsed.hostname or "").casefold().rstrip(".")
+    expected_path = expected.get(host) if expected else None
+    if parsed.scheme.casefold() != "https" or not host or not expected_path:
+        raise SafetyError("E_PRIV_01", "Cloud host is not allow-listed for the selected provider.")
+    if port not in (None, 443) or parsed.username or parsed.password:
+        raise SafetyError("E_PRIV_01", "Cloud endpoint may not use custom ports or embedded credentials.")
+    path = parsed.path.rstrip("/")
+    if path != expected_path or parsed.query or parsed.fragment:
+        raise SafetyError("E_PRIV_01", "Cloud endpoint path, query or fragment is not approved.")
+    return f"https://{host}{expected_path}"
+
+
+def _read_limited(response, limit: int, stop_check=None) -> str:
+    """Read a response in bounded chunks and honour cooperative cancellation."""
+    chunks = []
+    total = 0
+    while True:
+        if stop_check is not None:
+            stop_check()
+        chunk = response.read(min(64 * 1024, limit - total + 1))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            raise ProviderError("E_API_03", "Provider response exceeded the configured size limit.")
+        chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _valid_max_tokens(value: int) -> int:
+    if type(value) is not int or not 1 <= value <= MAX_OUTPUT_TOKENS:
+        raise ProviderError("E_API_02", f"max_tokens must be an integer from 1 to {MAX_OUTPUT_TOKENS}.")
+    return value
+
+
+def _validate_messages(messages) -> str:
+    if not isinstance(messages, list) or not 1 <= len(messages) <= 16:
+        raise SafetyError("E_PRIV_03", "Cloud requests must contain 1–16 minimized text messages.")
+    total_chars = 0
+    clean = []
+    for message in messages:
+        if not isinstance(message, dict) or set(message) != {"role", "content"}:
+            raise SafetyError("E_PRIV_03", "Cloud messages may contain only role and plain-text content.")
+        if message["role"] not in {"system", "user", "assistant"} or not isinstance(message["content"], str):
+            raise SafetyError("E_PRIV_03", "Cloud message role/content is invalid.")
+        total_chars += len(message["content"])
+        clean.append({"role": message["role"], "content": message["content"]})
+    if total_chars > 100_000:
+        raise SafetyError("E_PRIV_03", "Cloud text payload exceeds the minimized-context limit.")
+    return json.dumps(clean, ensure_ascii=False)
+
+
+_SENSITIVE_TEXT = re.compile(
+    r"(?i)(?:\b(?:password|passwd|passcode|otp|cvv|aadhaar|pan card|api[_ -]?key|secret key)\b"
+    r"|\bBearer\s+[A-Za-z0-9._~+/-]{12,}"
+    r"|\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,})"
+    r"|\b\d{12,16}\b)"
+)
+
+
+def _contains_sensitive_text(messages) -> bool:
+    return bool(_SENSITIVE_TEXT.search(_validate_messages(messages)))
 
 
 def _classify_rate_limit(http_status: int, headers) -> str:
@@ -95,17 +168,26 @@ class LLMProvider:
             pass
 
     def _open_no_redirect(self, req):
-        return self._opener.open(req, timeout=self.config.request_timeout_seconds)
+        timeout = max(1, min(int(self.config.request_timeout_seconds), 120))
+        return self._opener.open(req, timeout=timeout)
 
-    def ollama_generate(self, prompt: str, *, task_id=None) -> str:
+    def ollama_generate(self, prompt: str, *, task_id=None, stop_check=None,
+                        max_tokens: int = 512) -> str:
         base_url = _validate_local_url(self.config.ollama_base_url)
         model = (self.config.ollama_model or "").strip()
+        max_tokens = _valid_max_tokens(max_tokens)
+        if not isinstance(prompt, str) or len(prompt.encode("utf-8")) > MAX_OLLAMA_PROMPT_BYTES:
+            raise ProviderError("E_API_02", "Ollama prompt exceeds the 64 KiB input limit.")
         if not model:
             raise ProviderError("E_API_02", "Ollama model name is empty.")
+        if stop_check is not None:
+            stop_check()
         body = json.dumps({
             "model": model,
             "prompt": prompt,
             "stream": False,
+            "keep_alive": 0,
+            "options": {"num_ctx": 4096, "num_predict": max_tokens},
         }).encode("utf-8")
         req = urllib.request.Request(
             f"{base_url}/api/generate",
@@ -116,7 +198,7 @@ class LLMProvider:
         start = time.monotonic()
         try:
             with self._open_no_redirect(req) as response:
-                raw = response.read().decode("utf-8", errors="replace")
+                raw = _read_limited(response, MAX_OLLAMA_RESPONSE_BYTES, stop_check=stop_check)
                 status = getattr(response, "status", 200)
         except SafetyError:
             raise
@@ -173,27 +255,43 @@ class LLMProvider:
         input_price_per_m: float = 0.0,
         output_price_per_m: float = 0.0,
         cached_price_per_m: float = 0.0,
+        max_tokens: int = 512,
+        stop_check=None,
     ) -> str:
+        serialized_messages = _validate_messages(messages)
+        detected_sensitive = _contains_sensitive_text(messages) or bool(contains_sensitive)
         self.safety.authorize_cloud(
-            json.dumps(messages, ensure_ascii=False),
-            payload_cropped=payload_cropped,
-            contains_sensitive=contains_sensitive,
-            user_consented=user_consented,
+            serialized_messages,
+            payload_cropped=bool(payload_cropped),
+            contains_sensitive=detected_sensitive,
+            user_consented=bool(user_consented),
             task_id=task_id,
         )
-        base_url = _validate_cloud_url(self.config.cloud_base_url)
+        if len(serialized_messages.encode("utf-8")) > MAX_CLOUD_REQUEST_BYTES:
+            raise SafetyError("E_PRIV_03", "Cloud payload exceeds the 512 KiB request limit.")
+        max_tokens = _valid_max_tokens(max_tokens)
+        if stop_check is not None:
+            stop_check()
+        base_url = _validate_cloud_url(self.config.cloud_base_url, self.config.cloud_provider)
         model_id = (model if model is not None else self.config.cloud_model or "").strip()
         if not model_id:
             raise ProviderError("E_API_02", "Cloud model ID is empty; refusing request.")
 
-        if self.safety.privacy_mode == PrivacyMode.PAID_BYOK and self.db is not None:
-            budget = float(getattr(self.config, "monthly_budget_usd", 1.00))
+        if self.safety.privacy_mode == PrivacyMode.PAID_BYOK:
+            if self.db is None:
+                raise SafetyError("E_API_04", "Paid API use requires durable spend tracking.")
+            budget = min(float(getattr(self.config, "monthly_budget_usd", 1.00)), 1.00)
             spent = self.db.get_monthly_spend_usd()
             if spent >= budget:
                 raise SafetyError(
                     "E_API_04",
-                    f"Monthly budget cap reached (${spent:.4f} >= ${budget:.2f}).",
+                    f"Monthly budget cap reached ({spent:.4f} >= {budget:.2f} USD).",
                 )
+            prices = (input_price_per_m, output_price_per_m, cached_price_per_m)
+            if any(type(price) not in (int, float) or not math.isfinite(price) or price < 0 for price in prices):
+                raise SafetyError("E_API_04", "Paid API pricing must be finite and non-negative.")
+            if input_price_per_m <= 0 or output_price_per_m <= 0:
+                raise SafetyError("E_API_04", "Paid API use requires explicit non-zero input and output prices.")
 
         account = (
             "free_cloud_api_key"
@@ -205,7 +303,27 @@ class LLMProvider:
             "model": model_id,
             "messages": messages,
             "temperature": 0.2,
-        }).encode("utf-8")
+            "max_tokens": max_tokens,
+        }, ensure_ascii=False).encode("utf-8")
+        reservation_id = None
+        if self.safety.privacy_mode == PrivacyMode.PAID_BYOK:
+            # UTF-8 bytes upper-bound input token count; reserve the full requested output.
+            reserve_cost = (
+                len(body) * max(float(input_price_per_m), float(cached_price_per_m)) / 1_000_000.0
+                + max_tokens * float(output_price_per_m) / 1_000_000.0
+            )
+            try:
+                reservation_id = self.db.reserve_llm_call(
+                    provider=self.config.cloud_provider,
+                    model=model_id,
+                    budget_usd=budget,
+                    reserve_cost_usd=reserve_cost,
+                    estimated_input_tokens=len(body),
+                    reserve_output_tokens=max_tokens,
+                    payload_cropped=True,
+                )
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                raise SafetyError("E_API_04", "Paid API budget reservation failed; request was not sent.") from exc
         req = urllib.request.Request(
             f"{base_url}/chat/completions",
             data=body,
@@ -218,7 +336,7 @@ class LLMProvider:
         start = time.monotonic()
         try:
             with self._open_no_redirect(req) as response:
-                raw = response.read().decode("utf-8", errors="replace")
+                raw = _read_limited(response, MAX_CLOUD_RESPONSE_BYTES, stop_check=stop_check)
                 status = getattr(response, "status", 200)
         except SafetyError:
             raise
@@ -291,19 +409,30 @@ class LLMProvider:
                 + (cached_tok / 1_000_000.0) * float(cached_price_per_m)
                 + (out_tok / 1_000_000.0) * float(output_price_per_m)
             )
-        self._safe_log_call(
-            provider=self.config.cloud_provider,
-            model=model_id,
-            privacy_mode=self.safety.privacy_mode.value,
-            task_id=task_id,
-            input_tokens=in_tok,
-            cached_tokens=cached_tok,
-            output_tokens=out_tok,
-            cost_usd=est_cost,
-            latency_ms=ms,
-            http_status=status,
-            payload_cropped=payload_cropped,
-        )
+            if out_tok > max_tokens:
+                raise ProviderError("E_API_03", "Provider exceeded the requested output-token limit.")
+            try:
+                self.db.finalize_reserved_llm_call(
+                    reservation_id, input_tokens=in_tok, cached_tokens=cached_tok,
+                    output_tokens=out_tok, cost_usd=est_cost, latency_ms=ms, http_status=status,
+                )
+            except Exception:
+                # Keep the conservative reservation if usage finalization cannot be persisted.
+                pass
+        else:
+            self._safe_log_call(
+                provider=self.config.cloud_provider,
+                model=model_id,
+                privacy_mode=self.safety.privacy_mode.value,
+                task_id=task_id,
+                input_tokens=in_tok,
+                cached_tokens=cached_tok,
+                output_tokens=out_tok,
+                cost_usd=0.0,
+                latency_ms=ms,
+                http_status=status,
+                payload_cropped=payload_cropped,
+            )
         return content
 
     @staticmethod

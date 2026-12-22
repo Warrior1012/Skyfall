@@ -2,6 +2,7 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -383,6 +384,76 @@ class Database:
                         ),
                     )
 
+    def reserve_llm_call(
+        self, *, provider: str, model: str, budget_usd: float, reserve_cost_usd: float,
+        estimated_input_tokens: int, reserve_output_tokens: int, payload_cropped: bool = True,
+    ) -> int:
+        """Atomically reserve a paid API charge before sending the request.
+
+        An unfinalized reservation remains in monthly spend totals after a crash.
+        This is deliberately conservative: uncertainty must not allow budget bypass.
+        """
+        budget = float(budget_usd)
+        reserve = float(reserve_cost_usd)
+        if not math.isfinite(budget) or budget <= 0 or budget > 1.0:
+            raise ValueError("Paid API budget must be greater than 0 and at most $1.00.")
+        if not math.isfinite(reserve) or reserve <= 0:
+            raise ValueError("A positive, finite spend reservation is required.")
+        with self._write_lock:
+            with closing(self.connect()) as con:
+                con.execute("BEGIN IMMEDIATE")
+                try:
+                    month = datetime.now(timezone.utc).strftime("%Y-%m")
+                    row = con.execute(
+                        "SELECT COALESCE(SUM(cost_usd), 0.0) AS total FROM llm_calls WHERE substr(created_at, 1, 7) = ?",
+                        (month,),
+                    ).fetchone()
+                    spent = float(row["total"]) if row else 0.0
+                    if spent + reserve > budget + 1e-12:
+                        raise ValueError("Monthly paid API budget would be exceeded.")
+                    cur = con.execute(
+                        """INSERT INTO llm_calls
+                           (provider,model,privacy_mode,input_tokens,output_tokens,cost_usd,
+                            payload_cropped,created_at)
+                           VALUES(?,?,'PAID_BYOK',?,?,?,?,?)""",
+                        (
+                            str(provider)[:80], str(model)[:160],
+                            max(0, int(estimated_input_tokens)),
+                            max(0, int(reserve_output_tokens)), reserve,
+                            1 if payload_cropped else 0, utc_now(),
+                        ),
+                    )
+                    call_id = int(cur.lastrowid)
+                    con.commit()
+                    return call_id
+                except Exception:
+                    con.rollback()
+                    raise
+
+    def finalize_reserved_llm_call(
+        self, call_id: int, *, input_tokens: int, cached_tokens: int, output_tokens: int,
+        cost_usd: float, latency_ms: int | None, http_status: int,
+    ) -> None:
+        """Replace a conservative reservation with the provider-reported usage."""
+        cost = float(cost_usd)
+        if not math.isfinite(cost) or cost < 0:
+            raise ValueError("Final usage cost must be finite and non-negative.")
+        with self._write_lock:
+            with closing(self.connect()) as con:
+                with con:
+                    cur = con.execute(
+                        """UPDATE llm_calls SET input_tokens=?,cached_tokens=?,output_tokens=?,
+                           cost_usd=?,latency_ms=?,http_status=?
+                           WHERE call_id=? AND privacy_mode='PAID_BYOK'""",
+                        (
+                            max(0, int(input_tokens)), max(0, int(cached_tokens)),
+                            max(0, int(output_tokens)), cost,
+                            int(latency_ms) if latency_ms is not None else None,
+                            int(http_status), int(call_id),
+                        ),
+                    )
+                    if cur.rowcount != 1:
+                        raise ValueError("Paid API reservation was not found.")
     def log_llm_call(
         self,
         *,
