@@ -39,7 +39,7 @@ _STRICT_EXECUTABLES: ContextVar[bool] = ContextVar(
 
 
 @contextmanager
-def scoped_creator_root(root: str | os.PathLike, *, strict_executables: bool = False):
+def scoped_creator_root(root: str | os.PathLike, *, strict_executables: bool = True):
     """Temporarily scope V3 creator output and executable rules to one V4 task."""
     if type(strict_executables) is not bool:
         raise CreatorError("strict_executables must be a boolean.")
