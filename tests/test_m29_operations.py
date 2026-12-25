@@ -230,6 +230,8 @@ def test_credential_cli_never_accepts_secret_values_as_arguments():
     root = Path(__file__).resolve().parents[1]
     source = (root / "release_tools" / "manage_credentials.py").read_text(encoding="utf-8")
     assert "getpass(" in source
+    assert "sys.stdin.isatty()" in source
+    assert "sys.stdout.isatty()" in source
     assert "set_secret(args.account, value)" in source
     assert 'add_argument("--account", choices=ACCOUNTS' in source
     assert "add_argument(\"--api-key\"" not in source
