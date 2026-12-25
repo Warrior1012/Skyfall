@@ -78,6 +78,7 @@ class SkyfallCentralHost:
         self._shutdown_requested = threading.Event()
         self._stop_reason: str | None = None
         self._replay_guard = ReplayGuard()
+        self._startup_recovery = None
 
     @property
     def state(self) -> HostLifecycleState:
@@ -114,6 +115,11 @@ class SkyfallCentralHost:
                 self.session = self._session_factory()
             if self.session is None or not hasattr(self.session, "database") or not hasattr(self.session, "config"):
                 raise CentralHostError("Session factory did not return a configured V4Session.")
+            # Reclassify durable in-flight work as interrupted/unknown before
+            # accepting requests. RecoveryManager.scan_startup is inspection
+            # only; it never resumes or dispatches a task.
+            recovery_scan = getattr(self.session, "scan_recovery", None)
+            self._startup_recovery = recovery_scan() if callable(recovery_scan) else None
             host = self._desktop_host_factory(self.session)
             with self._state_lock:
                 self._desktop_host = host

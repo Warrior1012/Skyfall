@@ -62,7 +62,7 @@ Start the persistent Host from a dedicated PowerShell window:
 python -m orchestrator.central_host_process
 ```
 
-The Host acquires the per-user mutex before creating the V4Session. Once initialized, it creates two Named Pipe listeners and waits in the foreground. Health is available through the Gateway or an IPC health request. The Host is intended to stay up while one or more MCP Gateway clients connect and disconnect.
+The Host acquires the per-user mutex before creating the V4Session. It then runs the V4 startup recovery scan to reclassify leftover running nodes as interrupted or outcome-unknown; this scan never resumes or dispatches work. Only after recovery scanning and desktop-service initialization does it create the two Named Pipe listeners and accept requests. Health is available through the Gateway or an IPC health request. The Host is intended to stay up while one or more MCP Gateway clients connect and disconnect.
 
 To request a graceful Host shutdown from another terminal:
 

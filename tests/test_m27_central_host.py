@@ -92,6 +92,29 @@ def _fake_session():
     )
 
 
+def test_central_host_scans_recovery_before_exposing_desktop_host(tmp_path):
+    events = []
+    session = _fake_session()
+    session.scan_recovery = lambda: events.append("recovery_scan") or {"reclassified_interrupted": 2}
+
+    def make_desktop_host(current_session):
+        assert current_session is session
+        events.append("desktop_host")
+        return _FakeDesktopHost(current_session)
+
+    host = SkyfallCentralHost(
+        session,
+        lock_path=str(tmp_path / "recovery-host.lock"),
+        desktop_host_factory=make_desktop_host,
+    )
+    host.start()
+    try:
+        assert events == ["recovery_scan", "desktop_host"]
+        assert host.state == HostLifecycleState.READY
+    finally:
+        host.stop()
+
+
 def test_central_host_lifecycle_transitions(tmp_path):
     host = SkyfallCentralHost(
         _fake_session(),
