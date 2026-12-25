@@ -19,7 +19,7 @@ Skyfall is **not yet a universal or production-ready desktop operator**. Applica
 | Consolidated integration branch | `integration/v4-release` |
 | Foundation review | [Draft PR #17](https://github.com/Warrior1012/Skyfall/pull/17), targeting `v4-foundation` |
 | Integrated milestones | M21–M29 are merged into `integration/v4-release`; M21 PR [#28](https://github.com/Warrior1012/Skyfall/pull/28), M22 PR [#29](https://github.com/Warrior1012/Skyfall/pull/29) |
-| Realtime workstream | M30 core PR [#30](https://github.com/Warrior1012/Skyfall/pull/30), provider/device PR [#31](https://github.com/Warrior1012/Skyfall/pull/31), dependent M31/M32 implementation on `agent/m31-m32-realtime-operator`; not integrated |
+| Realtime workstream | M30 core PR [#30](https://github.com/Warrior1012/Skyfall/pull/30), provider/device PR [#31](https://github.com/Warrior1012/Skyfall/pull/31), dependent M31/M32 draft PR [#32](https://github.com/Warrior1012/Skyfall/pull/32) targeting `agent/m30-realtime-core`; not integrated |
 | Default branch | `main` |
 | Platform | Windows 10/11; Windows 11 is the primary target |
 | Python | 3.11 |
