@@ -27,7 +27,7 @@ Skyfall is **not yet a universal or production-ready desktop operator**. Applica
 | Local inference | Ollama; no silent cloud fallback |
 | Release status | Development/review branch; not production-ready |
 
-**Branch warning:** the consolidated M23–M28 implementation is on `integration/v4-release`. It is not merged into `v4-hybrid-runtime` or `main`. Do not assume a feature documented for the integration branch exists on those branches.
+**Branch warning:** the consolidated M23–M29 implementation is on `integration/v4-release`. It is not merged into `v4-hybrid-runtime` or `main`. Do not assume a feature documented for the integration branch exists on those branches.
 
 The maintained implementation checklist is in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). The documentation index is [docs/README.md](docs/README.md).
 
