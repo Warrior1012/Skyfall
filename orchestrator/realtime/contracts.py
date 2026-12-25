@@ -244,6 +244,10 @@ class RealtimeToolCall:
             raise RealtimeContractError("Tool-call arguments must be bounded finite JSON.") from None
         if not isinstance(frozen, dict):
             raise RealtimeContractError("Tool-call arguments must be a JSON object.")
+        if any(type(value) not in {str, int, float, bool, type(None)} for value in frozen.values()):
+            raise RealtimeContractError("Tool-call arguments must be flat scalar values.")
+        if any(isinstance(value, float) and not math.isfinite(value) for value in frozen.values()):
+            raise RealtimeContractError("Tool-call arguments must not contain non-finite numbers.")
         object.__setattr__(self, "arguments", MappingProxyType(frozen))
 
 
@@ -259,6 +263,8 @@ class ProviderEvent:
     text: str = field(default="", repr=False)
     tool_call: RealtimeToolCall | None = None
     audio_chunk: bytearray | None = field(default=None, repr=False)
+    audio_sample_rate: int = 24000
+    audio_channels: int = 1
     cost_usd: Decimal | None = None
     error_code: str = ""
 
@@ -277,8 +283,14 @@ class ProviderEvent:
                 raise RealtimeContractError("AUDIO_RESPONSE requires an owned audio chunk.")
             if len(self.audio_chunk) > 256 * 1024:
                 raise RealtimeContractError("Audio response chunk exceeds 256 KiB.")
+            _bounded_positive_int(self.audio_sample_rate, "audio_sample_rate", 8000, 48000)
+            _bounded_positive_int(self.audio_channels, "audio_channels", 1, 2)
+            if len(self.audio_chunk) % (2 * self.audio_channels):
+                raise RealtimeContractError("Audio response PCM16 chunk is not frame-aligned.")
         elif self.audio_chunk is not None:
             raise RealtimeContractError("Only AUDIO_RESPONSE events may contain audio.")
+        elif self.audio_sample_rate != 24000 or self.audio_channels != 1:
+            raise RealtimeContractError("Audio output metadata is only valid for AUDIO_RESPONSE.")
         if self.kind == ProviderEventKind.USAGE:
             if not isinstance(self.cost_usd, Decimal) or not self.cost_usd.is_finite() or self.cost_usd < 0:
                 raise RealtimeContractError("USAGE event requires a finite non-negative Decimal cost.")
