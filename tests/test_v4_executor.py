@@ -704,6 +704,123 @@ def test_recovery_reclassifies_and_redacts_legacy_credential_like_output(tmp_pat
     assert store.list_nodes("plan-001")[0]["output_json"] == "{}"
 
 
+def test_cancellation_during_secret_retrieval_wipes_vault_buffer(tmp_path, monkeypatch):
+    from orchestrator.secret_vault import SecretParamRef, SessionVault
+
+    secret = "cancel-during-secret-read"
+    registry = SkillRegistry([
+        SkillSpec(
+            "read_secret", 1, "Read one approved local input.",
+            params=(ParamSpec("token", ValueType.STRING, sensitive=True),),
+            outputs=(OutputSpec("done", ValueType.BOOLEAN, taint_from_params=()),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"read","skill":"read_secret","params":{"token":"' + secret + '"}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    cancellation = CancellationToken()
+    captured = {}
+    original_peek = SessionVault.peek_for_local_sink
+
+    def cancel_inside_secret_retrieval(vault, reference, *, caller_skill, capability):
+        assert isinstance(reference, SecretParamRef)
+        captured["buffer"] = vault._values[reference.token][0]
+        decoded = original_peek(
+            vault, reference, caller_skill=caller_skill, capability=capability,
+        )
+        cancellation.cancel()
+        return decoded
+
+    monkeypatch.setattr(SessionVault, "peek_for_local_sink", cancel_inside_secret_retrieval)
+
+    def execute(ctx, params):
+        assert isinstance(params["token"], SecretParamRef)
+        assert ctx.read_sensitive_param("token") == secret
+        ctx.check_cancelled()
+        return {"done": True}
+
+    runtime.register("read_secret", 1, execute=execute)
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+    result = executor.run(
+        validated, plan_id="plan-001", workspace=workspace,
+        cancellation=cancellation,
+    )
+
+    assert result.status == "cancelled"
+    assert result.error_code == "E_EXEC_CANCELLED"
+    assert captured["buffer"] and not any(captured["buffer"])
+    assert "plan-001" not in executor._plan_vaults
+    assert secret not in repr(result)
+    assert secret not in store.list_nodes("plan-001")[0]["params_json"]
+
+
+def test_skill_failure_after_secret_read_wipes_vault_and_hides_exception_text(tmp_path):
+    from orchestrator.secret_vault import SecretParamRef
+
+    secret = "failure-after-sensitive-read"
+    registry = SkillRegistry([
+        SkillSpec(
+            "fail_secret", 1, "Read a secret then fail.",
+            params=(ParamSpec("token", ValueType.STRING, sensitive=True),),
+            outputs=(OutputSpec("done", ValueType.BOOLEAN, taint_from_params=()),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"fail","skill":"fail_secret","params":{"token":"' + secret + '"}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    captured = {}
+
+    def execute(ctx, params):
+        assert isinstance(params["token"], SecretParamRef)
+        reference = params["token"]
+        captured["buffer"] = ctx.secret_vault._values[reference.token][0]
+        value = ctx.read_sensitive_param("token")
+        raise RuntimeError("provider rejected " + value)
+
+    runtime.register("fail_secret", 1, execute=execute)
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+    result = executor.run(validated, plan_id="plan-001", workspace=workspace)
+
+    assert result.status == "failed"
+    assert secret not in repr(result)
+    assert captured["buffer"] and not any(captured["buffer"])
+    assert "plan-001" not in executor._plan_vaults
+    assert secret not in store.list_nodes("plan-001")[0]["params_json"]
+
+
+def test_v4_session_shutdown_clears_all_session_vaults(tmp_path):
+    from orchestrator.app import V4Session
+    from orchestrator.secret_vault import SessionVault
+
+    registry = SkillRegistry([
+        SkillSpec(
+            "safe", 1, "No-op.",
+            outputs=(OutputSpec("done", ValueType.BOOLEAN),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    validated, store, policy, runtime, workspace = setup_plan(
+        tmp_path, registry,
+        '{"version":1,"nodes":[{"id":"safe","skill":"safe","params":{}}]}',
+    )
+    executor = Executor(registry, store, policy, runtime)
+    vault = SessionVault()
+    reference = vault.put("session-close-secret")
+    buffer = vault._values[reference.token][0]
+    executor._plan_vaults["session-plan"] = vault
+    executor._session_outputs["session-plan"] = {"node": {"secret": reference}}
+
+    session = V4Session.__new__(V4Session)
+    session.executor = executor
+    session.close()
+
+    assert not any(buffer)
+    assert not executor._plan_vaults
+    assert not executor._session_outputs
+
+
 def test_paused_sensitive_paramref_retains_vault_only_for_same_process_resume(tmp_path):
     registry = SkillRegistry([
         SkillSpec(
