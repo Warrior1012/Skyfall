@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import inspect
 import re
 import threading
@@ -114,6 +115,8 @@ class _ReviewedTool:
     proposal: ActionProposal = field(repr=False)
     observation: DesktopObservation = field(repr=False)
     tool_name: str
+    call_id: str
+    created_monotonic: float
 
 
 class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
@@ -135,12 +138,15 @@ class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
             if not isinstance(proposal, ActionProposal):
                 raise RealtimeOperatorError("Realtime proposal factory returned an invalid action.")
             with self._review_lock:
+                self._prune_reviewed_locked()
                 if len(self._reviewed) >= self._max_pending:
                     raise RealtimeOperatorError("Too many unconsumed realtime proposals.")
                 self._reviewed[proposal.proposal_id] = _ReviewedTool(
                     proposal=proposal,
                     observation=observation,
                     tool_name=tool_call.name,
+                    call_id=tool_call.call_id,
+                    created_monotonic=time.monotonic(),
                 )
             return proposal
 
@@ -152,17 +158,27 @@ class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
             max_tool_calls=max_tool_calls,
         )
 
+    def _prune_reviewed_locked(self) -> None:
+        now = time.monotonic()
+        expired = [
+            proposal_id for proposal_id, item in self._reviewed.items()
+            if now - item.created_monotonic >= 30.0
+            or item.proposal.expires_at_utc <= datetime.now(timezone.utc)
+            or not item.observation.is_fresh()
+        ]
+        for proposal_id in expired:
+            self._reviewed.pop(proposal_id, None)
+
     def review_tool_call(self, tool_call, observation):
         try:
             return super().review_tool_call(tool_call, observation)
         except Exception:
-            # A proposal that failed PolicyGate/review must not remain available
-            # for a later event or a replay.
+            # A failed call may only remove its own staged proposal. Other
+            # pending calls can refer to the same window/control label.
             with self._review_lock:
                 stale = [
                     proposal_id for proposal_id, item in self._reviewed.items()
-                    if item.observation.observation_id == getattr(observation, "observation_id", None)
-                    and item.tool_name == getattr(tool_call, "name", None)
+                    if item.call_id == getattr(tool_call, "call_id", None)
                 ]
                 for proposal_id in stale:
                     self._reviewed.pop(proposal_id, None)
@@ -180,15 +196,19 @@ class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
         if not isinstance(review, ToolCallReview):
             raise RealtimeOperatorError("A typed M30 ToolCallReview is required.")
         with self._review_lock:
+            self._prune_reviewed_locked()
             item = self._reviewed.pop(review.proposal_id, None)
         if item is None:
             raise RealtimeOperatorError("Reviewed proposal is missing, expired, or already consumed.")
         if (
-            item.proposal.proposal_id != review.proposal_id
+            item.call_id != review.call_id
+            or item.proposal.proposal_id != review.proposal_id
             or item.proposal.action_type != review.action_type
             or item.proposal.target_label != review.target_label
+            or not item.observation.is_fresh()
+            or item.proposal.expires_at_utc <= datetime.now(timezone.utc)
         ):
-            raise RealtimeOperatorError("M30 review metadata does not match its retained proposal.")
+            raise RealtimeOperatorError("M30 review metadata or evidence does not match its retained proposal.")
         return item
 
 
