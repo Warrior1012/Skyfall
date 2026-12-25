@@ -217,3 +217,12 @@ def test_secure_store_uses_the_legacy_provider_credential_namespace():
     from orchestrator import secure_store
 
     assert secure_store._SERVICE == llm_provider.SERVICE_NAME == "Skydive-Lite"
+
+
+def test_credential_cli_never_accepts_secret_values_as_arguments():
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "tools" / "manage_credentials.py").read_text(encoding="utf-8")
+    assert "getpass(" in source
+    assert "set_secret(args.account, value)" in source
+    assert 'add_argument("--account", choices=ACCOUNTS' in source
+    assert "add_argument(\"--api-key\"" not in source
