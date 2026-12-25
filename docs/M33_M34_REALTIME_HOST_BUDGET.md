@@ -1,8 +1,8 @@
 # M33 and M34 — Realtime Windows host and durable cloud budget
 
-**Branch:** agent/m33-m34-host-budget  
-**Base:** agent/m31-m32-realtime-operator  
-**Status:** dependent feature branch. It does not merge or replace PRs #30, #31 or #32.
+**Branch:** agent/m33-m34-context-host  
+**Base:** agent/m31-context-pipeline (M31 completion PR #34)  
+**Status:** dependent feature branch. It does not merge or replace PRs #30, #31, #32 or #34.
 
 These milestones close two gaps left by the M30–M32 interfaces: a supervised host composition and a persistent implementation of the monthly spend guard.
 
@@ -16,7 +16,7 @@ The host receives, rather than recreates, the existing V4 HybridRuntime. The pri
 - Both share the identical V4 PolicyGate.
 - M21 SessionVault is present.
 - M28 capture HWND matches the PID:HWND target in RealtimeSessionConfig.
-- A privacy-gated observer, provider, and explicit result-sink callback are supplied.
+- A privacy-gated observer and a provider with a bounded `send_tool_result` method are supplied. A trusted custom result sink may override the provider method.
 
 No second action controller, policy engine, approval ledger, capture implementation or dispatcher is constructed.
 
@@ -28,9 +28,10 @@ The host's start() takes typed consent values that must originate from the host'
 2. Start the M30 RealtimeSession, which verifies typed consent and reserves cloud spend before provider connection.
 3. Only after M30 startup succeeds, open the microphone adapter with confirmed=True.
 4. Forward audio packets into M30 with the adapter's bounded copy/wipe behavior.
-5. Run M28's existing exact-HWND LiveFrameLoop on asyncio.to_thread. Its synchronous callback uses make_m28_change_callback() to wait for M30's queue-copy completion before M28 releases the scoped frame.
-6. Route provider audio responses to the bounded speaker adapter; route screened text/transcript events to the host's text callback and optional local speech output.
-7. Route M32's sanitized result mapping through the injected provider result-sink callback.
+5. Run M28's existing exact-HWND LiveFrameLoop on asyncio.to_thread. Its synchronous callback builds M24 OCR/OpenCV hints from the exact scoped M22 frame, fuses them with M22 UIA through M31, publishes the observation-bound context cache, then uses make_m28_change_callback() to wait for M30's queue-copy completion before M28 releases the scoped frame.
+6. M30 applies its separate cloud-context authorizer before attaching UIA/OCR text to a cloud frame packet. The frame pixel gate and context export gate are independent.
+7. Route provider audio responses to the bounded speaker adapter; route screened text/transcript events to the host's text callback and optional local speech output.
+8. Route M32's sanitized result mapping through the host's injected result sink or the provider's bounded `send_tool_result` method.
 
 A provider/device adapter is injected. The host does not import or start a specific provider SDK or audio device at import time.
 
@@ -47,11 +48,11 @@ Explicit host Stop:
 
 A V4 task cancellation, provider failure, duration limit, or frame-loop failure also causes host resource cleanup. The host is single-use; create a new host and session for a later task.
 
-### Provider tool-result limitation
+### Provider tool-result path
 
-M30 RealtimeProvider currently defines connect, send_frame, send_audio, receive_events and close. It does not define send_tool_result. The current PR #31 LocalOllamaProvider emits typed TOOL_CALL proposals but does not implement a provider tool-result continuation method.
+PR #31's `LocalOllamaProvider` implements a bounded `send_tool_result(mapping)` method. M33 uses it automatically when no explicit trusted result sink is injected. It validates the allowlisted call/proposal/status envelope, stores a bounded sanitized representation, and includes those reviewed outcomes as untrusted context in the next fresh local frame prompt. It never routes a provider result directly into an action dispatcher and never treats a previous outcome as authorization.
 
-Therefore M33 requires a host/provider adapter to supply result_sink(mapping). This boundary is explicit and fail-closed. M33 does not claim that PR #31 can already continue a model turn after a desktop tool call; that needs a provider-owned continuation adapter. Do not silently drop tool results or pretend the model has received them.
+This is a bounded next-frame continuation path, not a duplex/WebSocket conversation channel: the local model sees the tool outcome on its next fresh frame inference. A cloud provider must implement its own equivalent provider-owned continuation and accounting behavior. If a provider has no bounded `send_tool_result` method and no explicit sink is supplied, host construction fails closed.
 
 ### Host usage shape
 
@@ -60,11 +61,11 @@ The host should be composed only after the V4 Windows runtime, visible Stop cont
 - Build the V4 Windows HybridRuntime once; its observer is retained by the runtime and must not be recreated with weaker capture rules.
 - Configure RealtimeSessionConfig with the exact PID:HWND, LOCAL by default, audio disabled by default, 60-second/120-frame bounds and the USD 1.00 monthly ceiling.
 - Construct VisibleStopControl using runtime.controller for LIVE mode.
-- Pass the same runtime, provider, privacy-gated observer and M21 SessionVault into WindowsRealtimeHost.
-- Supply a bounded provider result sink. If the provider cannot accept results, do not expose executable model tools.
+- Pass the same runtime, provider and M21 SessionVault into WindowsRealtimeHost; the exact V4 observer is read from the runtime and cannot be replaced.
+- Use PR #31's bounded provider `send_tool_result` method or provide an explicit trusted result sink.
 - Call start(confirmation="YES") only after the real typed consent UI has returned the exact consent tokens required by M30.
 
-Cloud mode additionally requires M34's durable budget guard, typed cloud consent, a trusted per-frame privacy authorizer and (when audio is enabled) a separate trusted per-audio-packet authorizer. M33 does not make cloud mode available by itself.
+Cloud mode additionally requires M34's durable budget guard, typed cloud consent, a trusted per-frame privacy authorizer, a separate trusted UIA/OCR `cloud_context_authorizer`, and (when audio is enabled) a separate trusted per-audio-packet authorizer. M33 does not make cloud mode available by itself.
 
 ## M34 — Persistent SQLite realtime monthly budget guard
 
@@ -112,7 +113,7 @@ tests/test_m33_m34_realtime_host_budget.py covers:
 - M33 rejection of missing/split V4 PolicyGate and SafetyGate, mismatched LIVE UserInputMonitor, and attempts to replace the exact retained V4 observer.
 - Allowlisted provider feedback and audio/text output callbacks.
 
-Hosted Windows run #51845725185 on head `415050bd571927f151de27537284b81026722d1c` passed **21 M31/M32 tests**, **40 M30 tests**, **21 M33/M34 tests**, the full repository suite (**1,206 passed, 19 skipped**) and `pip check`. The workflow runs the three focused suites before the complete Windows suite and dependency check.
+Hosted Windows evidence for the earlier M33/M34 code is recorded on PR #33. The rebased M31+M33/M34 context-host branch adds three host integration tests and runs the M31 same-frame pipeline, M30 core, M31/M32 operator, M33/M34 tests, the full Windows repository suite and `pip check`. The exact rebased-head workflow is pending; no new full-suite count is claimed until that run finishes.
 
 Hosted CI uses fake providers/devices. It is not physical Windows 11 microphone/speaker acceptance. The current LocalOllamaProvider tool-result continuation gap remains open. Target laptop frame timing, hardware audio, RTX 3050 resource use, Stop takeover and real provider continuation still require physical integration acceptance.
 
