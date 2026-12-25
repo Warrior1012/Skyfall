@@ -39,6 +39,11 @@ def test_config_rejects_non_loopback_or_credential_bearing_ollama_urls(url):
         validate_app_config(AppConfig(ollama_base_url=url))
 
 
+def test_config_rejects_cloud_query_tokens():
+    with pytest.raises(ValueError, match="SKYDIVE_CLOUD_BASE_URL"):
+        validate_app_config(AppConfig(cloud_base_url="https://api.groq.com/openai/v1?api_key=secret"))
+
+
 def test_config_rejects_unknown_privacy_mode_and_budget_over_project_limit():
     with pytest.raises(ValueError, match="SKYDIVE_PRIVACY_MODE"):
         validate_app_config(AppConfig(privacy_mode="PUBLIC"))
@@ -191,3 +196,23 @@ def test_mcp_stdio_closes_host_and_session_on_shutdown():
     assert "host.close()" in source
     assert "session.close()" in source
     assert "finally:" in source
+
+
+def test_llm_provider_routes_credentials_through_secure_store(monkeypatch):
+    import llm_provider
+
+    stored = []
+    monkeypatch.setattr(llm_provider, "set_secret", lambda account, value: stored.append((account, value)))
+    monkeypatch.setattr(llm_provider, "get_secret", lambda account: "retrieved-value")
+    llm_provider.LLMProvider.store_api_key("free_cloud_api_key", "  stored-value  ")
+    assert stored == [("free_cloud_api_key", "stored-value")]
+
+    instance = object.__new__(llm_provider.LLMProvider)
+    assert instance._credential("paid_byok_api_key") == "retrieved-value"
+
+
+def test_secure_store_uses_the_legacy_provider_credential_namespace():
+    import llm_provider
+    from orchestrator import secure_store
+
+    assert secure_store._SERVICE == llm_provider.SERVICE_NAME == "Skydive-Lite"
