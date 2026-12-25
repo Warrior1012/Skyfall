@@ -47,7 +47,7 @@ These features are bounded tools; they do not turn arbitrary natural-language re
 
 ### V3 voice and creator components
 
-The repository contains local voice and creator components, including optional Whisper/VAD/SAPI integration and scoped creator workflows for FFmpeg, HTML/thumbnail generation and Blender. Voice dependencies are separate from the core install. The V4 hybrid runtime does not yet provide a complete continuous voice-controlled desktop session.
+The repository contains local voice and creator components, including optional Whisper/VAD/SAPI integration and scoped creator workflows for FFmpeg, HTML/thumbnail generation and Blender. Voice dependencies are separate from the core install. The V4 hybrid runtime does not yet provide a complete continuous voice-controlled desktop session. The V3.1 natural-language understanding/planning layer remains planned, not implemented; deterministic phrase normalization is not a general NLU system.
 
 ### V4 guided task engine
 
