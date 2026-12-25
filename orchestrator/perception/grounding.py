@@ -163,8 +163,12 @@ def annotate_snapshot(
     identity = _validated_identity(snapshot, now=now)
     _check_expected_identity(identity, expected_identity)
     annotated = render_som_overlay(frame, snapshot, now=now)
-    annotated.setflags(write=False)
-    return AnnotatedFrame(image=annotated, identity=identity)
+    # Back the public array with immutable bytes. Merely clearing NumPy's
+    # WRITEABLE flag on an owning array can be reversed by the recipient.
+    immutable_pixels = annotated.tobytes(order="C")
+    read_only = np.frombuffer(immutable_pixels, dtype=np.uint8).reshape(annotated.shape)
+    del annotated
+    return AnnotatedFrame(image=read_only, identity=identity)
 
 
 __all__ = [
