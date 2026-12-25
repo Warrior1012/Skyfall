@@ -16,6 +16,7 @@ from typing import Any, Callable, Iterable, Mapping
 from .contracts import ParamRef, RiskLevel, SideEffect, SkillSpec, TaskNode
 from .registry import SkillRegistry
 from .state import StateError, StateStore, approval_digest
+from .secret_vault import contains_credential_material
 
 
 class PolicyError(RuntimeError):
@@ -116,11 +117,14 @@ class TaintLedger:
         return result
 
     def record_outputs(
-        self, node_id: str, spec: SkillSpec, params: Mapping[str, Any]
+        self, node_id: str, spec: SkillSpec, params: Mapping[str, Any],
+        output_values: Mapping[str, Any] | None = None,
     ) -> dict[str, frozenset[TaintLabel]]:
-        """Propagate taint according to each output's declared input dependencies."""
+        """Propagate input taint and detect credential-like material in outputs."""
         if not isinstance(node_id, str) or not node_id:
             raise PolicyError("Output provenance requires a node ID.")
+        if output_values is not None and not isinstance(output_values, Mapping):
+            raise PolicyError("Output values must be a mapping when supplied.")
         inputs = self.input_taints(params)
         sensitive_inputs = {
             param.name for param in spec.params if param.sensitive
@@ -138,6 +142,12 @@ class TaintLedger:
             if spec.reads_untrusted:
                 labels.add(TaintLabel.UNTRUSTED)
             if output.sensitive:
+                labels.add(TaintLabel.SENSITIVE)
+            if (
+                output_values is not None
+                and output.name in output_values
+                and contains_credential_material(output_values[output.name])
+            ):
                 labels.add(TaintLabel.SENSITIVE)
             frozen = frozenset(labels)
             key = (node_id, output.name)
@@ -349,9 +359,13 @@ class PolicyGate:
             target_hwnd=window.handle,
         )
 
-    def record_node_outputs(self, node: TaskNode) -> dict[str, frozenset[TaintLabel]]:
+    def record_node_outputs(
+        self, node: TaskNode, output_values: Mapping[str, Any] | None = None,
+    ) -> dict[str, frozenset[TaintLabel]]:
         spec = self.registry.get(node.skill_name)
-        return self.taint_ledger.record_outputs(node.node_id, spec, node.params)
+        return self.taint_ledger.record_outputs(
+            node.node_id, spec, node.params, output_values=output_values,
+        )
 
     def assess(
         self,

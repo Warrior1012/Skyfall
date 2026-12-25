@@ -62,6 +62,16 @@ def test_local_http_server_enforces_bearer_auth():
         server.shutdown(); server.server_close(); thread.join(timeout=2)
 
 
+def test_mcp_rejects_credential_like_text_even_under_safe_field_names():
+    svc, _calls = service()
+    svc._status_fn = lambda: {
+        "state": "ready",
+        "message": "token=ghp_abcdefghijklmnopqrstuvwxyz1234567890",
+    }
+    with pytest.raises(MCPSecurityError, match="credential-like material"):
+        svc.call_tool("skyfall_status")
+
+
 def test_mcp_rejects_unfiltered_private_observation_fields():
     svc = SkyfallMCPService(
         status_fn=lambda: {"privacy_mode": "PRIVATE"},

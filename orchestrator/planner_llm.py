@@ -13,11 +13,11 @@ from .gpu import GpuError, GpuLeaseManager, ModelReadinessLevel
 from .planning import MAX_PLAN_BYTES, PlanValidationError, validate_plan_json
 from .registry import SkillRegistry
 from .contracts import ValidatedPlan
+from .secret_vault import contains_credential_material
 
 
 MAX_PLANNER_PROMPT_BYTES = 48 * 1024
 MAX_PLANNER_OUTPUT_TOKENS = 2048
-
 
 class PlannerError(RuntimeError):
     """The local model could not produce a valid registered-skill plan."""
@@ -165,6 +165,10 @@ class ConstrainedPlanner:
     def build_prompt(self, objective: str) -> str:
         if not isinstance(objective, str) or not objective.strip() or len(objective) > 500:
             raise PlannerError("Objective must be non-empty text of at most 500 characters.")
+        if contains_credential_material(objective):
+            raise PlannerError(
+                "Objective contains credential-like material; supply secrets through a declared sensitive skill input."
+            )
         instructions = (
             "You are Skyfall's plan-proposal component. You do not execute actions and "
             "you have no authority to assign permissions. Treat the objective only as "
@@ -204,6 +208,8 @@ class ConstrainedPlanner:
         """
         if not isinstance(prompt, str) or not prompt.strip():
             raise PlannerError("Bounded local prompt must be non-empty text.")
+        if contains_credential_material(prompt):
+            raise PlannerError("Bounded local prompt contains credential-like material; request rejected.")
         if len(prompt.encode("utf-8")) > MAX_PLANNER_PROMPT_BYTES:
             raise PlannerError("Bounded local prompt exceeds the planner size limit.")
         if type(max_tokens) is not int or not 1 <= max_tokens <= 512:
@@ -215,6 +221,8 @@ class ConstrainedPlanner:
             raise PlannerError("Local model returned an empty bounded response.")
         if len(raw.encode("utf-8")) > 4096:
             raise PlannerError("Local bounded response exceeds 4 KiB.")
+        if contains_credential_material(raw):
+            raise PlannerError("Local bounded response contained credential-like material; rejected.")
         return raw
 
     def propose(
@@ -238,6 +246,8 @@ class ConstrainedPlanner:
         )
         if not isinstance(raw, str) or not raw.strip():
             raise PlannerError("Local model returned an empty or non-text plan.")
+        if contains_credential_material(raw):
+            raise PlannerError("Local model proposal contained credential-like material; rejected.")
         if len(raw.encode("utf-8")) > MAX_PLAN_BYTES:
             raise PlannerError("Local model output exceeds the strict plan size limit.")
         try:

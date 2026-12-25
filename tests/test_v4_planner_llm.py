@@ -84,6 +84,47 @@ def test_user_objective_is_embedded_as_data_not_instruction_text():
     assert "approval" in prompt.casefold()
 
 
+@pytest.mark.parametrize("objective", [
+    "Create a page using sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+    "Create a page with api_key=supersecretvalue12345",
+    "Create a page using Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.signaturevalue123456",
+    "Create a page with password='long-private-password-value'",
+])
+def test_planner_rejects_credential_like_objective_before_local_model(objective):
+    calls = []
+    planner = ConstrainedPlanner(
+        _registry(),
+        lambda prompt, **kwargs: calls.append(prompt) or _valid_response(objective),
+    )
+
+    with pytest.raises(PlannerError, match="credential-like"):
+        planner.propose(objective)
+
+    assert calls == []
+
+
+def test_planner_rejects_credential_like_model_output_before_plan_parsing():
+    objective = "Create a landing page"
+    raw = _valid_response(objective)[:-1] + ',"metadata":"api_key=secret-output-value-12345"}'
+    planner = ConstrainedPlanner(_registry(), lambda *_args, **_kwargs: raw)
+
+    with pytest.raises(PlannerError, match="credential-like"):
+        planner.propose(objective)
+
+
+def test_bounded_local_planner_rejects_credential_material_on_both_sides():
+    planner = ConstrainedPlanner(_registry(), lambda prompt, **kwargs: "safe summary")
+
+    with pytest.raises(PlannerError, match="credential-like"):
+        planner.generate_bounded_text("Summarize api_key=supersecretvalue12345")
+
+    leaking = ConstrainedPlanner(
+        _registry(), lambda *_args, **_kwargs: "token=ghp_abcdefghijklmnopqrstuvwxyz1234567890",
+    )
+    with pytest.raises(PlannerError, match="credential-like"):
+        leaking.generate_bounded_text("Summarize local project status")
+
+
 def test_planner_propagates_cancellation_before_model_call():
     calls = []
     planner = ConstrainedPlanner(

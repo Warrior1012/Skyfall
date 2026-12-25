@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from .contracts import ParamRef, RiskLevel, SideEffect
 from .registry import SkillRegistry
-from .secret_vault import SecretParamRef
+from .secret_vault import SecretParamRef, contains_credential_material
 
 V4_SCHEMA_VERSION = 3
 _PLAN_STATUSES = frozenset({
@@ -365,9 +365,12 @@ class StateStore:
             for node in nodes
             for param in registry.get(node.skill_name).params
         )
+        has_credential_like_content = contains_credential_material(plan.objective) or any(
+            contains_credential_material(node.params) for node in nodes
+        )
         objective = (
             plan.objective
-            if persist_history and not has_sensitive_params
+            if persist_history and not has_sensitive_params and not has_credential_like_content
             else "[redacted]"
         )
 
@@ -385,7 +388,13 @@ class StateStore:
                 if persist_history:
                     safe_params = dict(node.params)
                     for param_spec in spec.params:
-                        if param_spec.sensitive and param_spec.name in safe_params:
+                        if (
+                            param_spec.name in safe_params
+                            and (
+                                param_spec.sensitive
+                                or contains_credential_material(safe_params[param_spec.name])
+                            )
+                        ):
                             safe_params[param_spec.name] = "[redacted]"
                     params_json = _json_dump(safe_params)
                 else:
@@ -574,6 +583,8 @@ class StateStore:
             old = row["state"]
             if new_state not in _NODE_TRANSITIONS[old]:
                 raise StateError(f"Invalid node transition: {old} -> {new_state}.")
+            if output is not None and contains_credential_material(output):
+                raise StateError("Credential-like node output cannot be written to durable history.")
             output_json = _json_dump(output) if output is not None and self._history_enabled(con, plan_id) else None
             attempt_delta = 1 if new_state == "running" else 0
             started = now if new_state == "running" else None
@@ -1013,11 +1024,82 @@ class StateStore:
             return removed
         return self._write(redact)
 
+    def redact_node_artifact_metadata(
+        self, plan_id: str, node_id: str, *, relative_paths=None,
+    ) -> tuple[str, ...]:
+        """Replace legacy sensitive artifact metadata with a durable redaction marker.
+
+        The artifact row identity and creation time are preserved, and the
+        workspace file is never deleted. Only path/hash/size metadata that a
+        newer sensitivity contract now classifies as private is overwritten.
+        """
+        if not isinstance(plan_id, str) or not plan_id or not isinstance(node_id, str) or not node_id:
+            raise StateError("A valid plan and node ID are required.")
+        if relative_paths is not None:
+            if not isinstance(relative_paths, (set, frozenset, tuple, list)):
+                raise StateError("Sensitive artifact paths must be a collection of relative paths.")
+            if any(not isinstance(path, str) or not path for path in relative_paths):
+                raise StateError("Sensitive artifact paths must be non-empty strings.")
+            target_paths = {path.replace("\\", "/") for path in relative_paths}
+            if not target_paths:
+                raise StateError("At least one sensitive artifact path is required.")
+        else:
+            target_paths = None
+        redacted_path = "[redacted-sensitive-artifact-metadata]"
+        redacted_hash = hashlib.sha256(
+            b"skyfall:redacted-sensitive-artifact-metadata:v1"
+        ).hexdigest()
+        now = utc_now()
+
+        def redact(con):
+            node = con.execute(
+                "SELECT state FROM v4_plan_nodes WHERE plan_id=? AND node_id=?",
+                (plan_id, node_id),
+            ).fetchone()
+            if node is None:
+                raise StateError("Unknown artifact-producing node.")
+            rows = con.execute(
+                "SELECT artifact_id,relative_path,sha256,size_bytes FROM v4_artifacts "
+                "WHERE plan_id=? AND node_id=?",
+                (plan_id, node_id),
+            ).fetchall()
+            changed = tuple(
+                row["artifact_id"] for row in rows
+                if (target_paths is None or row["relative_path"] in target_paths)
+                and (
+                    row["relative_path"] != redacted_path
+                    or row["sha256"] != redacted_hash
+                    or row["size_bytes"] != 0
+                )
+            )
+            if not changed:
+                return ()
+            for artifact_id in changed:
+                con.execute(
+                    "UPDATE v4_artifacts SET relative_path=?,sha256=?,size_bytes=0 "
+                    "WHERE artifact_id=? AND plan_id=? AND node_id=?",
+                    (redacted_path, redacted_hash, artifact_id, plan_id, node_id),
+                )
+            con.execute(
+                """INSERT INTO v4_state_events
+                   (plan_id,node_id,from_state,to_state,event_code,created_at)
+                   VALUES (?,?,?,?,?,?)""",
+                (
+                    plan_id, node_id, node["state"], node["state"],
+                    "SENSITIVE_ARTIFACT_METADATA_REDACTED", now,
+                ),
+            )
+            return changed
+
+        return self._write(redact)
+
     def add_artifact(
         self, plan_id: str, *, relative_path: str, sha256: str, size_bytes: int,
         node_id: str | None = None,
     ) -> str:
         normalized = relative_path.replace("\\","/") if isinstance(relative_path,str) else ""
+        if contains_credential_material(normalized):
+            raise StateError("Credential-like artifact path cannot be written to durable metadata.")
         parts = normalized.split("/")
         if (not normalized or normalized.startswith("/") or
             any(part in {"", ".", ".."} for part in parts) or ":" in normalized):

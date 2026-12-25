@@ -233,6 +233,34 @@ def test_central_host_single_instance_enforcement(tmp_path):
     host2.stop()
 
 
+def test_ipc_encoder_rejects_raw_credentials_inside_innocuous_fields():
+    secret = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    with pytest.raises(HostIPCError, match="credential-like material"):
+        encode_frame({
+            "protocol_version": IPC_PROTOCOL_VERSION,
+            "message_type": "request",
+            "request_id": "safe-request-id",
+            "operation": "skyfall_propose",
+            "payload": {"objective": "Please use this " + secret},
+        })
+
+
+def test_ipc_decoder_rejects_raw_credentials_in_untrusted_frames():
+    secret = "sk-proj-abcdefghijklmnopqrstuvwxyz1234567890"
+    message = {
+        "protocol_version": IPC_PROTOCOL_VERSION,
+        "message_type": "response",
+        "request_id": "safe-request-id",
+        "status": "ok",
+        "payload": {"message": secret},
+    }
+    body = json.dumps(message, separators=(",", ":")).encode("utf-8")
+    frame = len(body).to_bytes(4, "big") + body
+
+    with pytest.raises(HostIPCError, match="credential-like material"):
+        decode_frame(frame)
+
+
 def test_ipc_framing_validation_and_replay_guard():
     msg = {
         "protocol_version": IPC_PROTOCOL_VERSION,

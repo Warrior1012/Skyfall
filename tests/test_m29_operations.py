@@ -142,11 +142,14 @@ def test_secret_redactor_covers_common_tokens_and_url_credentials():
     assert "token-secret" not in result
     assert "query-secret" not in result
     assert result.count("[REDACTED]") >= 3
+    opaque_token = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    assert opaque_token not in redact_sensitive_text("opaque provider value " + opaque_token)
 
 
 def test_rotating_file_logger_redacts_and_rotates(tmp_path):
     logger = configure_logging(tmp_path, max_bytes=1024, backup_count=2)
     logger.info("api_key=super-secret")
+    logger.info("opaque provider token ghp_abcdefghijklmnopqrstuvwxyz1234567890")
     for index in range(8):
         logger.info("bounded test event %s %s", index, "x" * 700)
     logger.info("api_key=super-secret")
@@ -158,6 +161,7 @@ def test_rotating_file_logger_redacts_and_rotates(tmp_path):
     assert len(files) >= 2
     content = "\n".join(path.read_text(encoding="utf-8") for path in files)
     assert "super-secret" not in content
+    assert "ghp_abcdefghijklmnopqrstuvwxyz1234567890" not in content
     assert "[REDACTED]" in content
 
 

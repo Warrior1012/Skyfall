@@ -11,6 +11,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import re
 
+from .secret_vault import contains_credential_material
+
 _SECRET_ASSIGNMENT = re.compile(
     r"""(?i)(["']?(?:password|passwd|passphrase|secret|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|cookie|otp|one[_-]?time[_-]?code)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)"""
 )
@@ -20,6 +22,19 @@ _URL_QUERY_SECRET = re.compile(
 )
 _SECRET_HEADER = re.compile(r"(?i)\b(x-api-key|x-auth-token)\s*:\s*[^\s,;]+")
 
+_OPAQUE_CREDENTIALS = re.compile(
+    r"(?i)\b(?:"
+    r"sk-[A-Za-z0-9_-]{20,}|"
+    r"gh[pousr]_[A-Za-z0-9_]{20,}|"
+    r"github_pat_[A-Za-z0-9_]{20,}|"
+    r"AKIA[0-9A-Z]{16}|"
+    r"AIza[0-9A-Za-z_-]{30,}|"
+    r"xox[baprs]-[A-Za-z0-9-]{10,}"
+    r")\b|"
+    r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b|"
+    r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
+)
+
 
 def redact_sensitive_text(value: object) -> str:
     """Return a best-effort redacted string without mutating the caller value."""
@@ -28,6 +43,12 @@ def redact_sensitive_text(value: object) -> str:
     text = _SECRET_ASSIGNMENT.sub(r"\1[REDACTED]", text)
     text = _URL_QUERY_SECRET.sub(r"\1[REDACTED]", text)
     text = _SECRET_HEADER.sub(r"\1: [REDACTED]", text)
+    # Preserve field-level placeholders while still scanning for opaque
+    # provider tokens under innocuous labels. A short sentinel prevents the
+    # shared scanner from treating placeholders as fresh credentials or
+    # joining a redacted assignment to the next log field.
+    if contains_credential_material(text.replace("[REDACTED]", "x")):
+        return "[REDACTED]"
     return text
 
 

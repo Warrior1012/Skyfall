@@ -21,7 +21,7 @@ from .skills.base import (
 from .state import StateError, StateStore
 from .workspace import Workspace, WorkspaceError
 from .gpu import GpuError, GpuLeaseManager
-from .secret_vault import SecretParamRef, SessionVault
+from .secret_vault import SecretParamRef, SessionVault, contains_credential_material
 from .cross_app import ArtifactReference, CrossAppError, TaskScope, UnknownDesktopOutcome, validate_cross_app_plan
 
 
@@ -91,6 +91,7 @@ class Executor:
         self.gpu_manager = gpu_manager
         self._session_outputs: dict[str, dict[str, dict[str, Any]]] = {}
         self._plan_vaults: dict[str, SessionVault] = {}
+        self._staged_secret_inputs: dict[str, dict[tuple[str, str], SecretParamRef]] = {}
         self._task_scopes: dict[str, TaskScope] = {}
 
     def clear_plan_secrets(self, plan_id: str) -> None:
@@ -101,6 +102,7 @@ class Executor:
         scope = self._task_scopes.pop(plan_id, None)
         if scope is not None:
             scope.close(clear_secrets=True)
+        self._staged_secret_inputs.pop(plan_id, None)
         self._session_outputs.pop(plan_id, None)
 
     def clear_all_secrets(self) -> None:
@@ -118,18 +120,30 @@ class Executor:
         except (TypeError, ValueError, RecursionError):
             raise ExecutionError("Sensitive value could not be encoded into the ephemeral vault.") from None
 
-    def _stage_sensitive_params(self, spec, resolved, vault: SessionVault):
-        """Replace sensitive inputs with vault references immediately before skill execution."""
-        skill_params = resolved
+    def _stage_sensitive_params(
+        self, spec, resolved, vault: SessionVault, *, plan_id: str, node_id: str,
+    ):
+        """Replace sensitive values with stable vault handles before policy callbacks.
+
+        The cache is process-local and keyed by the immutable plan/node/parameter
+        identity. It lets an approval pause reuse the same unexpired handle
+        without creating orphan vault entries on each resume attempt.
+        """
+        skill_params = dict(resolved)
         secret_inputs: dict[str, SecretParamRef] = {}
+        staged = self._staged_secret_inputs.setdefault(plan_id, {})
         for param in spec.params:
             if not param.sensitive or param.name not in skill_params:
                 continue
             value = skill_params[param.name]
+            cache_key = (node_id, param.name)
             if isinstance(value, SecretParamRef):
                 reference = value
             else:
-                reference = vault.put_payload(self._encode_secret_payload(value))
+                reference = staged.get(cache_key)
+                if reference is None or not vault.contains(reference):
+                    reference = vault.put_payload(self._encode_secret_payload(value))
+            staged[cache_key] = reference
             skill_params[param.name] = reference
             secret_inputs[param.name] = reference
         return skill_params, secret_inputs
@@ -269,13 +283,25 @@ class Executor:
                 continue
             spec = self.registry.get(node.skill_name)
 
+            persisted_candidate = None
+            if node.node_id not in outputs_by_node and row["output_json"]:
+                try:
+                    persisted_candidate = json.loads(row["output_json"])
+                except (TypeError, json.JSONDecodeError):
+                    raise ExecutionError("Persisted node outputs are corrupt; refusing resume.") from None
+                if not isinstance(persisted_candidate, dict):
+                    raise ExecutionError("Persisted node outputs have an invalid shape.")
+            candidate_values = outputs_by_node.get(node.node_id, persisted_candidate or {})
+
             known = self.policy_gate.taint_ledger.snapshot()
             provenance_keys = {(node.node_id, output.name) for output in spec.outputs}
             present = provenance_keys & set(known)
             if present and present != provenance_keys:
                 raise ExecutionError("Completed node has incomplete output provenance; safe resume is unavailable.")
             if not present:
-                output_taints = self.policy_gate.record_node_outputs(node)
+                output_taints = self.policy_gate.record_node_outputs(
+                    node, output_values=candidate_values,
+                )
             else:
                 output_taints = {
                     output.name: self.policy_gate.taint_ledger.get(node.node_id, output.name)
@@ -285,19 +311,52 @@ class Executor:
                 output.name for output in spec.outputs
                 if output.sensitive or TaintLabel.SENSITIVE in output_taints[output.name]
             }
+            # Older releases catalogued artifact path/hash/size independently
+            # from node output_json. When a current contract reclassifies an
+            # artifact as sensitive, redact that legacy metadata too while
+            # preserving the artifact row and the user's local workspace file.
+            sensitive_artifact_specs = tuple(
+                output for output in spec.outputs
+                if output.name in sensitive_names
+                and output.value_type in {ValueType.ARTIFACT, ValueType.ARTIFACT_REF}
+            )
+            if sensitive_artifact_specs:
+                redaction_paths = set()
+                unresolved_sensitive_artifact = False
+                for output in sensitive_artifact_specs:
+                    if output.name not in candidate_values:
+                        unresolved_sensitive_artifact = True
+                        continue
+                    value = candidate_values[output.name]
+                    if output.value_type == ValueType.ARTIFACT and isinstance(value, str):
+                        redaction_paths.add(value.replace("\\", "/"))
+                    elif output.value_type == ValueType.ARTIFACT_REF and isinstance(value, Mapping):
+                        relative_path = value.get("relative_path")
+                        if isinstance(relative_path, str) and relative_path:
+                            redaction_paths.add(relative_path.replace("\\", "/"))
+                        else:
+                            unresolved_sensitive_artifact = True
+                    else:
+                        unresolved_sensitive_artifact = True
+                # Exact paths preserve catalogue entries for sibling non-sensitive
+                # outputs. If an old sensitive path is already absent or malformed,
+                # fail closed by redacting every artifact row tied to this node.
+                self.state_store.redact_node_artifact_metadata(
+                    plan_id,
+                    node.node_id,
+                    relative_paths=(
+                        None if unresolved_sensitive_artifact or not redaction_paths
+                        else redaction_paths
+                    ),
+                )
 
             if node.node_id in outputs_by_node:
                 outputs = outputs_by_node[node.node_id]
                 for name in sensitive_names:
                     if name in outputs and not isinstance(outputs[name], SecretParamRef):
                         raise ExecutionError("Sensitive output remained in plain executor memory; refusing resume.")
-            elif row["output_json"]:
-                try:
-                    outputs = json.loads(row["output_json"])
-                except (TypeError, json.JSONDecodeError):
-                    raise ExecutionError("Persisted node outputs are corrupt; refusing resume.") from None
-                if not isinstance(outputs, dict):
-                    raise ExecutionError("Persisted node outputs have an invalid shape.")
+            elif persisted_candidate is not None:
+                outputs = persisted_candidate
                 # Remove output values written by older versions before the
                 # current taint metadata classified them as sensitive.
                 legacy_sensitive = sensitive_names & set(outputs)
@@ -447,6 +506,21 @@ class Executor:
                 # marking the node running; a missing adapter must not strand a task.
                 binding = self.runtime.get(node.skill_name)
                 resolved = self._resolve_params(node, outputs_by_node, workspace, nodes_by_id)
+                undeclared_credential = any(
+                    not param.sensitive
+                    and param.name in resolved
+                    and contains_credential_material(resolved[param.name])
+                    for param in spec.params
+                )
+                if undeclared_credential:
+                    raise ExecutionError(
+                        "Credential-like input was supplied to a parameter not declared sensitive."
+                    )
+                # Sensitive plaintext must not reach risk callbacks, blocklist
+                # context construction, approval hashing, or policy diagnostics.
+                resolved, secret_inputs = self._stage_sensitive_params(
+                    spec, resolved, plan_vault, plan_id=plan_id, node_id=node.node_id,
+                )
                 decision = self.policy_gate.assess(
                     plan_digest=validated_plan.digest,
                     plan_id=plan_id,
@@ -523,7 +597,7 @@ class Executor:
                 binding_version = binding.version
                 if binding_version != spec.version:
                     raise SkillBindingError(f"Runtime version drift for {node.skill_name}.")
-                skill_params, secret_inputs = self._stage_sensitive_params(spec, resolved, plan_vault)
+                skill_params = resolved
                 secret_sink = f"v4_skill:{node.skill_name}" if secret_inputs else None
                 secret_capability = (
                     plan_vault.issue_local_sink_capability(secret_sink)
@@ -556,6 +630,14 @@ class Executor:
                 if task_scope is not None:
                     task_scope.validate_after_node(node.node_id)
                 outputs = self._validate_outputs(node.node_id, spec, raw_outputs, workspace)
+                output_taints = self.policy_gate.record_node_outputs(
+                    node, output_values=outputs,
+                )
+                sensitive_output_names = {
+                    output_spec.name for output_spec in spec.outputs
+                    if output_spec.sensitive
+                    or TaintLabel.SENSITIVE in output_taints[output_spec.name]
+                }
                 if binding.verify is not None:
                     verified = binding.verify(context, immutable_params, MappingProxyType(outputs))
                     if verified is not True:
@@ -563,8 +645,12 @@ class Executor:
                 if gpu_lease is not None:
                     gpu_lease.release()
                     gpu_lease = None
-                # Register only verified workspace artifacts (never arbitrary paths).
+                # Register only verified non-sensitive workspace artifacts.
+                # Sensitive paths, hashes and sizes are metadata too, so they
+                # must not enter the durable artifact catalogue.
                 for output_spec in spec.outputs:
+                    if output_spec.name in sensitive_output_names:
+                        continue
                     if output_spec.value_type == ValueType.ARTIFACT:
                         artifact = workspace.describe(outputs[output_spec.name])
                         self.state_store.add_artifact(
@@ -585,12 +671,6 @@ class Executor:
                             size_bytes=artifact.size_bytes,
                             node_id=node.node_id,
                         )
-                output_taints = self.policy_gate.record_node_outputs(node)
-                sensitive_output_names = {
-                    output_spec.name for output_spec in spec.outputs
-                    if output_spec.sensitive
-                    or TaintLabel.SENSITIVE in output_taints[output_spec.name]
-                }
                 durable_outputs = {
                     output_spec.name: outputs[output_spec.name]
                     for output_spec in spec.outputs

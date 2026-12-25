@@ -8,12 +8,47 @@ be reliably zeroized; this is best-effort process-memory hygiene, not encryption
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import hmac
 import re
 import threading
 import time
 from uuid import uuid4
+
+
+_CREDENTIAL_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    r"\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,})\b",
+    r"\b(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|passwd|secret)\s*[:=]\s*['\"]?[^\s,;}\"']{8,}",
+    r"\bBearer\s+[A-Za-z0-9._~+/=-]{12,}",
+    r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b",
+    r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+))
+
+
+def contains_credential_material(value, *, _depth: int = 0) -> bool:
+    """Conservatively detect common credential formats in JSON-like values.
+
+    This is a fail-closed tripwire for well-known key/token shapes, not a
+    complete secret scanner. Deep or unsupported nested input is treated as
+    sensitive rather than recursively traversed without bound.
+    """
+    if _depth > 16:
+        return True
+    if isinstance(value, str):
+        return any(pattern.search(value) is not None for pattern in _CREDENTIAL_PATTERNS)
+    if isinstance(value, Mapping):
+        return any(
+            contains_credential_material(key, _depth=_depth + 1)
+            or contains_credential_material(item, _depth=_depth + 1)
+            for key, item in value.items()
+        )
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(
+            contains_credential_material(item, _depth=_depth + 1)
+            for item in value
+        )
+    return False
 
 
 class SecretVaultError(RuntimeError):
@@ -177,6 +212,15 @@ class SessionVault:
     def peek(self, reference: SecretParamRef | str) -> str:
         """Direct secret previews are disabled; use a capability-bound local sink."""
         raise SecretVaultError("Direct secret previews are forbidden; use peek_for_local_sink().")
+
+    def contains(self, reference: SecretParamRef | str) -> bool:
+        """Return whether an unexpired handle is still owned by this vault."""
+        token = reference.token if isinstance(reference, SecretParamRef) else reference
+        if not isinstance(token, str) or not token.startswith("sv1:") or len(token) > 64:
+            return False
+        with self._lock:
+            self._purge_expired_locked()
+            return token in self._values
 
     def discard(self, reference: SecretParamRef | str) -> bool:
         token = reference.token if isinstance(reference, SecretParamRef) else reference

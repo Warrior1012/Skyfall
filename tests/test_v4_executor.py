@@ -1,4 +1,6 @@
 """M5 tests for sequential DAG execution, approvals, verification and cancellation."""
+import json
+import sqlite3
 import pytest
 
 from orchestrator.contracts import (
@@ -11,7 +13,7 @@ from orchestrator.registry import SkillRegistry
 from orchestrator.skills.base import (
     CancellationToken, SkillBindingError, SkillRuntimeRegistry,
 )
-from orchestrator.state import StateStore
+from orchestrator.state import StateError, StateStore
 from orchestrator.workspace import Workspace
 
 
@@ -425,6 +427,225 @@ def test_direct_sensitive_skill_input_is_replaced_before_skill_boundary(tmp_path
     assert "plan-001" not in executor._plan_vaults
 
 
+def test_credential_like_value_on_plain_skill_param_is_rejected_before_skill_call(tmp_path):
+    from orchestrator.contracts import ParamSpec, ValueType
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    registry = SkillRegistry([
+        SkillSpec(
+            "plain_sink", 1, "Accept ordinary text only.",
+            params=(ParamSpec("payload", ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = (
+        '{"version":1,"objective":"Use token ' + credential + '",'
+        '"nodes":[{"id":"sink","skill":"plain_sink","params":{"payload":"' + credential + '"}}]}'
+    )
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    calls = []
+    runtime.register(
+        "plain_sink", 1,
+        execute=lambda _ctx, _params: calls.append("called") or {},
+    )
+    runtime.freeze()
+    result = Executor(registry, store, policy, runtime).run(
+        validated, plan_id="plan-001", workspace=workspace,
+    )
+
+    assert result.status == "blocked"
+    assert result.error_code == "E_EXEC_POLICY"
+    assert calls == []
+    with sqlite3.connect(store.path) as con:
+        objective = con.execute(
+            "SELECT objective FROM v4_plans WHERE plan_id='plan-001'"
+        ).fetchone()[0]
+        params_json = con.execute(
+            "SELECT params_json FROM v4_plan_nodes WHERE plan_id='plan-001'"
+        ).fetchone()[0]
+    assert objective == "[redacted]"
+    assert credential not in params_json
+    assert "[redacted]" in params_json
+
+
+def test_state_store_rejects_credential_like_artifact_path_metadata(tmp_path):
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    registry = SkillRegistry([
+        SkillSpec(
+            "safe", 1, "No-op.",
+            outputs=(OutputSpec("done", ValueType.BOOLEAN),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    _validated, store, _policy, _runtime, _workspace = setup_plan(
+        tmp_path, registry,
+        '{"version":1,"nodes":[{"id":"safe","skill":"safe","params":{}}]}',
+    )
+    with pytest.raises(StateError, match="Credential-like artifact path"):
+        store.add_artifact(
+            "plan-001",
+            relative_path="exports/" + credential + ".txt",
+            sha256="a" * 64,
+            size_bytes=123,
+            node_id="safe",
+        )
+
+
+def test_sensitive_artifact_is_not_registered_in_durable_artifact_metadata(tmp_path):
+    registry = SkillRegistry([
+        SkillSpec(
+            "import_private", 1, "Import one private local artifact.",
+            outputs=(OutputSpec("artifact", ValueType.ARTIFACT, sensitive=True),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"import","skill":"import_private","params":{}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+
+    def execute(ctx, _params):
+        artifact = ctx.workspace.write_bytes(
+            "private/customer-data.txt", b"local private content",
+        )
+        return {"artifact": artifact.relative_path}
+
+    runtime.register("import_private", 1, execute=execute)
+    runtime.freeze()
+    result = Executor(registry, store, policy, runtime).run(
+        validated, plan_id="plan-001", workspace=workspace,
+    )
+
+    assert result.status == "completed"
+    assert workspace.describe("private/customer-data.txt").size_bytes > 0
+    assert store.list_artifacts("plan-001") == ()
+    with sqlite3.connect(store.path) as con:
+        output_json = con.execute(
+            "SELECT output_json FROM v4_plan_nodes WHERE plan_id='plan-001' AND node_id='import'"
+        ).fetchone()[0]
+    assert output_json == "{}"
+
+
+def test_credential_like_skill_output_is_tainted_and_never_persisted(tmp_path):
+    from orchestrator.policy import TaintLabel
+
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    registry = SkillRegistry([
+        SkillSpec(
+            "produce_text", 1, "Return a string output.",
+            outputs=(OutputSpec("summary", ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"producer","skill":"produce_text","params":{}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    runtime.register("produce_text", 1, execute=lambda _ctx, _params: {"summary": credential})
+    runtime.freeze()
+
+    result = Executor(registry, store, policy, runtime).run(
+        validated, plan_id="plan-001", workspace=workspace,
+    )
+
+    assert result.status == "completed"
+    assert TaintLabel.SENSITIVE in policy.taint_ledger.get("producer", "summary")
+    with sqlite3.connect(store.path) as con:
+        output_json = con.execute(
+            "SELECT output_json FROM v4_plan_nodes WHERE plan_id='plan-001' AND node_id='producer'"
+        ).fetchone()[0]
+    assert output_json == "{}"
+
+
+def test_state_store_rejects_credential_like_output_even_when_called_directly(tmp_path):
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    registry = SkillRegistry([
+        SkillSpec(
+            "plain", 1, "Test output persistence.",
+            outputs=(OutputSpec("summary", ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    validated, store, _policy, _runtime, _workspace = setup_plan(
+        tmp_path, registry,
+        '{"version":1,"nodes":[{"id":"plain","skill":"plain","params":{}}]}',
+    )
+    store.transition_node("plan-001", "plain", "running")
+    with pytest.raises(StateError, match="Credential-like node output"):
+        store.transition_node(
+            "plan-001", "plain", "completed",
+            output={"summary": credential},
+        )
+
+
+def test_sensitive_inputs_are_staged_before_policy_callbacks_and_reused_on_resume(tmp_path, monkeypatch):
+    import orchestrator.policy as policy_module
+    from orchestrator.secret_vault import SecretParamRef
+
+    literal = "POLICY-MUST-NEVER-SEE-THIS-SECRET"
+    policy_refs = []
+    blocklist_contexts = []
+
+    def risk_fn(params):
+        value = params["token"]
+        assert isinstance(value, SecretParamRef)
+        assert literal not in repr(params)
+        policy_refs.append(value)
+        return RiskLevel.L2_CONFIRM
+
+    registry = SkillRegistry([
+        SkillSpec(
+            "consume_token", 1, "Consume an approved local token.",
+            params=(ParamSpec("token", ValueType.STRING, sensitive=True),),
+            outputs=(OutputSpec("accepted", ValueType.BOOLEAN, taint_from_params=()),),
+            base_risk=RiskLevel.L2_CONFIRM, side_effect=SideEffect.NONE,
+            risk_policy_id="test-sensitive-staging-v1",
+            risk_fn=risk_fn,
+        )
+    ])
+    raw = (
+        '{"version":1,"nodes":[{"id":"consume","skill":"consume_token",'
+        '"params":{"token":"' + literal + '"}}]}'
+    )
+    validated, store, _policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    monkeypatch.setattr(
+        policy_module, "_matches_block_all",
+        lambda entries, context: blocklist_contexts.append(context) or None,
+    )
+    policy = PolicyGate(registry, store, blocklist_provider=lambda: ())
+    seen_by_skill = []
+
+    def execute(ctx, params):
+        assert isinstance(params["token"], SecretParamRef)
+        assert literal not in repr(params)
+        seen_by_skill.append(ctx.read_sensitive_param("token"))
+        return {"accepted": True}
+
+    runtime.register("consume_token", 1, execute=execute)
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+
+    first = executor.run(
+        validated, plan_id="plan-001", workspace=workspace,
+        approval_handler=lambda _decision: None,
+    )
+    assert first.status == "paused"
+    first_ref = executor._staged_secret_inputs["plan-001"][("consume", "token")]
+    vault = executor._plan_vaults["plan-001"]
+    assert vault.contains(first_ref)
+    assert literal not in repr(policy_refs)
+    assert literal not in " ".join(blocklist_contexts)
+
+    second = executor.run(
+        validated, plan_id="plan-001", workspace=workspace,
+        approval_handler=lambda decision: policy.record_human_approval(
+            decision, confirmation_channel="typed",
+        ),
+        resume=True,
+    )
+    assert second.status == "completed"
+    assert policy_refs == [first_ref, first_ref]
+    assert seen_by_skill == [literal]
+    assert literal not in " ".join(blocklist_contexts)
+    assert "plan-001" not in executor._staged_secret_inputs
+    assert "plan-001" not in executor._plan_vaults
+
+
 def test_sensitive_param_cannot_flow_to_non_sensitive_paramref_consumer(tmp_path):
     registry = SkillRegistry([
         SkillSpec(
@@ -488,6 +709,291 @@ def test_executor_redacts_legacy_output_that_becomes_sensitive_by_input_taint(tm
     assert "customer-notes.txt" not in repr(row)
     assert "customer-notes.txt" not in repr(executor._session_outputs)
     executor.clear_plan_secrets("plan-001")
+
+
+def test_resume_redacts_legacy_sensitive_artifact_metadata_without_deleting_file(tmp_path):
+    import hashlib
+
+    registry = SkillRegistry([
+        SkillSpec(
+            "import_private", 1, "Import a private local artifact.",
+            outputs=(OutputSpec("artifact", ValueType.ARTIFACT, sensitive=True),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"import","skill":"import_private","params":{}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+
+    artifact_bytes = b"customer private artifact bytes"
+    artifact = workspace.write_bytes("private/legacy-customer-data.txt", artifact_bytes)
+    store.transition_node("plan-001", "import", "running")
+    store.transition_node(
+        "plan-001", "import", "completed",
+        output={"artifact": artifact.relative_path},
+    )
+    store.add_artifact(
+        "plan-001",
+        relative_path=artifact.relative_path,
+        sha256=artifact.sha256,
+        size_bytes=artifact.size_bytes,
+        node_id="import",
+    )
+    before = store.list_artifacts("plan-001")[0]
+    runtime.register("import_private", 1, execute=lambda _ctx, _params: {})
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+
+    executor._hydrate_completed_nodes(
+        validated, store.list_nodes("plan-001"), {}, workspace,
+        plan_id="plan-001",
+    )
+
+    after_rows = store.list_artifacts("plan-001")
+    assert len(after_rows) == 1
+    after = after_rows[0]
+    assert after["artifact_id"] == before["artifact_id"]
+    assert after["created_at"] == before["created_at"]
+    assert after["relative_path"] == "[redacted-sensitive-artifact-metadata]"
+    assert after["sha256"] == hashlib.sha256(
+        b"skyfall:redacted-sensitive-artifact-metadata:v1"
+    ).hexdigest()
+    assert after["size_bytes"] == 0
+    assert workspace.read_bytes("private/legacy-customer-data.txt") == artifact_bytes
+    assert store.list_nodes("plan-001")[0]["output_json"] == "{}"
+    assert any(
+        event["event_code"] == "SENSITIVE_ARTIFACT_METADATA_REDACTED"
+        for event in store.list_events("plan-001")
+    )
+
+
+def test_resume_redacts_only_sensitive_artifact_metadata_and_preserves_safe_sibling(tmp_path):
+    import hashlib
+
+    registry = SkillRegistry([
+        SkillSpec(
+            "import_two", 1, "Import a private and a public artifact.",
+            outputs=(
+                OutputSpec("private_artifact", ValueType.ARTIFACT, sensitive=True),
+                OutputSpec("public_artifact", ValueType.ARTIFACT),
+            ),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"import","skill":"import_two","params":{}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    private_bytes = b"private customer content"
+    public_bytes = b"public sample content"
+    private_file = workspace.write_bytes("private/customer.bin", private_bytes)
+    public_file = workspace.write_bytes("public/sample.bin", public_bytes)
+
+    store.transition_node("plan-001", "import", "running")
+    store.transition_node(
+        "plan-001", "import", "completed",
+        output={
+            "private_artifact": private_file.relative_path,
+            "public_artifact": public_file.relative_path,
+        },
+    )
+    store.add_artifact(
+        "plan-001", relative_path=private_file.relative_path,
+        sha256=private_file.sha256, size_bytes=private_file.size_bytes,
+        node_id="import",
+    )
+    store.add_artifact(
+        "plan-001", relative_path=public_file.relative_path,
+        sha256=public_file.sha256, size_bytes=public_file.size_bytes,
+        node_id="import",
+    )
+    runtime.register("import_two", 1, execute=lambda _ctx, _params: {})
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+
+    executor._hydrate_completed_nodes(
+        validated, store.list_nodes("plan-001"), {}, workspace,
+        plan_id="plan-001",
+    )
+
+    artifacts = {row["relative_path"]: row for row in store.list_artifacts("plan-001")}
+    redacted = artifacts["[redacted-sensitive-artifact-metadata]"]
+    public = artifacts["public/sample.bin"]
+    assert redacted["size_bytes"] == 0
+    assert redacted["sha256"] == hashlib.sha256(
+        b"skyfall:redacted-sensitive-artifact-metadata:v1"
+    ).hexdigest()
+    assert public["sha256"] == public_file.sha256
+    assert public["size_bytes"] == public_file.size_bytes
+    assert workspace.read_bytes("private/customer.bin") == private_bytes
+    assert workspace.read_bytes("public/sample.bin") == public_bytes
+    persisted = json.loads(store.list_nodes("plan-001")[0]["output_json"])
+    assert "private_artifact" not in persisted
+    assert persisted["public_artifact"] == "public/sample.bin"
+
+
+def test_recovery_reclassifies_and_redacts_legacy_credential_like_output(tmp_path):
+    from orchestrator.policy import TaintLabel
+
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    registry = SkillRegistry([
+        SkillSpec(
+            "produce_text", 1, "Return a string output.",
+            outputs=(OutputSpec("summary", ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        ),
+        SkillSpec(
+            "consume_text", 1, "Consume a text dependency.",
+            params=(ParamSpec("body", ValueType.STRING),),
+            outputs=(OutputSpec("accepted", ValueType.BOOLEAN),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        ),
+    ])
+    raw = (
+        '{"version":1,"nodes":['
+        '{"id":"producer","skill":"produce_text","params":{}},'
+        '{"id":"consumer","skill":"consume_text","params":{"body":{"$ref":{"node":"producer","output":"summary"}}},'
+        '"depends_on":["producer"]}]}'
+    )
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    runtime.register("produce_text", 1, execute=lambda _ctx, _params: {"summary": "safe-old"})
+    runtime.register("consume_text", 1, execute=lambda _ctx, _params: {"accepted": True})
+    runtime.freeze()
+
+    store.transition_node("plan-001", "producer", "running")
+    store.transition_node(
+        "plan-001", "producer", "completed", output={"summary": "legacy-placeholder"},
+    )
+    # Simulate a pre-hardening database whose older writer persisted the value.
+    with sqlite3.connect(store.path) as con:
+        con.execute(
+            "UPDATE v4_plan_nodes SET output_json=? WHERE plan_id=? AND node_id=?",
+            (json.dumps({"summary": credential}), "plan-001", "producer"),
+        )
+
+    executor = Executor(registry, store, policy, runtime)
+    with pytest.raises(ExecutionError, match="Sensitive dependency outputs"):
+        executor._hydrate_completed_nodes(
+            validated, store.list_nodes("plan-001"), {}, workspace, plan_id="plan-001",
+        )
+
+    assert TaintLabel.SENSITIVE in policy.taint_ledger.get("producer", "summary")
+    assert store.list_nodes("plan-001")[0]["output_json"] == "{}"
+
+
+def test_cancellation_during_secret_retrieval_wipes_vault_buffer(tmp_path, monkeypatch):
+    from orchestrator.secret_vault import SecretParamRef, SessionVault
+
+    secret = "cancel-during-secret-read"
+    registry = SkillRegistry([
+        SkillSpec(
+            "read_secret", 1, "Read one approved local input.",
+            params=(ParamSpec("token", ValueType.STRING, sensitive=True),),
+            outputs=(OutputSpec("done", ValueType.BOOLEAN, taint_from_params=()),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"read","skill":"read_secret","params":{"token":"' + secret + '"}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    cancellation = CancellationToken()
+    captured = {}
+    original_peek = SessionVault.peek_for_local_sink
+
+    def cancel_inside_secret_retrieval(vault, reference, *, caller_skill, capability):
+        assert isinstance(reference, SecretParamRef)
+        captured["buffer"] = vault._values[reference.token][0]
+        decoded = original_peek(
+            vault, reference, caller_skill=caller_skill, capability=capability,
+        )
+        cancellation.cancel()
+        return decoded
+
+    monkeypatch.setattr(SessionVault, "peek_for_local_sink", cancel_inside_secret_retrieval)
+
+    def execute(ctx, params):
+        assert isinstance(params["token"], SecretParamRef)
+        assert ctx.read_sensitive_param("token") == secret
+        ctx.check_cancelled()
+        return {"done": True}
+
+    runtime.register("read_secret", 1, execute=execute)
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+    result = executor.run(
+        validated, plan_id="plan-001", workspace=workspace,
+        cancellation=cancellation,
+    )
+
+    assert result.status == "cancelled"
+    assert result.error_code == "E_EXEC_CANCELLED"
+    assert captured["buffer"] and not any(captured["buffer"])
+    assert "plan-001" not in executor._plan_vaults
+    assert secret not in repr(result)
+    assert secret not in store.list_nodes("plan-001")[0]["params_json"]
+
+
+def test_skill_failure_after_secret_read_wipes_vault_and_hides_exception_text(tmp_path):
+    from orchestrator.secret_vault import SecretParamRef
+
+    secret = "failure-after-sensitive-read"
+    registry = SkillRegistry([
+        SkillSpec(
+            "fail_secret", 1, "Read a secret then fail.",
+            params=(ParamSpec("token", ValueType.STRING, sensitive=True),),
+            outputs=(OutputSpec("done", ValueType.BOOLEAN, taint_from_params=()),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"fail","skill":"fail_secret","params":{"token":"' + secret + '"}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    captured = {}
+
+    def execute(ctx, params):
+        assert isinstance(params["token"], SecretParamRef)
+        reference = params["token"]
+        captured["buffer"] = ctx.secret_vault._values[reference.token][0]
+        value = ctx.read_sensitive_param("token")
+        raise RuntimeError("provider rejected " + value)
+
+    runtime.register("fail_secret", 1, execute=execute)
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+    result = executor.run(validated, plan_id="plan-001", workspace=workspace)
+
+    assert result.status == "failed"
+    assert secret not in repr(result)
+    assert captured["buffer"] and not any(captured["buffer"])
+    assert "plan-001" not in executor._plan_vaults
+    assert secret not in store.list_nodes("plan-001")[0]["params_json"]
+
+
+def test_v4_session_shutdown_clears_all_session_vaults(tmp_path):
+    from orchestrator.app import V4Session
+    from orchestrator.secret_vault import SessionVault
+
+    registry = SkillRegistry([
+        SkillSpec(
+            "safe", 1, "No-op.",
+            outputs=(OutputSpec("done", ValueType.BOOLEAN),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    validated, store, policy, runtime, workspace = setup_plan(
+        tmp_path, registry,
+        '{"version":1,"nodes":[{"id":"safe","skill":"safe","params":{}}]}',
+    )
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+    vault = SessionVault()
+    reference = vault.put("session-close-secret")
+    buffer = vault._values[reference.token][0]
+    executor._plan_vaults["session-plan"] = vault
+    executor._session_outputs["session-plan"] = {"node": {"secret": reference}}
+
+    session = V4Session.__new__(V4Session)
+    session.executor = executor
+    session.close()
+
+    assert not any(buffer)
+    assert not executor._plan_vaults
+    assert not executor._session_outputs
 
 
 def test_paused_sensitive_paramref_retains_vault_only_for_same_process_resume(tmp_path):

@@ -201,6 +201,36 @@ def test_mcp_type_text_preview_stays_local_and_vault_is_cleared_after_execution(
 
 
 
+def test_host_shutdown_cleanup_wipes_runtime_session_vault():
+    from orchestrator.hybrid_runtime import HybridRuntime
+
+    class Hooks:
+        def __init__(self):
+            self.stopped = False
+        def stop_windows_hooks(self):
+            self.stopped = True
+
+    vault = SessionVault()
+    reference = vault.put("host-shutdown-secret")
+    buffer = vault._values[reference.token][0]
+    hooks = Hooks()
+    runtime = HybridRuntime(
+        safety_gate=None,
+        controller=None,
+        approvals=None,
+        dispatcher=None,
+        loop=None,
+        input_monitor=hooks,
+        secret_vault=vault,
+    )
+
+    MCPDesktopHost._cleanup(runtime, None, "mcp_host_shutdown")
+
+    assert hooks.stopped
+    assert not any(buffer)
+    assert len(vault) == 0
+
+
 def test_mcp_host_rejects_proposal_bound_to_another_window_before_approval():
     gate = SafetyGate(_EmptyDB(), "PRIVATE")
     other_window = observation("mcp-other-window", window_title="Different - Browser")
