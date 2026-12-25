@@ -15,7 +15,7 @@ from typing import Callable
 import cv2
 import numpy as np
 
-from .gpu import GpuLeaseManager, GpuError
+from .gpu import GpuError, GpuLeaseManager, GpuStaleEpochError, ModelReadinessLevel
 from .perception.som import GroundedCandidate, SomSnapshot, render_som_overlay
 
 
@@ -31,12 +31,13 @@ class VisionCandidateSelection:
     fingerprint: str
     model_name: str
     text_value: str | None = field(default=None, repr=False)
+    vram_epoch: int | None = None
 
     def __repr__(self) -> str:
         return (
             f"VisionCandidateSelection(candidate_id={self.candidate.candidate_id}, "
             f"action={self.action_type!r}, source={self.candidate.source!r}, "
-            f"observation_id={self.observation_id!r})"
+            f"observation_id={self.observation_id!r}, vram_epoch={self.vram_epoch!r})"
         )
 
 
@@ -68,6 +69,8 @@ class LocalVisionCandidateSelector:
         max_image_pixels: int = 8 * 1024 * 1024,
         max_image_bytes: int = 2 * 1024 * 1024,
         stop_check: Callable[[], None] | None = None,
+        readiness_probe: Callable[..., bool] | None = None,
+        unloader: Callable[[str], object] | None = None,
     ):
         if not callable(generate):
             raise VisionSelectionError("A trusted local Ollama vision generator is required.")
@@ -94,6 +97,8 @@ class LocalVisionCandidateSelector:
         self.max_image_pixels = max_image_pixels
         self.max_image_bytes = max_image_bytes
         self.stop_check = stop_check
+        self._readiness_probe = readiness_probe
+        self._unloader = unloader
 
     def _check(self) -> None:
         if self.stop_check is not None:
@@ -167,6 +172,7 @@ class LocalVisionCandidateSelector:
         snapshot: SomSnapshot,
         *,
         task_id: str | None = None,
+        observation_vram_epoch: int | None = None,
     ) -> VisionCandidateSelection | None:
         if not isinstance(objective, str) or not objective.strip() or len(objective) > 500:
             raise VisionSelectionError("Visual task objective must contain 1–500 characters.")
@@ -174,6 +180,13 @@ class LocalVisionCandidateSelector:
             raise VisionSelectionError("A fresh Set-of-Mark snapshot is required.")
         if not snapshot.candidates:
             return None
+        if observation_vram_epoch is not None:
+            try:
+                self.gpu_manager.check_epoch(observation_vram_epoch)
+            except GpuStaleEpochError:
+                raise VisionSelectionError(
+                    "Observation was captured under a stale VRAM epoch; re-observe after model transition."
+                ) from None
         self._check()
         image_bytes = self._encode_overlay(frame, snapshot)
         prompt = self._prompt(objective, snapshot)
@@ -181,10 +194,32 @@ class LocalVisionCandidateSelector:
         if not isinstance(lease_task_id, str) or not lease_task_id or len(lease_task_id) > 128:
             raise VisionSelectionError("Visual task ID is invalid.")
 
+        inference_epoch: int | None = None
         try:
             with self.gpu_manager.acquire(
-                lease_task_id, "vision", requested_vram_mb=self.reserved_vram_mb,
-            ):
+                lease_task_id,
+                "vision",
+                requested_vram_mb=self.reserved_vram_mb,
+                model_name=self.model_name,
+            ) as lease:
+                if self._unloader is not None:
+                    unloader = self._unloader
+                    model = self.model_name
+                    lease.register_unloader(
+                        f"vision:{model}",
+                        lambda: unloader(model),
+                    )
+                inference_epoch = self.gpu_manager.transition_to_loading(self.model_name, lease=lease)
+                self._check()
+                if self._readiness_probe is not None:
+                    ready = self._readiness_probe(self.model_name, stop_check=self.stop_check)
+                    if ready is not True:
+                        raise VisionSelectionError("Local vision model failed readiness verification.")
+                self.gpu_manager.mark_model_ready(
+                    self.model_name,
+                    lease=lease,
+                    readiness_level=ModelReadinessLevel.GENERATION_READY,
+                )
                 self._check()
                 raw = self.generate(
                     prompt,
@@ -195,11 +230,15 @@ class LocalVisionCandidateSelector:
                     max_tokens=160,
                 )
                 self._check()
+                self.gpu_manager.check_epoch(inference_epoch)
         except GpuError as exc:
             # Preserve task cancellation rather than translating Stop into a
             # generic vision failure. The controller check is the authority.
             self._check()
             raise VisionSelectionError(f"Local vision GPU lease failed ({type(exc).__name__}).") from None
+        except VisionSelectionError:
+            self._check()
+            raise
         except Exception as exc:
             # Stop can be raised by the provider while reading a streamed or
             # buffered local response. Re-check to preserve the cancellation
@@ -261,6 +300,7 @@ class LocalVisionCandidateSelector:
             observation_id=snapshot.observation_id,
             fingerprint=snapshot.fingerprint,
             model_name=self.model_name,
+            vram_epoch=inference_epoch,
         )
 
 
