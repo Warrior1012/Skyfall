@@ -26,7 +26,7 @@ ERROR_INSUFFICIENT_BUFFER = 122
 
 # A SID is embedded into an SDDL ACE. Restrict it to canonical decimal SID
 # syntax before interpolation so a caller cannot inject additional ACEs.
-_SID_TEXT_RE = re.compile(r"S-1-[0-9]+(?:-[0-9]+){1,15}\\Z")
+_SID_TEXT_RE = re.compile(r"S-1-[0-9]+(?:-[0-9]+){1,15}")
 
 
 def validate_sid_text(value: str) -> str:
