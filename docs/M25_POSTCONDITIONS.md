@@ -30,10 +30,30 @@ The host must construct EvaluationPolicy with exact adapter IDs it owns and has 
 
 The evaluator enforces short monotonic freshness windows and checks the proposal digest, PID/HWND, post-action observation ID, observation fingerprint, and action dispatch time. A pre-action observation cannot be reused as post-action proof.
 
-## Current integration boundary
+## LIVE dispatcher integration
 
-This is an isolated M25 component. The existing HybridActionDispatcher boolean verifier hook is not yet replaced or wired to this evaluator. Production wiring must be added only alongside audited host-side UIA/readback adapters, action-specific postcondition mappings, and tests proving the same policy/approval/Stop boundaries remain authoritative.
+The evaluator is now part of the LIVE HybridActionDispatcher lifecycle:
 
-Run its isolated tests with:
+1. The host resolves each approved proposal to a typed PostconditionSpec. Unsupported action types are rejected before dispatch.
+2. Immediately before entering the OS backend, the dispatcher creates an ActionBinding containing the immutable proposal digest, target PID/HWND, pre-action observation identity/fingerprint, and monotonic dispatch time.
+3. The backend runs under the existing PolicyGate, single-use ApprovalReviewManager receipt, Stop/takeover monitor, and input tracker.
+4. The dispatcher releases all injected keys and mouse buttons before it requests a new post-action DesktopObservation.
+5. The host evidence provider returns typed UIA/readback facts. The evaluator checks that the observation and evidence belong to the exact proposal, digest, PID/HWND, fresh observation and dispatch time.
+6. Only VERIFIED permits the bounded loop to advance. FAILED, UNKNOWN, stale evidence, provider errors and observation identity changes become outcome_unknown; automatic retries remain disabled until explicit reconciliation.
 
-    python -m pytest tests/test_m25_postconditions.py
+The legacy (bool, reason) verifier is not accepted by the LIVE dispatcher. It remains available only to preserve non-LIVE/test construction compatibility and is never used to authorize a LIVE action.
+
+## Windows host adapters
+
+The Windows host registers two exact, host-owned adapter IDs:
+
+- windows_host.uia_tree_change.v1: a click is considered matched only when a fresh post-action UIA observation for the same PID/HWND has a different UIA-backed fingerprint from the proposal's pre-action fingerprint. The visual screenshot difference returned by the click helper is ignored as verification evidence.
+- windows_host.edit_readback.v1: set_edit_text_exact performs the comparison inside the UIA adapter. Only the resulting boolean crosses into the evaluator; submitted or read-back text is never included in the evidence object, output summary, or audit record.
+
+The Windows EvaluationPolicy allowlists only those two adapter IDs. The evaluator's default allowlists remain empty. OCR, geometry and VLM hints cannot establish VERIFIED or FAILED.
+
+These adapters are intentionally conservative. A UIA tree change is a weak generic click postcondition, not proof that an entire user objective has completed. A missing change or any ambiguous verification is surfaced as uncertain rather than silently retried.
+
+Run the evaluator and dispatcher tests with:
+
+    python -m pytest tests/test_m25_postconditions.py tests/test_hybrid_runtime_control.py tests/test_hybrid_runtime.py
