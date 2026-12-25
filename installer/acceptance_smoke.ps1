@@ -52,6 +52,36 @@ try {
     New-Item -ItemType Directory -Force -Path $UserDataRoot | Out-Null
     "preserve-this-user-data" | Set-Content -LiteralPath $Marker -Encoding UTF8
 
+    Write-Host "Acceptance: failed upgrade restores the previous application"
+    $PreviousAppFile = Join-Path $AppRoot "skyfall_v4.py"
+    $PreviousAppHash = (Get-FileHash -LiteralPath $PreviousAppFile -Algorithm SHA256).Hash
+    $LauncherPath = Join-Path $InstallRoot "Skyfall.ps1"
+    "# M29 rollback sentinel" | Set-Content -LiteralPath $LauncherPath -Encoding UTF8
+    Remove-Item -LiteralPath $StartMenu -Recurse -Force
+    New-Item -ItemType File -Path $StartMenu -Force | Out-Null
+    $ExpectedUpgradeFailure = $false
+    try {
+        & $InstallScript
+    } catch {
+        $ExpectedUpgradeFailure = $true
+        Write-Host "Observed expected upgrade failure after application swap."
+    }
+    if (-not $ExpectedUpgradeFailure) {
+        throw "Failure injection did not stop the upgrade at the intended post-swap point."
+    }
+    $LauncherAfterFailure = Get-Content -LiteralPath $LauncherPath -Raw
+    if ($LauncherAfterFailure -match "rollback sentinel") {
+        throw "Failure injection happened before the installer reached its app-swap/launcher phase."
+    }
+    $RestoredAppHash = (Get-FileHash -LiteralPath $PreviousAppFile -Algorithm SHA256).Hash
+    if ($RestoredAppHash -ne $PreviousAppHash) {
+        throw "Failed upgrade did not restore the previous application files."
+    }
+    if (-not (Test-Path -LiteralPath $Marker -PathType Leaf)) {
+        throw "Failed upgrade damaged existing user data."
+    }
+    Remove-Item -LiteralPath $StartMenu -Force
+
     Write-Host "Acceptance: in-place application upgrade preserves user data"
     & $InstallScript
     if (-not (Test-Path -LiteralPath $Marker -PathType Leaf)) {
