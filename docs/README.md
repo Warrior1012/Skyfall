@@ -2,11 +2,13 @@
 
 This directory contains architecture notes, feature guides, operational instructions and acceptance procedures.
 
-Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21–M29 implementation tracker. M27 is developed on `agent/m27-central-host` and reviewed in PR #23; the M27-specific usage instructions apply only when that branch is checked out.
+Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21–M29 implementation tracker.
 
 ## Current project status
 
 - [PROJECT_STATUS.md](PROJECT_STATUS.md) — authoritative implementation status for M21–M29. It distinguishes implemented foundations from incomplete integration.
+- [M27_CENTRAL_HOST_MCP.md](M27_CENTRAL_HOST_MCP.md) — persistent Windows Central Host, secure Named Pipe IPC, and official MCP SDK v2 Gateway.
+- [M25_POSTCONDITIONS.md](M25_POSTCONDITIONS.md) — typed LIVE action postconditions, exact-target UIA evidence, complete-tree requirements, fail-closed verification and recovery.
 - [hybrid_integration.md](hybrid_integration.md) — current hybrid runtime architecture, module responsibilities, authority boundaries and limitations.
 - [V4_FOUNDATION_PLAN.md](V4_FOUNDATION_PLAN.md) — V4 M0–M20 foundation history and original roadmap.
 - [V4_REFERENCE_FEATURES.md](V4_REFERENCE_FEATURES.md) — native Skyfall implementations inspired by Open Skydive and Freefall patterns; documents what is and is not actionable.
@@ -15,12 +17,12 @@ Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21�
 
 - [V4_POLICY_MODEL.md](V4_POLICY_MODEL.md) — V4 DAG PolicyGate, monotonic risk floors, approvals and taint/provenance.
 - [V4_GPU_RESOURCES.md](V4_GPU_RESOURCES.md) — GPU lease/reservation behavior and optional local vision model limits.
-- [V4_MCP_HOST.md](V4_MCP_HOST.md) — historical in-process MCP host notes.
-- [M27_CENTRAL_HOST_MCP.md](M27_CENTRAL_HOST_MCP.md) — persistent Windows Central Host, secure Named Pipe IPC, and official MCP SDK v2 Gateway.
+- [V4_MCP_HOST.md](V4_MCP_HOST.md) — historical in-process MCP Host notes.
 - [V3_AUDIT.md](V3_AUDIT.md) — historical V3 stabilization record and audit findings.
 
 ## Usage and feature guides
 
+- [M28_VOICE_LIVE_INTERACTION.md](M28_VOICE_LIVE_INTERACTION.md) — local voice session, explicit microphone consent, voice approval limits, Stop commands and bounded exact-HWND live observation.
 - [V4_GUIDED_CLI.md](V4_GUIDED_CLI.md) — guided task proposal, RUN gate, approvals, recovery, memory and existing V4 skill families.
 - [V4_DESKTOP_SKILLS.md](V4_DESKTOP_SKILLS.md) — V4 desktop inspection and interaction contracts.
 - [V4_FILE_IMPORT.md](V4_FILE_IMPORT.md) — explicit task-workspace file import.
