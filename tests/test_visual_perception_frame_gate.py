@@ -1,3 +1,5 @@
+import hashlib
+
 import numpy as np
 
 import visual_perception
@@ -9,18 +11,44 @@ class _Gate:
         return []
 
 
+def _capture():
+    return {
+        "window": {
+            "process_id": 123, "hwnd": 456, "process_name": "notepad.exe",
+            "title": "Untitled - Notepad",
+        },
+        "width": 160, "height": 120, "stored": False, "cropped": True,
+        "frame_origin": [0, 0], "window_bounds": [0, 0, 160, 120],
+        "virtual_screen_bounds": [0, 0, 500, 500], "dpi_scale": [1.0, 1.0],
+    }
+
+
+def _install_capture(monkeypatch, frame):
+    capture = _capture()
+    title_hash = hashlib.sha256(capture["window"]["title"].casefold().encode("utf-8")).hexdigest()
+    raw = {
+        "window": {
+            "process_id": 123, "hwnd": 456, "process_name": "notepad.exe",
+            "title_sha256": title_hash,
+        },
+        "elements": [],
+        "uia_fingerprint": "a" * 64,
+        "source": "uia",
+    }
+    monkeypatch.setattr(visual_perception, "_observe_raw", lambda *_a, **_k: raw)
+    monkeypatch.setattr(visual_perception, "_capture_raw", lambda *_a, **_k: (frame.copy(), capture))
+    monkeypatch.setattr(
+        visual_perception, "observe_active_window_for_hybrid",
+        lambda *_a, **_k: {
+            "window": raw["window"], "elements": raw["elements"],
+            "uia_fingerprint": raw["uia_fingerprint"],
+        },
+    )
+
+
 def test_unchanged_frame_skips_ocr_and_opencv_but_refreshes_uia(monkeypatch):
     frame = np.zeros((120, 160, 3), dtype=np.uint8)
-    capture = {
-        "window": {"process_id": 123, "hwnd": 456},
-        "width": 160,
-        "height": 120,
-        "frame_origin": [0, 0],
-    }
-    monkeypatch.setattr(
-        visual_perception, "capture_screen",
-        lambda *args, **kwargs: (frame.copy(), capture),
-    )
+    _install_capture(monkeypatch, frame)
 
     calls = {"ocr": 0, "visual": 0, "uia": 0}
 
@@ -53,16 +81,7 @@ def test_unchanged_frame_skips_ocr_and_opencv_but_refreshes_uia(monkeypatch):
 
 def test_force_full_reanalysis_runs_ocr_after_unchanged_frame(monkeypatch):
     frame = np.zeros((120, 160, 3), dtype=np.uint8)
-    capture = {
-        "window": {"process_id": 123, "hwnd": 456},
-        "width": 160,
-        "height": 120,
-        "frame_origin": [0, 0],
-    }
-    monkeypatch.setattr(
-        visual_perception, "capture_screen",
-        lambda *args, **kwargs: (frame.copy(), capture),
-    )
+    _install_capture(monkeypatch, frame)
     calls = {"ocr": 0}
     monkeypatch.setattr(
         visual_perception, "recognize_text",
@@ -74,10 +93,7 @@ def test_force_full_reanalysis_runs_ocr_after_unchanged_frame(monkeypatch):
         visual_perception, "detect_visual_controls",
         lambda *args, **kwargs: {"candidates": [], "candidate_count": 0},
     )
-    monkeypatch.setattr(
-        visual_perception, "observe_active_window",
-        lambda *args, **kwargs: {"elements": [], "element_count": 0, "fingerprint": "fresh"},
-    )
+    # UIA revalidation is provided by _install_capture().
 
     gate = FrameGate()
     visual_perception.analyze_screen(_Gate(), frame_gate=gate)
@@ -91,16 +107,7 @@ def test_force_full_reanalysis_runs_ocr_after_unchanged_frame(monkeypatch):
 
 def test_failed_analysis_resets_frame_gate_for_next_attempt(monkeypatch):
     frame = np.zeros((120, 160, 3), dtype=np.uint8)
-    capture = {
-        "window": {"process_id": 123, "hwnd": 456},
-        "width": 160,
-        "height": 120,
-        "frame_origin": [0, 0],
-    }
-    monkeypatch.setattr(
-        visual_perception, "capture_screen",
-        lambda *args, **kwargs: (frame.copy(), capture),
-    )
+    _install_capture(monkeypatch, frame)
     calls = {"ocr": 0}
 
     def recognize(*args, **kwargs):
@@ -114,10 +121,7 @@ def test_failed_analysis_resets_frame_gate_for_next_attempt(monkeypatch):
         visual_perception, "detect_visual_controls",
         lambda *args, **kwargs: {"candidates": [], "candidate_count": 0},
     )
-    monkeypatch.setattr(
-        visual_perception, "observe_active_window",
-        lambda *args, **kwargs: {"elements": [], "element_count": 0, "fingerprint": "fresh"},
-    )
+    # UIA revalidation is provided by _install_capture().
 
     gate = FrameGate()
     import pytest
