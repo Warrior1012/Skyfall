@@ -273,6 +273,8 @@ class ProviderEvent:
             raise RealtimeContractError("Provider event kind must be typed.")
         if not isinstance(self.text, str) or len(self.text) > 12000:
             raise RealtimeContractError("Provider text event is invalid or oversized.")
+        if self.kind not in {ProviderEventKind.TEXT_DELTA, ProviderEventKind.TRANSCRIPT} and self.text:
+            raise RealtimeContractError("Only text/transcript events may contain provider text.")
         if self.kind == ProviderEventKind.TOOL_CALL:
             if not isinstance(self.tool_call, RealtimeToolCall):
                 raise RealtimeContractError("TOOL_CALL event requires a typed tool call.")
@@ -298,6 +300,8 @@ class ProviderEvent:
             raise RealtimeContractError("Only USAGE events may contain cost.")
         if not isinstance(self.error_code, str) or (self.error_code and not re.fullmatch(r"[A-Z0-9_]{1,80}", self.error_code)):
             raise RealtimeContractError("Provider error code must be a bounded uppercase code.")
+        if self.kind != ProviderEventKind.ERROR and self.error_code:
+            raise RealtimeContractError("Only ERROR events may contain a provider error code.")
 
     def wipe(self) -> None:
         if self.audio_chunk is not None:
