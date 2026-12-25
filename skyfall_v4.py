@@ -212,7 +212,11 @@ def _run_hybrid_task(session, objective: str) -> None:
         print(f"  Control window: {proposal.window.process_name} (PID {proposal.window.pid})")
         print(f"  Computed risk: {proposal.risk_level.name}")
         if proposal.action_type == "type_text":
-            print("  Exact text to enter: " + repr(proposal.params.get("text", "")))
+            try:
+                preview_value = runtime.secret_vault.peek(proposal.params.get("secret_ref", ""))
+            except Exception:
+                preview_value = "[unavailable; action will be blocked]"
+            print("  Exact text to enter: " + repr(preview_value))
         print("  The proposal expires with its current UIA evidence.")
 
     def approve(proposal, observation):

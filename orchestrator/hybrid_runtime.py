@@ -7,6 +7,7 @@ import time. DRY_RUN is the default mode.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from uuid import uuid4
 from typing import Callable
 
 from safety import SafetyGate
@@ -16,6 +17,7 @@ from .approval_review import ApprovalReviewManager
 from .bounded_loop import BoundedTaskLoop
 from .mcp_server import SkyfallMCPService
 from .runtime_control import HybridActionDispatcher, TaskController, UserInputMonitor
+from .secret_vault import SessionVault
 
 
 class HybridRuntimeError(RuntimeError):
@@ -30,14 +32,27 @@ class HybridRuntime:
     dispatcher: HybridActionDispatcher
     loop: BoundedTaskLoop
     input_monitor: UserInputMonitor
+    secret_vault: SessionVault | None = None
 
     def start_windows_controls(self, *, timeout: float = 2.0) -> bool:
         """Install listen-only Windows hooks; caller must inspect success before LIVE use."""
         return self.input_monitor.start_windows_hooks(timeout=timeout)
 
+    def clear_secrets(self) -> None:
+        """Drop ephemeral sensitive values during task/session cleanup."""
+        if self.secret_vault is not None:
+            self.secret_vault.clear()
+
     def stop_windows_controls(self) -> None:
-        """Remove native input hooks during explicit host shutdown."""
-        self.input_monitor.stop_windows_hooks()
+        """Remove native input hooks and clear ephemeral secrets during host shutdown."""
+        try:
+            self.input_monitor.stop_windows_hooks()
+        finally:
+            self.clear_secrets()
+
+    def close(self) -> None:
+        """Explicitly close task controls and discard every remaining session secret."""
+        self.stop_windows_controls()
 
     def build_mcp_service(
         self, *, status_fn: Callable, observe_summary_fn: Callable,
@@ -70,6 +85,7 @@ def build_v4_hybrid_runtime(
     completion_verifier: Callable | None = None,
     safety_gate: SafetyGate | None = None,
     controller: TaskController | None = None,
+    secret_vault: SessionVault | None = None,
 ) -> HybridRuntime:
     """Compose the runtime around an existing V4Session without enabling LIVE by default.
 
@@ -79,6 +95,8 @@ def build_v4_hybrid_runtime(
     """
     if session is None:
         raise HybridRuntimeError("A configured V4Session is required.")
+    if secret_vault is not None and not isinstance(secret_vault, SessionVault):
+        raise HybridRuntimeError("secret_vault must be a SessionVault when configured.")
     if not isinstance(mode, ExecutionMode):
         raise HybridRuntimeError("Execution mode must be ExecutionMode.DRY_RUN or ExecutionMode.LIVE.")
     if not hasattr(session, "database") or not hasattr(session, "config"):
@@ -97,7 +115,11 @@ def build_v4_hybrid_runtime(
         controller = TaskController(objective)
     elif not isinstance(controller, TaskController) or controller.objective != objective:
         raise HybridRuntimeError("Injected controller must be a TaskController for this exact objective.")
-    approvals = ApprovalReviewManager(safety_gate=safety_gate)
+    approvals = ApprovalReviewManager(
+        safety_gate=safety_gate,
+        state_store=getattr(session, "state_store", None),
+        session_id=uuid4().hex,
+    )
     monitor = UserInputMonitor(controller)
     dispatcher = HybridActionDispatcher(
         mode=mode, controller=controller, backend=backend, verifier=verifier,
@@ -115,7 +137,7 @@ def build_v4_hybrid_runtime(
         max_replans=max_replans,
         max_retries=0,
     )
-    return HybridRuntime(safety_gate, controller, approvals, dispatcher, loop, monitor)
+    return HybridRuntime(safety_gate, controller, approvals, dispatcher, loop, monitor, secret_vault)
 
 
 __all__ = ["HybridRuntime", "HybridRuntimeError", "build_v4_hybrid_runtime"]

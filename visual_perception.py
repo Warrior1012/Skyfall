@@ -148,7 +148,11 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
             )
         if stop_check:
             stop_check()
-        observed_target = target or f"hwnd:{hwnd}"
+        observed_target = target
+        if observed_target is None:
+            hwnd_value = window.get("hwnd")
+            if type(hwnd_value) is int and hwnd_value > 0:
+                observed_target = f"hwnd:{hwnd_value}"
         ui = observe_active_window(
             safety_gate, target=observed_target, max_elements=max_ui_elements,
             stop_check=stop_check,

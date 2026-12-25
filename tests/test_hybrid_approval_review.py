@@ -3,6 +3,8 @@ import pytest
 from orchestrator.action_contract import DesktopObservation, RiskLevel
 from orchestrator.approval_review import *
 from tests.hybrid_helpers import observation
+from orchestrator.state import StateStore
+import json
 
 
 def proposal_for(obs, action="click_control"):
@@ -76,3 +78,48 @@ def test_proposal_preserves_host_uia_fingerprint_in_evidence():
         intended_result="Click Save", postcondition="Saved",
     )
     assert proposal.evidence.host_fingerprint == host_hash
+
+
+
+def test_approval_manager_persists_hash_only_receipt_and_consumes_it(tmp_path):
+    store = StateStore(tmp_path / "hybrid.db")
+    obs = observation(control_type="Edit")
+    proposal = proposal_for(obs, action="type_text")
+    manager = ApprovalReviewManager(state_store=store, session_id="test-hybrid-session")
+    manager.register_proposal(proposal)
+    manager.request_review(proposal.proposal_id)
+
+    decision = manager.record_decision(
+        proposal.proposal_id,
+        approved=True,
+        channel="typed",
+        current_observation=obs,
+    )
+    receipts = store.list_hybrid_approval_receipts("test-hybrid-session")
+    assert len(receipts) == 1
+    serialized = json.dumps(receipts[0])
+    assert "example" not in serialized
+    assert proposal.digest() == receipts[0]["proposal_digest"]
+    assert manager.consume_decision(proposal.proposal_id).decision_id == decision.decision_id
+    with pytest.raises(ApprovalReviewError, match="already been consumed"):
+        manager.consume_decision(proposal.proposal_id)
+
+
+def test_persisted_receipt_does_not_restore_an_executable_proposal_after_restart(tmp_path):
+    store = StateStore(tmp_path / "hybrid.db")
+    obs = observation()
+    proposal = proposal_for(obs)
+    manager = ApprovalReviewManager(state_store=store, session_id="restart-session")
+    manager.register_proposal(proposal)
+    manager.request_review(proposal.proposal_id)
+    manager.record_decision(
+        proposal.proposal_id,
+        approved=True,
+        channel="typed",
+        current_observation=obs,
+    )
+
+    restarted = ApprovalReviewManager(state_store=store, session_id="restart-session")
+    with pytest.raises(ApprovalReviewError, match="Unknown proposal"):
+        restarted.consume_decision(proposal.proposal_id)
+    assert len(store.list_hybrid_approval_receipts("restart-session")) == 1

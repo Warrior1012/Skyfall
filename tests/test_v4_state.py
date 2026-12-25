@@ -64,7 +64,7 @@ def test_v4_schema_migration_is_versioned_and_idempotent(tmp_path):
     StateStore(path)
     StateStore(path)
     with sqlite3.connect(path) as con:
-        assert con.execute("SELECT version FROM v4_schema_migrations").fetchall() == [(1,)]
+        assert con.execute("SELECT version FROM v4_schema_migrations ORDER BY version").fetchall() == [(1,), (2,)]
         assert con.execute("SELECT name FROM sqlite_master WHERE name='v4_plans'").fetchone()
 
 
@@ -205,3 +205,102 @@ def test_single_instance_lock_excludes_second_holder(tmp_path):
         first.release()
     with SingleInstanceLock(path):
         pass
+
+
+
+def test_hybrid_approval_receipt_is_hash_only_and_single_use(tmp_path):
+    store = StateStore(tmp_path / "hybrid-receipts.db")
+    approval_id = store.record_hybrid_approval(
+        session_id="hybrid-session-1",
+        proposal_id="proposal-1",
+        proposal_digest="a" * 64,
+        evidence_sha256="b" * 64,
+        risk_level=RiskLevel.L3_EXPLICIT,
+        channel="typed",
+        approved=True,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=2),
+    )
+
+    rows = store.list_hybrid_approval_receipts("hybrid-session-1")
+    assert len(rows) == 1
+    assert rows[0]["approval_id"] == approval_id
+    assert rows[0]["approved"] == 1
+    assert "secret" not in repr(rows[0]).casefold()
+
+    consumed = store.consume_hybrid_approval(
+        approval_id,
+        session_id="hybrid-session-1",
+        proposal_id="proposal-1",
+        proposal_digest="a" * 64,
+        evidence_sha256="b" * 64,
+        risk_level=RiskLevel.L3_EXPLICIT,
+    )
+    assert consumed["approval_id"] == approval_id
+    assert store.list_hybrid_approval_receipts("hybrid-session-1")[0]["consumed_at"] is not None
+    with pytest.raises(StateError, match="already been consumed"):
+        store.consume_hybrid_approval(
+            approval_id,
+            session_id="hybrid-session-1",
+            proposal_id="proposal-1",
+            proposal_digest="a" * 64,
+            evidence_sha256="b" * 64,
+            risk_level=RiskLevel.L3_EXPLICIT,
+        )
+
+
+def test_hybrid_approval_receipt_rejects_changed_evidence_and_l3_voice(tmp_path):
+    store = StateStore(tmp_path / "hybrid-receipts.db")
+    with pytest.raises(StateError, match="typed confirmation"):
+        store.record_hybrid_approval(
+            session_id="session",
+            proposal_id="proposal",
+            proposal_digest="a" * 64,
+            evidence_sha256="b" * 64,
+            risk_level=RiskLevel.L3_EXPLICIT,
+            channel="voice",
+            approved=True,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=1),
+        )
+
+    approval_id = store.record_hybrid_approval(
+        session_id="session",
+        proposal_id="proposal",
+        proposal_digest="a" * 64,
+        evidence_sha256="b" * 64,
+        risk_level=RiskLevel.L2_CONFIRM,
+        channel="typed",
+        approved=True,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=1),
+    )
+    with pytest.raises(StateError, match="evidence mismatch"):
+        store.consume_hybrid_approval(
+            approval_id,
+            session_id="session",
+            proposal_id="proposal",
+            proposal_digest="a" * 64,
+            evidence_sha256="c" * 64,
+            risk_level=RiskLevel.L2_CONFIRM,
+        )
+
+
+def test_hybrid_denied_receipt_cannot_be_consumed(tmp_path):
+    store = StateStore(tmp_path / "hybrid-receipts.db")
+    approval_id = store.record_hybrid_approval(
+        session_id="session",
+        proposal_id="proposal",
+        proposal_digest="a" * 64,
+        evidence_sha256="b" * 64,
+        risk_level=RiskLevel.L2_CONFIRM,
+        channel="typed",
+        approved=False,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=1),
+    )
+    with pytest.raises(StateError, match="denied"):
+        store.consume_hybrid_approval(
+            approval_id,
+            session_id="session",
+            proposal_id="proposal",
+            proposal_digest="a" * 64,
+            evidence_sha256="b" * 64,
+            risk_level=RiskLevel.L2_CONFIRM,
+        )

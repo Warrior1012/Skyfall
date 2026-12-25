@@ -119,17 +119,56 @@ def build_evidence_proposal(
 
 
 class ApprovalReviewManager:
-    """In-memory approval ledger with expiry, evidence binding and anti-replay."""
-    def __init__(self, *, safety_gate: SafetyGate | None = None, approval_ttl_seconds: int = 120):
+    """Evidence-bound approval ledger backed by optional durable metadata receipts."""
+
+    def __init__(
+        self,
+        *,
+        safety_gate: SafetyGate | None = None,
+        approval_ttl_seconds: int = 120,
+        state_store=None,
+        session_id: str | None = None,
+    ):
         if type(approval_ttl_seconds) is not int or not 5 <= approval_ttl_seconds <= 600:
             raise ApprovalReviewError("Approval TTL must be between 5 and 600 seconds.")
+        if state_store is not None and not all(
+            callable(getattr(state_store, name, None))
+            for name in ("record_hybrid_approval", "consume_hybrid_approval")
+        ):
+            raise ApprovalReviewError("StateStore does not support durable hybrid approval receipts.")
+        if session_id is None:
+            session_id = uuid4().hex
+        if not isinstance(session_id, str) or not session_id or len(session_id) > 128:
+            raise ApprovalReviewError("Hybrid approval session ID is invalid.")
         self.safety_gate = safety_gate or SafetyGate(None, "PRIVATE")
         self._approval_ttl_s = approval_ttl_seconds
+        self._state_store = state_store
+        self.session_id = session_id
         self._lock = RLock()
         self._proposals: dict[str, ActionProposal] = {}
         self._decisions: dict[str, ApprovalDecision] = {}
         self._consumed: set[str] = set()
         self._pending_review: set[str] = set()
+        self._receipt_ids: dict[str, str] = {}
+
+    def _persist_decision(self, proposal: ActionProposal, decision: ApprovalDecision) -> None:
+        """Persist hashes and decision metadata only; never persist action params."""
+        if self._state_store is None:
+            return
+        try:
+            receipt_id = self._state_store.record_hybrid_approval(
+                session_id=self.session_id,
+                proposal_id=proposal.proposal_id,
+                proposal_digest=decision.proposal_digest,
+                evidence_sha256=decision.evidence_sha256,
+                risk_level=decision.risk_level,
+                channel=decision.channel,
+                approved=decision.approved,
+                expires_at=decision.expires_at_utc,
+            )
+        except Exception:
+            raise ApprovalReviewError("Could not persist the hybrid approval receipt; action remains blocked.") from None
+        self._receipt_ids[proposal.proposal_id] = receipt_id
 
     def register_proposal(self, proposal: ActionProposal) -> None:
         if not isinstance(proposal, ActionProposal):
@@ -197,6 +236,7 @@ class ApprovalReviewManager:
                 expires_at_utc=now + timedelta(seconds=self._approval_ttl_s),
                 reason=reason[:200],
             )
+            self._persist_decision(proposal, decision)
             self._pending_review.discard(proposal_id)
             self._decisions[proposal_id] = decision
             return decision
@@ -220,6 +260,22 @@ class ApprovalReviewManager:
                 raise ApprovalReviewError("Approval evidence mismatch.")
             if decision.risk_level != proposal.risk_level:
                 raise ApprovalReviewError("Approval risk level mismatch.")
+            if self._state_store is not None:
+                receipt_id = self._receipt_ids.get(proposal_id)
+                if receipt_id is None:
+                    raise ApprovalReviewError("Durable approval receipt is missing; action remains blocked.")
+                try:
+                    self._state_store.consume_hybrid_approval(
+                        receipt_id,
+                        session_id=self.session_id,
+                        proposal_id=proposal_id,
+                        proposal_digest=decision.proposal_digest,
+                        evidence_sha256=decision.evidence_sha256,
+                        risk_level=decision.risk_level,
+                        now=now,
+                    )
+                except Exception:
+                    raise ApprovalReviewError("Durable approval receipt could not be consumed; action remains blocked.") from None
             self._consumed.add(proposal_id)
             return decision
 
@@ -246,6 +302,7 @@ class ApprovalReviewManager:
                 expires_at_utc=now + timedelta(seconds=self._approval_ttl_s),
                 reason="policy_l1_auto",
             )
+            self._persist_decision(proposal, decision)
             self._decisions[proposal_id] = decision
             return decision
 

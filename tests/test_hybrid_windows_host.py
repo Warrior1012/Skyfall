@@ -102,7 +102,10 @@ def test_local_proposer_allows_only_literal_text_from_user_objective():
     proposer = LocalHybridStepProposer(lambda prompt, **kwargs: proposal_json, _gate())
     proposal = proposer("Type hello into the Search field", obs, ())
     assert proposal.action_type == "type_text"
-    assert proposal.params["text"] == "hello"
+    assert "text" not in proposal.params
+    assert proposal.params["secret_ref"].startswith("sv1:")
+    assert "hello" not in repr(dict(proposal.params))
+    assert proposer.session_vault.take(proposal.params["secret_ref"]) == "hello"
     assert proposal.risk_level.name == "L3_EXPLICIT"
 
     with pytest.raises(WindowsHostError, match="exact substring"):

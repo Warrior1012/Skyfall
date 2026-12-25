@@ -24,6 +24,7 @@ from .action_contract import (
 from .approval_review import build_evidence_proposal
 from .hybrid_runtime import HybridRuntime, HybridRuntimeError, build_v4_hybrid_runtime
 from .runtime_control import TaskController
+from .secret_vault import SessionVault
 
 
 class WindowsHostError(RuntimeError):
@@ -96,14 +97,18 @@ class LocalHybridStepProposer:
     def __init__(
         self, generate: Callable, safety_gate: SafetyGate,
         *, stop_check: Callable[[], None] | None = None,
+        secret_vault: SessionVault | None = None,
     ):
         if not callable(generate) or not isinstance(safety_gate, SafetyGate):
             raise WindowsHostError("A local generator and configured V4 SafetyGate are required.")
         if stop_check is not None and not callable(stop_check):
             raise WindowsHostError("stop_check must be callable when configured.")
+        if secret_vault is not None and not isinstance(secret_vault, SessionVault):
+            raise WindowsHostError("secret_vault must be a SessionVault when configured.")
         self.generate = generate
         self.safety_gate = safety_gate
         self.stop_check = stop_check
+        self.secret_vault = secret_vault or SessionVault()
 
     def __call__(self, objective: str, observation: DesktopObservation, prior_results):
         # Candidate IDs are scoped to this exact observation. Ambiguous labels
@@ -209,7 +214,9 @@ class LocalHybridStepProposer:
                 raise WindowsHostError("Text entry must be an exact substring of the user's task objective.")
             if any(ord(char) < 32 and char not in "\n\t" for char in text_value):
                 raise WindowsHostError("Text entry contains unsupported control characters.")
-            params = {"text": text_value}
+            # Keep actual text out of the proposal object, its digest and any audit surface.
+            secret_ref = self.secret_vault.put(text_value)
+            params = {"secret_ref": secret_ref.token}
             if automation_id:
                 params["automation_id"] = automation_id
             action_type = "type_text"
@@ -361,9 +368,11 @@ def build_windows_hybrid_runtime(
         return observation_from_uia_snapshot(snapshot)
 
     controller = TaskController(objective)
+    session_vault = SessionVault()
     model_proposer = LocalHybridStepProposer(
         session.planner.generate_bounded_text, safety_gate,
         stop_check=controller.check,
+        secret_vault=session_vault,
     )
 
     def proposer(task_objective, observation, prior_results):
@@ -384,16 +393,24 @@ def build_windows_hybrid_runtime(
                 stop_check=stop_check,
             )
         elif proposal.action_type == "type_text":
-            result = set_edit_text_exact(
-                proposal.target_label, proposal.params["text"], safety_gate,
-                window_target=window_target,
-                automation_id=str(proposal.params.get("automation_id", "")),
-                expected_fingerprint=proposal.evidence.host_fingerprint,
-                expected_title_sha256=proposal.window.title_sha256,
-                expected_process_name=proposal.window.process_name,
-                expected_process_id=proposal.window.pid,
-                stop_check=stop_check,
-            )
+            stop_check()
+            try:
+                text_value = session_vault.take(proposal.params.get("secret_ref", ""))
+            except Exception:
+                raise WindowsHostError("Approved text is unavailable in the active session vault.") from None
+            try:
+                result = set_edit_text_exact(
+                    proposal.target_label, text_value, safety_gate,
+                    window_target=window_target,
+                    automation_id=str(proposal.params.get("automation_id", "")),
+                    expected_fingerprint=proposal.evidence.host_fingerprint,
+                    expected_title_sha256=proposal.window.title_sha256,
+                    expected_process_name=proposal.window.process_name,
+                    expected_process_id=proposal.window.pid,
+                    stop_check=stop_check,
+                )
+            finally:
+                text_value = None
         else:
             raise WindowsHostError("The Windows host does not implement this action type.")
         stop_check()
@@ -410,6 +427,7 @@ def build_windows_hybrid_runtime(
         completion_verifier=completion_verifier,
         safety_gate=safety_gate, max_steps=max_steps, controller=controller,
         release_key=_release_key, release_mouse=_release_mouse,
+        secret_vault=session_vault,
     )
 
 

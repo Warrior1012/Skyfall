@@ -38,3 +38,25 @@ re-observation is required.
 
 Design influence: Freefall's coarse luma-grid frame gate:
 https://github.com/walidboulanouar/freefall
+
+
+## Durable approval receipts and ephemeral secret values
+
+The V4 StateStore now records metadata-only receipts for hybrid UIA approvals:
+session/proposal identifiers, proposal and evidence hashes, risk level,
+approval channel, decision, expiry and one-time consumption time. It never
+stores action parameters, typed text, screenshots, or window/control text.
+Consumption is an atomic SQLite update bound to the same session, proposal,
+proposal digest, evidence digest, risk and expiry.
+
+The hybrid runtime does not restore executable proposals from receipts after a
+process restart. Proposals and evidence remain process-local, so a receipt is
+an audit/replay-protection record, not a task-resume token.
+
+Sensitive text-entry values are stored in a process-local \`SessionVault\`.
+Action proposals contain only an opaque \`secret_ref\`; the value is exposed
+transiently to the approval preview, consumed once by the Windows backend, and
+discarded on runtime shutdown or expiry. The vault is memory-only and is not
+claimed to provide secure memory wiping or protection from a compromised
+process. No plaintext value is written to SQLite, proposal digests, or approval
+receipts.
