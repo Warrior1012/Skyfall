@@ -27,6 +27,44 @@ def _require_windows():
     if os.name != "nt":
         raise DesktopAutomationError("Skyfall V2 desktop automation requires Windows 10/11.")
 
+def _ensure_per_monitor_dpi_awareness_v2():
+    """Keep this thread's Win32 geometry APIs in physical PMv2 coordinates."""
+    _require_windows()
+    try:
+        import ctypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        set_context = user32.SetThreadDpiAwarenessContext
+        get_context = user32.GetThreadDpiAwarenessContext
+        are_equal = user32.AreDpiAwarenessContextsEqual
+        set_context.argtypes = [ctypes.c_void_p]
+        set_context.restype = ctypes.c_void_p
+        get_context.argtypes = []
+        get_context.restype = ctypes.c_void_p
+        are_equal.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        are_equal.restype = ctypes.c_bool
+
+        per_monitor_v2 = ctypes.c_void_p(-4)
+        previous = set_context(per_monitor_v2)
+        if not previous:
+            error_code = ctypes.get_last_error()
+            raise DesktopAutomationError(
+                f"Windows could not set Per-Monitor DPI Awareness v2 (error {error_code})."
+            )
+        current = get_context()
+        if not are_equal(current, per_monitor_v2):
+            set_context(previous)
+            raise DesktopAutomationError(
+                "Windows did not activate Per-Monitor DPI Awareness v2; coordinate capture is blocked."
+            )
+    except DesktopAutomationError:
+        raise
+    except Exception as exc:
+        raise DesktopAutomationError(
+            f"Per-Monitor DPI Awareness v2 could not be verified ({type(exc).__name__})."
+        ) from None
+
+
 def _active_window():
     _require_windows()
     try:
@@ -124,6 +162,7 @@ def _window_handle(window):
 
 
 def _context(safety_gate, target=None):
+    _ensure_per_monitor_dpi_awareness_v2()
     if safety_gate is None or not callable(getattr(safety_gate, "assert_capture_allowed", None)):
         raise DesktopAutomationError("A privacy SafetyGate is required for desktop observation.")
     if target:
