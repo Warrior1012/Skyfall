@@ -451,6 +451,14 @@ def test_any_geometry_intersection_with_protected_region_is_suppressed():
 
 
 @pytest.mark.parametrize(
+    "protection_flags",
+    [
+        {"sensitive": True},
+        {"sensitive": None},
+        {"sensitive": False, "is_password": True},
+    ],
+)
+@pytest.mark.parametrize(
     "protected_bounds",
     [
         None,
@@ -460,14 +468,15 @@ def test_any_geometry_intersection_with_protected_region_is_suppressed():
     ],
 )
 def test_protected_region_with_missing_invalid_or_unmappable_bounds_rejects_observation(
+    protection_flags,
     protected_bounds,
 ):
     protected = _uia(
-        "Password",
+        "Protected field",
         bounds=(20, 20, 100, 70),
-        automation_id="password",
+        automation_id="protected-field",
         control_type="Edit",
-        sensitive=True,
+        **protection_flags,
     )
     protected["bounds"] = protected_bounds
 
