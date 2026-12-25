@@ -35,8 +35,9 @@ def _install_capture(monkeypatch, frame, calls=None):
         "uia_fingerprint": "a" * 64,
         "source": "uia",
     }
-    monkeypatch.setattr(visual_perception, "_observe_raw", lambda *_a, **_k: raw)
-    monkeypatch.setattr(visual_perception, "_capture_raw", lambda *_a, **_k: (frame.copy(), capture))
+    import orchestrator.perception.capture as capture_module
+    monkeypatch.setattr(capture_module, "_observe_raw", lambda *_a, **_k: raw)
+    monkeypatch.setattr(capture_module, "_capture_raw", lambda *_a, **_k: (frame.copy(), capture))
     def observe_fresh(*_args, **_kwargs):
         if calls is not None:
             calls["uia"] += 1
