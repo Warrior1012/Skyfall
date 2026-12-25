@@ -315,13 +315,40 @@ class Executor:
             # from node output_json. When a current contract reclassifies an
             # artifact as sensitive, redact that legacy metadata too while
             # preserving the artifact row and the user's local workspace file.
-            sensitive_artifact_names = {
-                output.name for output in spec.outputs
+            sensitive_artifact_specs = tuple(
+                output for output in spec.outputs
                 if output.name in sensitive_names
                 and output.value_type in {ValueType.ARTIFACT, ValueType.ARTIFACT_REF}
-            }
-            if sensitive_artifact_names:
-                self.state_store.redact_node_artifact_metadata(plan_id, node.node_id)
+            )
+            if sensitive_artifact_specs:
+                redaction_paths = set()
+                unresolved_sensitive_artifact = False
+                for output in sensitive_artifact_specs:
+                    if output.name not in candidate_values:
+                        unresolved_sensitive_artifact = True
+                        continue
+                    value = candidate_values[output.name]
+                    if output.value_type == ValueType.ARTIFACT and isinstance(value, str):
+                        redaction_paths.add(value.replace("\\", "/"))
+                    elif output.value_type == ValueType.ARTIFACT_REF and isinstance(value, Mapping):
+                        relative_path = value.get("relative_path")
+                        if isinstance(relative_path, str) and relative_path:
+                            redaction_paths.add(relative_path.replace("\\", "/"))
+                        else:
+                            unresolved_sensitive_artifact = True
+                    else:
+                        unresolved_sensitive_artifact = True
+                # Exact paths preserve catalogue entries for sibling non-sensitive
+                # outputs. If an old sensitive path is already absent or malformed,
+                # fail closed by redacting every artifact row tied to this node.
+                self.state_store.redact_node_artifact_metadata(
+                    plan_id,
+                    node.node_id,
+                    relative_paths=(
+                        None if unresolved_sensitive_artifact or not redaction_paths
+                        else redaction_paths
+                    ),
+                )
 
             if node.node_id in outputs_by_node:
                 outputs = outputs_by_node[node.node_id]

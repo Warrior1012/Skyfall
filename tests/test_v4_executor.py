@@ -766,6 +766,69 @@ def test_resume_redacts_legacy_sensitive_artifact_metadata_without_deleting_file
     )
 
 
+def test_resume_redacts_only_sensitive_artifact_metadata_and_preserves_safe_sibling(tmp_path):
+    import hashlib
+
+    registry = SkillRegistry([
+        SkillSpec(
+            "import_two", 1, "Import a private and a public artifact.",
+            outputs=(
+                OutputSpec("private_artifact", ValueType.ARTIFACT, sensitive=True),
+                OutputSpec("public_artifact", ValueType.ARTIFACT),
+            ),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"import","skill":"import_two","params":{}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    private_bytes = b"private customer content"
+    public_bytes = b"public sample content"
+    private_file = workspace.write_bytes("private/customer.bin", private_bytes)
+    public_file = workspace.write_bytes("public/sample.bin", public_bytes)
+
+    store.transition_node("plan-001", "import", "running")
+    store.transition_node(
+        "plan-001", "import", "completed",
+        output={
+            "private_artifact": private_file.relative_path,
+            "public_artifact": public_file.relative_path,
+        },
+    )
+    store.add_artifact(
+        "plan-001", relative_path=private_file.relative_path,
+        sha256=private_file.sha256, size_bytes=private_file.size_bytes,
+        node_id="import",
+    )
+    store.add_artifact(
+        "plan-001", relative_path=public_file.relative_path,
+        sha256=public_file.sha256, size_bytes=public_file.size_bytes,
+        node_id="import",
+    )
+    runtime.register("import_two", 1, execute=lambda _ctx, _params: {})
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+
+    executor._hydrate_completed_nodes(
+        validated, store.list_nodes("plan-001"), {}, workspace,
+        plan_id="plan-001",
+    )
+
+    artifacts = {row["relative_path"]: row for row in store.list_artifacts("plan-001")}
+    redacted = artifacts["[redacted-sensitive-artifact-metadata]"]
+    public = artifacts["public/sample.bin"]
+    assert redacted["size_bytes"] == 0
+    assert redacted["sha256"] == hashlib.sha256(
+        b"skyfall:redacted-sensitive-artifact-metadata:v1"
+    ).hexdigest()
+    assert public["sha256"] == public_file.sha256
+    assert public["size_bytes"] == public_file.size_bytes
+    assert workspace.read_bytes("private/customer.bin") == private_bytes
+    assert workspace.read_bytes("public/sample.bin") == public_bytes
+    persisted = json.loads(store.list_nodes("plan-001")[0]["output_json"])
+    assert "private_artifact" not in persisted
+    assert persisted["public_artifact"] == "public/sample.bin"
+
+
 def test_recovery_reclassifies_and_redacts_legacy_credential_like_output(tmp_path):
     from orchestrator.policy import TaintLabel
 

@@ -1024,7 +1024,9 @@ class StateStore:
             return removed
         return self._write(redact)
 
-    def redact_node_artifact_metadata(self, plan_id: str, node_id: str) -> tuple[str, ...]:
+    def redact_node_artifact_metadata(
+        self, plan_id: str, node_id: str, *, relative_paths=None,
+    ) -> tuple[str, ...]:
         """Replace legacy sensitive artifact metadata with a durable redaction marker.
 
         The artifact row identity and creation time are preserved, and the
@@ -1033,6 +1035,16 @@ class StateStore:
         """
         if not isinstance(plan_id, str) or not plan_id or not isinstance(node_id, str) or not node_id:
             raise StateError("A valid plan and node ID are required.")
+        if relative_paths is not None:
+            if not isinstance(relative_paths, (set, frozenset, tuple, list)):
+                raise StateError("Sensitive artifact paths must be a collection of relative paths.")
+            if any(not isinstance(path, str) or not path for path in relative_paths):
+                raise StateError("Sensitive artifact paths must be non-empty strings.")
+            target_paths = {path.replace("\\", "/") for path in relative_paths}
+            if not target_paths:
+                raise StateError("At least one sensitive artifact path is required.")
+        else:
+            target_paths = None
         redacted_path = "[redacted-sensitive-artifact-metadata]"
         redacted_hash = hashlib.sha256(
             b"skyfall:redacted-sensitive-artifact-metadata:v1"
@@ -1053,9 +1065,12 @@ class StateStore:
             ).fetchall()
             changed = tuple(
                 row["artifact_id"] for row in rows
-                if row["relative_path"] != redacted_path
-                or row["sha256"] != redacted_hash
-                or row["size_bytes"] != 0
+                if (target_paths is None or row["relative_path"] in target_paths)
+                and (
+                    row["relative_path"] != redacted_path
+                    or row["sha256"] != redacted_hash
+                    or row["size_bytes"] != 0
+                )
             )
             if not changed:
                 return ()
