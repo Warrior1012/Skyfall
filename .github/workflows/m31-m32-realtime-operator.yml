@@ -35,5 +35,8 @@ jobs:
       - name: Run M30 core regression tests
         run: python -m pytest -q tests/test_m30_realtime_core.py
 
+      - name: Run full repository Windows regression suite
+        run: python -m pytest -q -rs
+
       - name: Verify dependency consistency
         run: python -m pip check
