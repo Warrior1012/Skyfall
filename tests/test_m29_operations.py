@@ -256,7 +256,7 @@ def test_installer_acceptance_script_covers_upgrade_and_user_data_preservation()
     assert "M29_INSTALL_STAGE_APP_AND_LAUNCHERS_UPDATED" in source
     assert "previous CLI launcher" in source
     installer = (root / "installer" / "install.ps1").read_text(encoding="utf-8")
-    assert "M29_INSTALL_STAGE_APP_AND_LAUNCHERS_UPDATED" in installer
+    assert 'Write-Output "M29_INSTALL_STAGE_APP_AND_LAUNCHERS_UPDATED"' in installer
     assert installer.index("$LauncherPath =") < installer.index("try {")
     assert "$PreviousLauncherContent" in installer
     assert "$PreviousMcpLauncherContent" in installer
