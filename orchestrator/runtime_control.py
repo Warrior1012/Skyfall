@@ -648,8 +648,6 @@ class HybridActionDispatcher:
                                       duration_ms=int((time.monotonic() - started) * 1000))
         finally:
             released = self.tracker.release_all(release_key=self.release_key, release_mouse=self.release_mouse)
-            if self.input_monitor is not None:
-                self.input_monitor.disarm()
 
         if self.tracker.last_release_errors:
             try:
@@ -733,6 +731,8 @@ class HybridActionDispatcher:
                 summary="No desktop action was dispatched.",
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
+        if self.input_monitor is not None:
+            self.input_monitor.disarm()
         self._emit_audit(proposal, result)
         return result
 
