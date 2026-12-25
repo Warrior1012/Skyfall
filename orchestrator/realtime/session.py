@@ -155,6 +155,11 @@ class RealtimeSession:
                     )
             if startup_cancelled:
                 raise RealtimeSessionError("Realtime session was stopped during provider connection.")
+        except asyncio.CancelledError:
+            self._failed = True
+            self._failure_code = "startup_cancelled"
+            await asyncio.shield(self.stop(reason=self._failure_code, preserve_failure=True))
+            raise
         except Exception:
             if self._closing:
                 await self._closed_event.wait()
