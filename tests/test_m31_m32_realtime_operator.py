@@ -238,6 +238,8 @@ def test_m32_proposal_factory_uses_m21_secret_vault_and_original_objective():
     assert "text" not in proposal.params
     assert proposal.params["secret_ref"].startswith("sv1:")
     assert "hello world" not in repr(proposal)
+    assert factory.preview_text(proposal) == "hello world"
+    assert vault.contains(proposal.params["secret_ref"]) is True
     with pytest.raises(RealtimeOperatorError, match="exact substring"):
         factory(
             RealtimeToolCall(
@@ -385,15 +387,18 @@ def test_m32_visible_stop_approval_handler_requires_exact_typed_confirmation():
     class StopControl:
         def request_approval(self, proposal, **kwargs):
             assert kwargs["confirmation_word"] == "APPROVE"
+            assert kwargs["preview_text"] == "hello world"
             return "APPROVE"
 
-    handler = make_visible_stop_approval_handler(StopControl())
+    handler = make_visible_stop_approval_handler(
+        StopControl(), secret_preview_resolver=lambda _proposal: "hello world",
+    )
     review = ToolCallReview(
         call_id="call", proposal_id="proposal", action_type="type_text",
         target_label="Search", intended_result="Enter text", risk_level="L3_EXPLICIT",
         requires_human=True,
     )
-    response = handler(SimpleNamespace(), review)
+    response = handler(SimpleNamespace(action_type="type_text"), review)
     assert isinstance(response, TypedApprovalResponse)
     assert response.confirmation == "APPROVE"
     assert response.channel == "typed"
