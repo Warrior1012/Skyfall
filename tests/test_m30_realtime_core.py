@@ -889,3 +889,64 @@ async def test_m28_callback_rejects_same_event_loop_thread_and_times_out():
     callback = make_m28_change_callback(Session(), loop, timeout_seconds=0.05)
     with pytest.raises(M28FrameHandoffError, match="deadline"):
         await asyncio.to_thread(callback, Scoped(), object())
+
+
+@_run_async_test
+async def test_cancelled_frame_queue_submission_wipes_owned_frame_packet(monkeypatch):
+    provider = FakeProvider()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider,
+        task_controller=FakeController(),
+    )
+    await session.start(confirmation="YES")
+    entered = asyncio.Event()
+    captured = {}
+
+    async def stalled_put(packet, *, drop_oldest=False):
+        captured["packet"] = packet
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(session._frame_queue, "put", stalled_put)
+    submitting = asyncio.create_task(session.submit_scoped_frame(_scoped()))
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    submitting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await submitting
+    assert not any(captured["packet"].payload)
+    await session.stop()
+
+
+@_run_async_test
+async def test_cancelled_audio_queue_submission_wipes_owned_audio_packet(monkeypatch):
+    provider = FakeProvider()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(
+            target_window_id="123:456", audio_enabled=True,
+        ),
+        provider=provider,
+        task_controller=FakeController(),
+    )
+    await session.start(
+        confirmation="YES",
+        audio_consent="I AUTHORIZE MICROPHONE STREAMING FOR THIS SESSION",
+    )
+    entered = asyncio.Event()
+    captured = {}
+
+    async def stalled_put(packet, *, drop_oldest=False):
+        captured["packet"] = packet
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(session._audio_queue, "put", stalled_put)
+    submitting = asyncio.create_task(
+        session.submit_audio(bytearray(320), sample_rate=16000),
+    )
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    submitting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await submitting
+    assert not any(captured["packet"].payload)
+    await session.stop()
