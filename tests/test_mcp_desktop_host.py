@@ -194,7 +194,8 @@ def test_mcp_type_text_preview_stays_local_and_vault_is_cleared_after_execution(
 
     assert result["status"] == "executed"
     assert stops[0].approval_calls[0][1] == "APPROVE"
-    assert stops[0].approval_calls[0][2] == "hello"
+    assert stops[0].approval_calls[0][2] == "[REDACTED: text will be entered into the selected field]"
+    assert "hello" not in repr(stops[0].approval_calls[0])
     assert len(vault) == 0
     assert "hello" not in json.dumps(host.status())
 
