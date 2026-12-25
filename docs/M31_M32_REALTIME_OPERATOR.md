@@ -67,7 +67,7 @@ skyfall_press_key and skyfall_scroll are intentionally not enabled in the M32 co
 - No approval, denied approval, stale evidence, user Stop, or failed policy result never dispatches input.
 - A dispatched action with an uncertain outcome is not retried. The result reports outcome_unknown and requires the existing V4 human reconciliation workflow.
 
-make_visible_stop_approval_handler() adapts the current VisibleStopControl dialog. The dialog displays the proposal target/intent and confirmation token; it does not reveal M21-staged text.
+make_visible_stop_approval_handler() adapts the current VisibleStopControl dialog. For text-entry proposals, the host must pass the proposal factory's capability-bound preview helper as secret_preview_resolver (for example, make_visible_stop_approval_handler(stop_control, secret_preview_resolver=proposal_factory.preview_text)). This uses SessionVault.peek_for_local_sink() under the named windows_host.text_entry capability, displays the exact text locally to the user, and leaves the one-time secret in the vault for the authorized dispatcher sink. If no safe preview can be produced, L3 text entry is blocked. The preview is never added to provider results or durable approval metadata.
 
 ### Provider feedback contract
 
