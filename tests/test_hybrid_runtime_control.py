@@ -245,5 +245,5 @@ def test_stop_during_typed_postcondition_verification_remains_authoritative(monk
     assert result.verified is False
     assert ctrl.state == TaskState.CANCELLED
     assert ctrl.uncertain_proposal_id == proposal.proposal_id
-    with pytest.raises(RuntimeControlError, match="reconciled"):
+    with pytest.raises(RuntimeControlError, match="No matching uncertain proposal"):
         ctrl.reconcile_uncertain("another-proposal", resolution="safe_to_replan")
