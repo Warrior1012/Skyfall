@@ -50,6 +50,16 @@ try {
         Pop-Location
         Remove-Item Env:\PYTHONPATH -ErrorAction SilentlyContinue
     }
+    $LauncherPath = Join-Path $InstallRoot "Skyfall.ps1"
+    $McpLauncherPath = Join-Path $InstallRoot "Skyfall-MCP.ps1"
+    $InstallationInfoPath = Join-Path $InstallRoot "INSTALLATION.txt"
+    $HadPreviousLauncher = Test-Path -LiteralPath $LauncherPath -PathType Leaf
+    $HadPreviousMcpLauncher = Test-Path -LiteralPath $McpLauncherPath -PathType Leaf
+    $HadPreviousInstallationInfo = Test-Path -LiteralPath $InstallationInfoPath -PathType Leaf
+    $PreviousLauncherContent = if ($HadPreviousLauncher) { Get-Content -LiteralPath $LauncherPath -Raw } else { $null }
+    $PreviousMcpLauncherContent = if ($HadPreviousMcpLauncher) { Get-Content -LiteralPath $McpLauncherPath -Raw } else { $null }
+    $PreviousInstallationInfoContent = if ($HadPreviousInstallationInfo) { Get-Content -LiteralPath $InstallationInfoPath -Raw } else { $null }
+
     $HadPrevious = Test-Path $AppRoot
     if ($HadPrevious) { Move-Item -LiteralPath $AppRoot -Destination $BackupApp }
     try {
@@ -108,5 +118,27 @@ This installer does not install Ollama or download any model.
 } catch {
     if (Test-Path $StageApp) { Remove-Item -LiteralPath $StageApp -Recurse -Force -ErrorAction SilentlyContinue }
     if (Test-Path $RuntimePath) { Remove-Item -LiteralPath $RuntimePath -Recurse -Force -ErrorAction SilentlyContinue }
+
+    # Restore all app launch metadata as well as the app directory. Otherwise a
+    # failed upgrade could leave launchers pointing at the deleted new runtime.
+    try {
+        if ($HadPreviousLauncher) {
+            Set-Content -LiteralPath $LauncherPath -Value $PreviousLauncherContent -Encoding UTF8
+        } else {
+            Remove-Item -LiteralPath $LauncherPath -Force -ErrorAction SilentlyContinue
+        }
+        if ($HadPreviousMcpLauncher) {
+            Set-Content -LiteralPath $McpLauncherPath -Value $PreviousMcpLauncherContent -Encoding UTF8
+        } else {
+            Remove-Item -LiteralPath $McpLauncherPath -Force -ErrorAction SilentlyContinue
+        }
+        if ($HadPreviousInstallationInfo) {
+            Set-Content -LiteralPath $InstallationInfoPath -Value $PreviousInstallationInfoContent -Encoding UTF8
+        } else {
+            Remove-Item -LiteralPath $InstallationInfoPath -Force -ErrorAction SilentlyContinue
+        }
+    } catch {
+        throw "Installer failed and previous launch metadata could not be restored. Review $InstallRoot before launching Skyfall."
+    }
     throw
 }
