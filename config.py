@@ -103,6 +103,7 @@ def validate_app_config(config: AppConfig) -> AppConfig:
         or not cloud.hostname
         or cloud.username is not None
         or cloud.password is not None
+        or cloud.query
         or cloud.fragment
         or (cloud_port is not None and not 1 <= cloud_port <= 65535)
     ):
