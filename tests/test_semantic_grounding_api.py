@@ -409,3 +409,136 @@ def test_annotation_rejects_stale_evidence_wrong_identity_and_bad_frames():
     for invalid in invalid_frames:
         with pytest.raises(GroundingError):
             annotate_snapshot(invalid, fresh, now=10.1)
+
+
+@pytest.mark.parametrize(
+    "ocr_bounds",
+    [
+        [99, 30, 130, 60],  # one-pixel-wide positive-area intersection
+        [30, 30, 80, 60],   # fully contained by the protected region
+    ],
+)
+def test_any_ocr_intersection_with_protected_region_is_suppressed(ocr_bounds):
+    protected = _uia(
+        "Password",
+        bounds=(20, 20, 100, 70),
+        automation_id="password",
+        control_type="Edit",
+        sensitive=True,
+    )
+    snapshot = _snapshot(
+        uia=[protected],
+        ocr=[{"text": "secret fragment", "confidence": 0.99, "bounds": ocr_bounds}],
+    )
+
+    assert snapshot.candidates == ()
+
+
+def test_any_geometry_intersection_with_protected_region_is_suppressed():
+    protected = _uia(
+        "Sensitive field",
+        bounds=(20, 20, 100, 70),
+        automation_id="sensitive-field",
+        control_type="Edit",
+        sensitive=True,
+    )
+    snapshot = _snapshot(
+        uia=[protected],
+        geometry=[{"heuristic_score": 0.99, "bounds": [99, 30, 130, 60]}],
+    )
+
+    assert snapshot.candidates == ()
+
+
+@pytest.mark.parametrize(
+    "protected_bounds",
+    [
+        None,
+        [20, 20, 20, 70],
+        [20, "20", 100, 70],
+        [190, 90, 210, 110],  # valid rectangle, but not mappable to this capture
+    ],
+)
+def test_protected_region_with_missing_invalid_or_unmappable_bounds_rejects_observation(
+    protected_bounds,
+):
+    protected = _uia(
+        "Password",
+        bounds=(20, 20, 100, 70),
+        automation_id="password",
+        control_type="Edit",
+        sensitive=True,
+    )
+    protected["bounds"] = protected_bounds
+
+    with pytest.raises(GroundingError, match="Protected UIA region"):
+        _snapshot(
+            uia=[protected],
+            ocr=[{"text": "possible secret", "confidence": 0.9, "bounds": [25, 25, 60, 50]}],
+        )
+
+
+def test_unknown_sensitivity_visible_control_protects_its_region():
+    unknown = _uia(
+        "Unknown sensitivity",
+        bounds=(20, 20, 100, 70),
+        automation_id="unknown-sensitive",
+        control_type="Edit",
+        sensitive=None,
+    )
+    snapshot = _snapshot(
+        uia=[unknown],
+        ocr=[{"text": "private content", "confidence": 0.95, "bounds": [30, 30, 80, 60]}],
+    )
+
+    assert snapshot.candidates == ()
+
+
+def test_non_overlapping_safe_ocr_remains_a_read_only_visual_hint():
+    protected = _uia(
+        "Sensitive field",
+        bounds=(20, 20, 100, 70),
+        automation_id="sensitive-field",
+        control_type="Edit",
+        sensitive=True,
+    )
+    snapshot = _snapshot(
+        uia=[protected],
+        ocr=[{"text": "Public heading", "confidence": 0.92, "bounds": [110, 20, 170, 50]}],
+    )
+
+    assert len(snapshot.candidates) == 1
+    assert isinstance(snapshot.candidates[0], VisualHint)
+    assert snapshot.candidates[0].source == "ocr"
+    assert snapshot.candidates[0].actionable is False
+
+
+def test_locate_target_cannot_turn_unique_ocr_or_geometry_hints_into_actions():
+    ocr_snapshot = _snapshot(ocr=[
+        {"text": "Continue", "confidence": 0.99, "bounds": [110, 20, 170, 50]},
+    ])
+    ocr_match = locate_target(ocr_snapshot, "Continue")
+    assert isinstance(ocr_match.candidate, VisualHint)
+    assert ocr_match.candidate.source == "ocr"
+    assert ocr_match.candidate.actionable is False
+
+    geometry_snapshot = _snapshot(geometry=[
+        {"heuristic_score": 0.99, "bounds": [110, 20, 170, 50]},
+    ])
+    with pytest.raises(GroundingError, match="No exact candidate label"):
+        locate_target(geometry_snapshot, "Continue")
+    assert all(
+        not candidate.actionable
+        for candidate in geometry_snapshot.candidates
+    )
+
+
+def test_annotation_rejects_expected_identity_with_wrong_fingerprint():
+    snapshot = _snapshot(uia=[_uia()], now=lambda: 10.0)
+    frame = np.zeros((120, 200, 3), dtype=np.uint8)
+    wrong_identity = replace(_identity(snapshot), fingerprint="0" * 64)
+
+    with pytest.raises(GroundingError, match="different observation"):
+        annotate_snapshot(
+            frame, snapshot, expected_identity=wrong_identity, now=10.1,
+        )
