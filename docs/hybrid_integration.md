@@ -12,7 +12,7 @@ This runtime is an opt-in adapter alongside V4's planner, frozen skill registry,
 - `runtime_control.py`: task lifecycle, pause/resume/takeover/cancel, double-Esc, held-input cleanup, Win32 hooks, tagged SendInput and guarded dispatch.
 - `approval_review.py`: delegates hybrid action risk to the session V4 `PolicyGate`; maintains one-time decisions, expiry, typed L3 approval, stale-evidence rejection and metadata-only durable receipts.
 - `secret_vault.py`: ephemeral one-time text-value handles in mutable UTF-8 buffers, best-effort overwrite on take/expiry/discard/clear, and a capability-bound `windows_host.text_entry` sink. Python strings/bytes returned to a trusted input sink cannot be guaranteed zeroized.
-- `perception/`: explicit virtual-screen coordinate transforms, UIA-first Set-of-Mark candidates, observation fingerprints, TTL and an optional coarse luma frame gate.
+- `perception/`: typed `CaptureRequest`/`ScopedDesktopObservation`, exact-HWND non-activating capture, PID/HWND/title/UIA fingerprint revalidation, explicit virtual-screen coordinate transforms, UIA-first Set-of-Mark candidates, observation fingerprints, TTL and an optional coarse luma frame gate.
 - `vision.py`: opt-in local Ollama VLM candidate selection; it returns only a current observation-bound UIA candidate and never sends OS input.
 - `gpu_probe.py` and `gpu.py`: optional NVIDIA-SMI free-VRAM probe and a single-slot reservation/lease abstraction. These do not yet provide complete model load/unload/readiness management or epoch invalidation.
 - `adapters.py`: lazy adapters for existing local ASR, SAPI, Ollama, OCR and visual-candidate functions; optional consent-gated cloud adapter.
@@ -33,9 +33,23 @@ DAG and hybrid approval writes now share the schema-v3 `v4_approval_receipts` ta
 
 The hybrid executable proposal remains in process memory and is not restored after restart. Hybrid approval receipts are audit/replay-prevention metadata, not resumable action tickets.
 
+Sensitive V4 DAG inputs are staged in a plan-scoped `SessionVault` and exposed to skill bindings only as `SecretParamRef` handles. A skill must declare a sensitive input and read it through its `v4_skill:<skill_name>` capability. Sensitive outputs are marked by explicit output sensitivity or inherited input taint, stored in the same vault and passed downstream by reference. Sensitive output values are excluded from SQLite history; the executor scrubs matching legacy history entries during hydration and refuses restart resume when a referenced secret handle has expired or was intentionally redacted. Plan-scoped vault data is cleared on terminal execution, exceptions and session close. This is best-effort memory hygiene, not secure process-memory isolation.
+
 `SessionVault` stores mutable UTF-8 buffers, and the Windows host consumes text through the explicit `windows_host.text_entry` capability. The MCP approval UI displays a redacted summary instead of retrieving plaintext. Buffer overwriting is best-effort: Python strings/bytes returned to the input sink or copied by the interpreter cannot be guaranteed zeroized.
 
-**M21 remains PARTIAL.** The existing V4 DAG's sensitive `ParamRef`/output dataflow has not yet been fully connected to the same vault boundary, and all downstream log/artifact/preview consumers still need a comprehensive secret-flow review.
+**M21 remains PARTIAL.** Sensitive DAG `ParamRef`/output dataflow now uses the vault, but every downstream skill, logger, artifact, verifier and preview path still needs a comprehensive secret-flow audit and target Windows acceptance.
+
+## M22 typed capture and observation boundary
+
+`orchestrator.perception.capture.observe_desktop()` is the typed capture entry point. It first obtains a privacy-filtered, password-aware UIA observation. When an image is requested, it captures only the observed HWND using the existing `SafetyGate`-backed desktop capture primitive, but does **not** activate/focus another window: the requested HWND must already be foreground or the capture fails closed.
+
+The capture is bound to process ID, HWND, process name, title hash, UIA fingerprint and a short TTL. UIA identity and fingerprint are checked again after capture; the analysis pipeline checks the same UIA fingerprint again after OCR/OpenCV work. A window or control-tree change discards the frame. There is no fallback to an unrelated foreground window.
+
+Frames are memory-only, returned read-only, excluded from object representations, and explicitly zero-filled by `ScopedDesktopObservation.release()` after analysis. The coordinate transform must match the returned crop dimensions and be contained by the observed target window and virtual desktop. `visual_perception.analyze_screen()` now uses this typed API instead of calling `capture_screen()` directly.
+
+This does not make OCR/OpenCV candidates actionable. They remain read-only hints; UIA-backed candidates and the existing VLM selection constraints remain the only actionable grounding path.
+
+**M22 remains PARTIAL.** Hosted tests can validate contracts and failure modes, but the target machine still needs physical Win11 acceptance for multi-monitor layouts, DPI scaling, active-window changes, browser-origin privacy and password-field redaction across actual applications.
 
 ## Current MCP boundary
 
