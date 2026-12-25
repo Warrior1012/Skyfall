@@ -700,7 +700,7 @@ def build_realtime_operator(
     *, config: RealtimeSessionConfig, provider: RealtimeProvider,
     controller: TaskController, approvals: ApprovalReviewManager,
     dispatcher: HybridActionDispatcher, observer: Callable[[], DesktopObservation],
-    proposal_factory: Callable, result_sink: Callable[[RealtimeToolExecutionResult], Any],
+    proposal_factory: Callable, result_sink: Callable[[Mapping[str, Any]], Any],
     approval_handler: Callable | None = None,
     budget_guard: RealtimeBudgetGuard | None = None,
     cloud_frame_authorizer: Callable | None = None,
