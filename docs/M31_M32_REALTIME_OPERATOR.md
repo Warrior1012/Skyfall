@@ -1,8 +1,9 @@
 # M31 and M32 — Realtime context and safe operator loop
 
-**Branch:** agent/m31-m32-realtime-operator  
-**Base:** agent/m30-realtime-core  
-**Status:** implementation branch; hosted CI and provider/device integration are tracked separately.
+**M31 completion branch:** agent/m31-context-pipeline  
+**M31 base:** agent/m31-m32-realtime-operator  
+**M30 base:** agent/m30-realtime-core  
+**Status:** M31 same-frame context pipeline implemented on a dependent branch; hosted Windows validation and M33 host composition are tracked separately.
 
 This document defines two follow-on software milestones that were not previously present in the M21–M29 tracker. They intentionally build on M30 and do not implement provider SDK/WebSocket or OS audio devices.
 
@@ -25,6 +26,28 @@ It returns a short-lived RealtimeContextSnapshot:
 - TTL and PID:HWND identity are checked at creation, retrieval, and prompt serialization.
 
 RealtimeContextCache holds one context only. Replacing it discards the prior reference; window/observation/fingerprint mismatch and expiry fail closed.
+
+### M31 live same-frame pipeline
+
+The initial M31 builder/cache were not enough on their own: merely having a context builder did not put context into the live provider prompt. The completion branch closes that gap.
+
+The live data path is now:
+
+1. M28 produces one M22 `ScopedDesktopObservation` containing the exact privacy-gated UIA observation, read-only BGR crop, coordinate transform, capture time and pinned PID:HWND.
+2. `build_scoped_som_snapshot()` runs the existing local OCR and OpenCV geometry functions on that same scoped frame. It does not recapture the screen. Because M22 intentionally withholds desktop bounds from UIA elements, this generated M24 snapshot contains descriptive OCR/geometry hints only; the original M22 UIA elements remain the actionable authority.
+3. `RealtimeContextBuilder` fuses those M22 controls and M24 hints into a digest-bound M31 snapshot. If an M24 snapshot includes UIA candidates, every actionable M22 control must have one exact, non-ambiguous M24 match. A visual-only SOM snapshot adds hints without invalidating M22 UIA controls. A mismatch never silently falls back to M22-only controls when M24 did supply UIA candidates.
+4. The M28 callback publishes the exact snapshot to the one-entry `RealtimeContextCache`, then synchronously hands that same snapshot and scoped frame to M30. The handoff waits until M30 has copied the frame and context into bounded owned memory before M28 releases the crop.
+5. M30's `RealtimeFramePacket` owns a bounded JSON copy of the matching M31 context. It checks the exact observation ID, PID:HWND, UIA fingerprint and expiry. Packet wipe clears both pixel bytes and the context copy.
+6. The local Ollama provider validates the frame/context identity again, includes the bounded context in its prompt as **untrusted UI data**, never elevates OCR/OpenCV hints to actions or coordinates, and wipes its provider-owned context copy when the frame request finishes or is dropped.
+7. M32 read-only inspection can reuse only the cached context whose observation ID/fingerprint exactly matches the observation being returned. Stop invalidates the cache.
+
+If context derivation fails, M28 can still submit the independently approved frame without M31 context. It never recaptures, never reuses a context from a different observation, and never lets weak visual hints authorize input.
+
+### M31 cloud context gate
+
+Cloud frame pixels and UIA/OCR text are separate privacy surfaces. M30's existing `cloud_frame_authorizer` still decides whether the image may be sent. In addition, `cloud_context_authorizer` must separately approve serialization of UIA/OCR context. If this second gate is missing or denies, the frame may still proceed when the frame gate approves it, but the M31 text context is omitted. Typed cloud consent alone does not authorize visible UI text export.
+
+The M31 context packet is bounded to 32 KiB in the M30 frame contract; the actual per-session packet queue byte accounting includes both pixels and context. No context or frame is persisted to disk.
 
 For external/cloud prompt use, prompt_payload(external=True, external_authorizer=...) requires a trusted host-side callback. A user cloud opt-in alone is not sufficient to export context labels. The M21 scanner is heuristic and is not a general PII/DLP engine; physical and application-level protected-content handling remains owned by M22.
 
@@ -98,6 +121,7 @@ The M28 synchronous live-observation loop remains on a worker thread and uses ma
 
 - M30 provider/device PR must implement its real provider transport and media devices against the M30 packet/event contracts.
 - The provider adapter must expose a bounded send_tool_result(mapping) operation and feed received tool calls into the existing M30 event stream.
+- The M33 Windows host must connect its M28 frame loop using the M31 same-frame context provider/publisher, pass the exact V4 observer/cache and configure the separate M31 cloud-context authorizer.
 - A host composition must supply a persistent budget guard and trusted per-frame/per-audio cloud privacy authorizers for CLOUD mode.
 - Run the focused M31/M32 and M30 regression tests, then the full Windows/Python 3.11 suite.
 - Test on the target Windows laptop for actual UIA behavior, hooks, microphone/speaker, Stop/takeover, frame timing and RTX 3050 resource use. Hosted CI is not physical acceptance.
