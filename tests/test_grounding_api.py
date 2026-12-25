@@ -111,16 +111,49 @@ def test_candidates_outside_window_or_virtual_desktop_are_rejected():
                 **_uia("Outside"),
                 "bounds": [-101, 60, -40, 90],
             },
-            {
-                **_uia("Outside virtual"),
-                "bounds": [1900, 60, 1960, 90],
-            },
         ],
         ocr_texts=[
             {"text": "off screen", "confidence": 0.9, "bounds": [400, 400, 450, 440]},
         ],
     )
     assert snapshot.candidates == ()
+
+    wide_window_transform = CoordinateTransform(
+        crop_origin=(-100, 50),
+        crop_size=(400, 300),
+        window_rect=(-100, 50, 2000, 350),
+        virtual_screen_rect=(-1920, 0, 1920, 1080),
+    )
+    outside_virtual = build_som_snapshot(
+        observation_id="outside-virtual",
+        scope="123:456",
+        transform=wide_window_transform,
+        uia_elements=[{
+            **_uia("Outside virtual"),
+            "bounds": [1900, 60, 1960, 90],
+        }],
+    )
+    assert outside_virtual.candidates == ()
+
+
+def test_rectangles_partly_outside_capture_are_clipped_without_extrapolation():
+    wider_window = CoordinateTransform(
+        crop_origin=(-100, 50),
+        crop_size=(400, 300),
+        window_rect=(-150, 0, 400, 400),
+        virtual_screen_rect=(-1920, 0, 1920, 1080),
+    )
+    snapshot = build_som_snapshot(
+        observation_id="clipped",
+        scope="123:456",
+        transform=wider_window,
+        uia_elements=[{
+            **_uia("Partly clipped"),
+            "bounds": [-140, 70, -40, 100],
+        }],
+    )
+    assert snapshot.candidates[0].frame_bounds == (0, 20, 60, 50)
+    assert snapshot.candidates[0].desktop_bounds == (-100, 70, -40, 100)
 
 
 def test_locate_target_returns_read_only_observation_bound_metadata():
@@ -169,6 +202,15 @@ def test_locate_rejects_ambiguous_exact_matches():
     )
     with pytest.raises(GroundingError, match="ambiguous"):
         locate_target(snapshot, "SAVE")
+
+    duplicate_identity = _snapshot(
+        uia_elements=[
+            _uia("Save", x=10, automation_id="duplicate"),
+            _uia("Apply", x=100, automation_id="duplicate"),
+        ],
+    )
+    with pytest.raises(GroundingError, match="control identity is duplicated"):
+        locate_target(duplicate_identity, "Save")
 
 
 def test_locate_rejects_partial_matches_and_mismatched_identity():
