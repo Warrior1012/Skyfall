@@ -521,7 +521,9 @@ def build_windows_hybrid_runtime(
             ) from None
 
     def observe():
-        snapshot = observe_active_window_for_hybrid(safety_gate, max_elements=80)
+        snapshot = observe_active_window_for_hybrid(
+            safety_gate, max_elements=80, stop_check=controller.check,
+        )
         return observation_from_uia_snapshot(
             snapshot, ttl_seconds=45.0,
         )
