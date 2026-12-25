@@ -45,9 +45,10 @@ def main() -> int:
         sys.stderr.write("Skyfall stdio MCP Host requires Windows 10/11.\n")
         return 2
     try:
-        configure_logging(DATA_DIR)
         config = load_config()
         report = run_first_run_checks(config=config)
+        if report.ok:
+            configure_logging(DATA_DIR)
     except Exception as exc:
         sys.stderr.write(f"Skyfall preflight failed safely ({type(exc).__name__}).\n")
         return 1
