@@ -124,8 +124,12 @@ class LocalOllamaProvider:
         self._consumer_started = False
         self._frame_queue = None
         self._frame_worker_task = None
+        self._frame_queue_byte_limit = 0
+        self._frame_queued_bytes = 0
         self._audio_queue = None
         self._audio_worker_task = None
+        self._audio_queue_byte_limit = 0
+        self._audio_queued_bytes = 0
         self._audio_vad = None
         self._audio_remainder = None
         self._speech_active = False
@@ -182,8 +186,12 @@ class LocalOllamaProvider:
         self._events = asyncio.Queue(maxsize=16)
         configured_frame_queue = getattr(config, "frame_queue_items", self._frame_queue_size)
         self._frame_queue = asyncio.Queue(maxsize=min(self._frame_queue_size, configured_frame_queue))
+        self._frame_queue_byte_limit = int(getattr(config, "frame_queue_bytes", 16 * 1024 * 1024))
+        self._frame_queued_bytes = 0
         configured_audio_queue = getattr(config, "audio_queue_items", self._audio_queue_size)
         self._audio_queue = asyncio.Queue(maxsize=min(self._audio_queue_size, configured_audio_queue))
+        self._audio_queue_byte_limit = int(getattr(config, "audio_queue_bytes", 512 * 1024))
+        self._audio_queued_bytes = 0
         if getattr(config, "audio_enabled", False) is True:
             factory = self._audio_segmenter_factory
             if factory is None:
@@ -340,24 +348,37 @@ class LocalOllamaProvider:
         if packet.is_expired():
             raise ProviderProtocolError("Frame packet expired before provider acceptance.")
         payload = bytearray(packet.readonly_payload())
+        size = len(payload)
+        if size > self._frame_queue_byte_limit:
+            _wipe(payload)
+            raise ProviderBackpressureError("Frame exceeds the provider's configured queue byte budget.")
         item = {
             "payload": payload,
             "width": int(packet.width),
             "height": int(packet.height),
             "window_id": str(packet.window_id),
             "expires_monotonic": float(packet.expires_monotonic),
+            "byte_size": size,
         }
-        if self._frame_queue.full():
-            # Continuous observation favors the newest fresh frame. Release the
-            # oldest queued frame before accepting the new bounded copy.
+        # Continuous observation favors the newest fresh frame. Drop and wipe
+        # the oldest waiting frame until both count and byte budgets fit.
+        while (
+            self._frame_queue.full()
+            or self._frame_queued_bytes + size > self._frame_queue_byte_limit
+        ):
             try:
                 stale = self._frame_queue.get_nowait()
             except asyncio.QueueEmpty:
-                stale = None
+                break
             if isinstance(stale, Mapping):
+                self._frame_queued_bytes = max(0, self._frame_queued_bytes - int(stale.get("byte_size", 0)))
                 _wipe(stale.get("payload"))
+        if self._frame_queued_bytes + size > self._frame_queue_byte_limit:
+            _wipe(payload)
+            raise ProviderBackpressureError("Local frame queue byte budget is full.")
         try:
             self._frame_queue.put_nowait(item)
+            self._frame_queued_bytes += size
         except asyncio.QueueFull:
             _wipe(payload)
             raise ProviderBackpressureError("Local frame queue is full; apply observation backpressure.") from None
@@ -366,6 +387,8 @@ class LocalOllamaProvider:
         """Run serial local VLM inference over fresh copied M22 frame packets."""
         while True:
             item = await self._frame_queue.get()
+            if isinstance(item, Mapping):
+                self._frame_queued_bytes = max(0, self._frame_queued_bytes - int(item.get("byte_size", 0)))
             try:
                 if item["expires_monotonic"] <= time.monotonic():
                     continue
@@ -452,14 +475,20 @@ class LocalOllamaProvider:
         if packet.is_expired():
             raise ProviderProtocolError("Audio packet expired before provider acceptance.")
         payload = bytearray(packet.readonly_payload())
+        size = len(payload)
+        if size > self._audio_queue_byte_limit or self._audio_queued_bytes + size > self._audio_queue_byte_limit:
+            _wipe(payload)
+            raise ProviderBackpressureError("Local audio queue byte budget is full; apply microphone backpressure.")
         item = {
             "payload": payload,
             "sample_rate": int(packet.sample_rate),
             "channels": int(packet.channels),
             "expires_monotonic": float(packet.expires_monotonic),
+            "byte_size": size,
         }
         try:
             self._audio_queue.put_nowait(item)
+            self._audio_queued_bytes += size
         except asyncio.QueueFull:
             _wipe(payload)
             raise ProviderBackpressureError("Local audio queue is full; apply microphone backpressure.") from None
@@ -470,6 +499,7 @@ class LocalOllamaProvider:
             item = await self._audio_queue.get()
             if item is _EVENT_END:
                 return
+            self._audio_queued_bytes = max(0, self._audio_queued_bytes - int(item.get("byte_size", 0)))
             try:
                 if item["expires_monotonic"] <= time.monotonic():
                     continue
@@ -628,6 +658,7 @@ class LocalOllamaProvider:
                     break
                 if isinstance(item, Mapping):
                     _wipe(item.get("payload"))
+        self._frame_queued_bytes = 0
         if self._audio_queue is not None:
             while not self._audio_queue.empty():
                 try:
@@ -636,6 +667,7 @@ class LocalOllamaProvider:
                     break
                 if isinstance(item, Mapping):
                     _wipe(item.get("payload"))
+        self._audio_queued_bytes = 0
         for segment in self._speech_segments:
             _wipe(segment)
         self._speech_segments.clear()

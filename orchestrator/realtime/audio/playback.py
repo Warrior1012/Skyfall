@@ -64,7 +64,11 @@ class WindowsAudioPlayback:
             raise AudioPlaybackError("Audio chunk is oversized or not PCM16 frame-aligned.")
         import numpy as np
         samples = np.frombuffer(pcm, dtype="<i2").reshape(-1, channels).copy()
-        await self._slots.acquire()
+        try:
+            await asyncio.wait_for(self._slots.acquire(), timeout=2.0)
+        except asyncio.TimeoutError:
+            samples.fill(0)
+            raise AudioPlaybackError("Speaker queue is full; playback backpressure timeout.") from None
         work = None
         try:
             if self._closing or not self._active:

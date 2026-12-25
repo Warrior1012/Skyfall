@@ -109,6 +109,8 @@ def config(**kwargs):
         "audio_enabled": True, "target_window_id": "123:456",
         "max_frame_packet_bytes": 8 * 1024 * 1024,
         "max_audio_packet_bytes": 128 * 1024,
+        "frame_queue_items": 2, "frame_queue_bytes": 16 * 1024 * 1024,
+        "audio_queue_items": 12, "audio_queue_bytes": 512 * 1024,
     }
     values.update(kwargs)
     return SimpleNamespace(**values)
@@ -491,5 +493,31 @@ def test_audio_queue_is_bounded_and_rejects_overflow_without_retaining_packet():
             await provider.send_audio(third)
         third.wipe()
         release.set()
+        await provider.close()
+    run(scenario())
+
+
+
+def test_frame_provider_queue_enforces_configured_byte_budget():
+    async def scenario():
+        provider = make_provider()
+        await provider.connect(config(frame_queue_bytes=100))
+        packet = FakeFramePacket()
+        with pytest.raises(ProviderBackpressureError, match="byte budget"):
+            await provider.send_frame(packet)
+        # The source belongs to the core; the provider rejects without mutating it.
+        assert any(packet.payload)
+        await provider.close()
+    run(scenario())
+
+
+def test_audio_provider_queue_enforces_configured_byte_budget():
+    async def scenario():
+        provider = make_provider(audio_segmenter_factory=SilentVAD)
+        await provider.connect(config(audio_queue_bytes=100))
+        packet = FakeAudioPacket()
+        with pytest.raises(ProviderBackpressureError, match="byte budget"):
+            await provider.send_audio(packet)
+        assert any(packet.payload)
         await provider.close()
     run(scenario())
