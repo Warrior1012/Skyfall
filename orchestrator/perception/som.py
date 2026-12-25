@@ -546,8 +546,9 @@ def build_som_snapshot(
         )
         sensitivity_unconfirmed = item.get("sensitive") is not False
         must_mask_region = (
-            (is_password or item.get("sensitive") is True or sensitivity_unconfirmed)
-            and item.get("visible") is not False
+            is_password
+            or item.get("sensitive") is True
+            or (sensitivity_unconfirmed and item.get("visible") is not False)
         )
         if must_mask_region:
             protected_rect = _bounds(item.get("bounds"), "protected_uia_bounds")
