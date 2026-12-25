@@ -33,7 +33,10 @@ def redact_sensitive_text(value: object) -> str:
     # The assignment/header filters preserve useful surrounding context. Any
     # recognized standalone token format is redacted as a whole rather than
     # allowing opaque provider credentials to survive under arbitrary names.
-    if contains_credential_material(text):
+    # Do not scan our own placeholder as if it were a new credential.
+    # For example, api_key=[REDACTED] is already safely handled above.
+    scan_text = text.replace("[REDACTED]", "")
+    if contains_credential_material(scan_text):
         return "[REDACTED]"
     return text
 
