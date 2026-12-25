@@ -558,6 +558,7 @@ def build_scoped_som_snapshot(
             visual_candidates=visual_candidates,
             ttl_seconds=ttl,
             max_candidates=min(120, max_ocr_regions + max_geometry_candidates),
+            now=lambda: now,
         )
         snapshot.validate()
         if (
