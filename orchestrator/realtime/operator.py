@@ -256,6 +256,8 @@ def build_realtime_proposal_factory(
                 safety_gate=safety_gate,
             )
 
+        if getattr(observation, "tree_complete", False) is not True:
+            raise RealtimeOperatorError("Action proposals require a complete UIA tree.")
         label = args["target_label"]
         target = find_unique_target(observation, label)
         if tool_call.name == "skyfall_click_control":
@@ -455,6 +457,10 @@ class RealtimeActionCoordinator:
                     not isinstance(fresh, DesktopObservation) or not fresh.is_fresh()
                     or not proposal.window.matches(fresh.window)
                     or fresh.fingerprint != proposal.fingerprint
+                    or (
+                        proposal.action_type != "inspect_window"
+                        and getattr(fresh, "tree_complete", False) is not True
+                    )
                 ):
                     return self._tool_result(review, "blocked", error_code="E_FRESH_EVIDENCE_REQUIRED", started=started)
 
@@ -486,6 +492,7 @@ class RealtimeActionCoordinator:
                                 not isinstance(latest, DesktopObservation) or not latest.is_fresh()
                                 or not proposal.window.matches(latest.window)
                                 or latest.fingerprint != proposal.fingerprint
+                                or getattr(latest, "tree_complete", False) is not True
                             ):
                                 return self._tool_result(review, "blocked", error_code="E_EVIDENCE_CHANGED_DURING_APPROVAL", started=started)
                             self.controller.observed(latest)
