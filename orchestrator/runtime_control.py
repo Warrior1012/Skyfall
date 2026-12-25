@@ -147,6 +147,8 @@ class TaskController:
 
     def resume(self, *, fresh_observation: DesktopObservation, explicit_continuation: bool) -> None:
         with self._lock:
+            if self.uncertain_proposal_id is not None:
+                raise RuntimeControlError("An uncertain action must be reconciled before resuming.")
             if self.state not in {TaskState.PAUSED, TaskState.TAKEN_OVER}:
                 raise RuntimeControlError("Only a paused or taken-over task can resume.")
             if explicit_continuation is not True:
@@ -173,11 +175,22 @@ class TaskController:
     def mark_outcome_unknown(self, proposal_id: str, reason: str = "verification_failed") -> None:
         with self._lock:
             self.uncertain_proposal_id = proposal_id
-            self._record(TaskState.OUTCOME_UNKNOWN, "outcome_unknown", reason)
+            # Stop and physical takeover are authoritative. Preserve those states
+            # while still recording that the already-dispatched action is uncertain.
+            if self.state in {TaskState.CANCELLED, TaskState.TAKEN_OVER, TaskState.PAUSED}:
+                self._record(self.state, "outcome_unknown_after_interruption", reason)
+            else:
+                self._record(TaskState.OUTCOME_UNKNOWN, "outcome_unknown", reason)
 
     def reconcile_uncertain(self, proposal_id: str, *, resolution: str) -> None:
         with self._lock:
-            if self.state != TaskState.OUTCOME_UNKNOWN or proposal_id != self.uncertain_proposal_id:
+            if (
+                proposal_id != self.uncertain_proposal_id
+                or self.state not in {
+                    TaskState.OUTCOME_UNKNOWN, TaskState.CANCELLED,
+                    TaskState.TAKEN_OVER, TaskState.PAUSED,
+                }
+            ):
                 raise RuntimeControlError("No matching uncertain proposal exists.")
             if resolution not in {"completed", "not_executed", "safe_to_replan"}:
                 raise RuntimeControlError("Resolution must be an explicit human reconciliation.")
@@ -188,7 +201,7 @@ class TaskController:
 
     def revise(self, objective: str) -> None:
         with self._lock:
-            if self.state == TaskState.OUTCOME_UNKNOWN:
+            if self.uncertain_proposal_id is not None or self.state == TaskState.OUTCOME_UNKNOWN:
                 raise RuntimeControlError("An uncertain action must be reconciled before revising the task.")
             if not isinstance(objective, str) or not objective.strip() or len(objective) > 500:
                 raise RuntimeControlError("Revised objective must contain 1–500 characters.")
