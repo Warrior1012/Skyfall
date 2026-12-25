@@ -467,6 +467,29 @@ def test_credential_like_value_on_plain_skill_param_is_rejected_before_skill_cal
     assert "[redacted]" in params_json
 
 
+def test_state_store_rejects_credential_like_artifact_path_metadata(tmp_path):
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    registry = SkillRegistry([
+        SkillSpec(
+            "safe", 1, "No-op.",
+            outputs=(OutputSpec("done", ValueType.BOOLEAN),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    _validated, store, _policy, _runtime, _workspace = setup_plan(
+        tmp_path, registry,
+        '{"version":1,"nodes":[{"id":"safe","skill":"safe","params":{}}]}',
+    )
+    with pytest.raises(StateError, match="Credential-like artifact path"):
+        store.add_artifact(
+            "plan-001",
+            relative_path="exports/" + credential + ".txt",
+            sha256="a" * 64,
+            size_bytes=123,
+            node_id="safe",
+        )
+
+
 def test_sensitive_artifact_is_not_registered_in_durable_artifact_metadata(tmp_path):
     registry = SkillRegistry([
         SkillSpec(

@@ -1029,6 +1029,8 @@ class StateStore:
         node_id: str | None = None,
     ) -> str:
         normalized = relative_path.replace("\\","/") if isinstance(relative_path,str) else ""
+        if contains_credential_material(normalized):
+            raise StateError("Credential-like artifact path cannot be written to durable metadata.")
         parts = normalized.split("/")
         if (not normalized or normalized.startswith("/") or
             any(part in {"", ".", ".."} for part in parts) or ":" in normalized):
