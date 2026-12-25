@@ -43,9 +43,13 @@ def redact_sensitive_text(value: object) -> str:
     text = _SECRET_ASSIGNMENT.sub(r"\1[REDACTED]", text)
     text = _URL_QUERY_SECRET.sub(r"\1[REDACTED]", text)
     text = _SECRET_HEADER.sub(r"\1: [REDACTED]", text)
-    # Preserve field-level placeholders while also redacting opaque provider
-    # tokens that appear under innocuous labels or free-form text.
-    return _OPAQUE_CREDENTIALS.sub("[REDACTED]", text)
+    # Preserve field-level placeholders while still scanning for opaque
+    # provider tokens under innocuous labels. A short sentinel prevents the
+    # shared scanner from treating placeholders as fresh credentials or
+    # joining a redacted assignment to the next log field.
+    if contains_credential_material(text.replace("[REDACTED]", "x")):
+        return "[REDACTED]"
+    return text
 
 
 class RedactingFilter(logging.Filter):
