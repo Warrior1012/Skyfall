@@ -11,6 +11,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import re
 
+from .secret_vault import contains_credential_material
+
 _SECRET_ASSIGNMENT = re.compile(
     r"""(?i)(["']?(?:password|passwd|passphrase|secret|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|cookie|otp|one[_-]?time[_-]?code)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)"""
 )
@@ -28,6 +30,11 @@ def redact_sensitive_text(value: object) -> str:
     text = _SECRET_ASSIGNMENT.sub(r"\1[REDACTED]", text)
     text = _URL_QUERY_SECRET.sub(r"\1[REDACTED]", text)
     text = _SECRET_HEADER.sub(r"\1: [REDACTED]", text)
+    # The assignment/header filters preserve useful surrounding context. Any
+    # recognized standalone token format is redacted as a whole rather than
+    # allowing opaque provider credentials to survive under arbitrary names.
+    if contains_credential_material(text):
+        return "[REDACTED]"
     return text
 
 
