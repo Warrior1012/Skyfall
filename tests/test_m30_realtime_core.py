@@ -679,3 +679,50 @@ async def test_task_controller_pause_stops_stream_and_preserves_paused_state():
     assert session.state == RealtimeSessionState.STOPPED
     assert provider.closed is True
     assert controller.state == TaskState.PAUSED
+
+
+def test_fixed_tool_schema_rejects_unknown_or_extra_arguments():
+    valid = RealtimeToolCall(
+        "call-click", "skyfall_click_control", {"target_label": "Save"},
+    )
+    RealtimePolicyBridge._validate_tool_arguments(valid)
+    extra = RealtimeToolCall(
+        "call-click-extra", "skyfall_click_control",
+        {"target_label": "Save", "x": 10},
+    )
+    with pytest.raises(RealtimePolicyBridgeError, match="fixed M30 schema"):
+        RealtimePolicyBridge._validate_tool_arguments(extra)
+
+
+def test_text_entry_proposal_must_use_session_vault_reference():
+    call = RealtimeToolCall(
+        "call-type", "skyfall_type_text",
+        {"target_label": "Search", "text": "hello world"},
+    )
+    RealtimePolicyBridge._validate_tool_arguments(call)
+    plaintext_proposal = SimpleNamespace(
+        target_label="Search",
+        params={"text": "hello world"},
+    )
+    with pytest.raises(RealtimePolicyBridgeError, match="SessionVault"):
+        RealtimePolicyBridge._validate_proposal_matches_tool(
+            call, plaintext_proposal,
+        )
+    safe_proposal = SimpleNamespace(
+        target_label="Search",
+        params={"secret_ref": "sv1:" + "a" * 32},
+    )
+    RealtimePolicyBridge._validate_proposal_matches_tool(call, safe_proposal)
+
+
+def test_tool_proposal_must_preserve_requested_action_target():
+    call = RealtimeToolCall(
+        "call-click-mismatch", "skyfall_click_control",
+        {"target_label": "Delete"},
+    )
+    wrong_target = SimpleNamespace(
+        target_label="Save",
+        params={"control_type": "Button"},
+    )
+    with pytest.raises(RealtimePolicyBridgeError, match="target differs"):
+        RealtimePolicyBridge._validate_proposal_matches_tool(call, wrong_target)
