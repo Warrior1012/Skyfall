@@ -168,7 +168,12 @@ def _peek_available(kernel32, handle) -> int:
         handle, None, 0, None, ctypes.byref(available), None,
     ):
         error = ctypes.get_last_error()
-        if error in (_ERROR_BROKEN_PIPE, _ERROR_PIPE_NOT_CONNECTED, _ERROR_NO_DATA):
+        # With PIPE_NOWAIT, ERROR_NO_DATA means the connected peer has
+        # not supplied bytes yet. It is not a disconnect; keep polling until
+        # the frame deadline. Broken/not-connected errors are terminal.
+        if error == _ERROR_NO_DATA:
+            return 0
+        if error in (_ERROR_BROKEN_PIPE, _ERROR_PIPE_NOT_CONNECTED):
             return -1
         raise HostIPCError("E_IPC_PIPE_READ", f"Named Pipe inspection failed (winerror={error}).")
     return int(available.value)
