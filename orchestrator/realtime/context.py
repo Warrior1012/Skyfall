@@ -27,7 +27,7 @@ class RealtimeContextError(RuntimeError):
 
 
 _CLICKABLE = frozenset({
-    "Button", "Hyperlink", "TabItem", "MenuItem", "CheckBox", "RadioButton",
+    "Button", "Hyperlink", "MenuItem",
 })
 _EDITABLE = frozenset({"Edit"})
 _MAX_CONTROLS = 80
