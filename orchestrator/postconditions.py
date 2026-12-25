@@ -63,6 +63,7 @@ class PostconditionKind(str, Enum):
     CONTROL_DISABLED = "control_disabled"
     CONTROL_SELECTED = "control_selected"
     CONTROL_UNSELECTED = "control_unselected"
+    CONTROL_INACTIVE = "control_inactive"
     READBACK_MATCH = "readback_match"
 
 
@@ -160,6 +161,7 @@ class PostActionObservation:
     fingerprint: str
     observed_monotonic: float
     ttl_seconds: float
+    tree_complete: bool = False
 
     @classmethod
     def from_desktop_observation(cls, observation: object) -> "PostActionObservation":
@@ -171,6 +173,7 @@ class PostActionObservation:
                 fingerprint=observation.fingerprint,
                 observed_monotonic=observation.observed_monotonic,
                 ttl_seconds=observation.ttl_seconds,
+                tree_complete=observation.tree_complete,
             )
         except (AttributeError, TypeError, ValueError) as exc:
             raise PostconditionError("A valid DesktopObservation is required.") from exc
@@ -184,6 +187,8 @@ class PostActionObservation:
             raise PostconditionError("ttl_seconds must be finite.")
         if not 0.1 <= self.ttl_seconds <= 60.0:
             raise PostconditionError("ttl_seconds must be between 0.1 and 60 seconds.")
+        if type(self.tree_complete) is not bool:
+            raise PostconditionError("tree_complete must be boolean.")
 
 
 @dataclass(frozen=True)
@@ -205,6 +210,7 @@ class UIAControlEvidence:
     control_type: str
     present: bool
     enabled: bool | None = None
+    visible: bool | None = None
     selected: bool | None = None
     tree_complete: bool = False
 
@@ -223,6 +229,8 @@ class UIAControlEvidence:
             raise PostconditionError("present and tree_complete must be booleans.")
         if self.enabled is not None and type(self.enabled) is not bool:
             raise PostconditionError("enabled must be boolean or None.")
+        if self.visible is not None and type(self.visible) is not bool:
+            raise PostconditionError("visible must be boolean or None.")
         if self.selected is not None and type(self.selected) is not bool:
             raise PostconditionError("selected must be boolean or None.")
 
@@ -397,6 +405,12 @@ def _check_evidence_identity(
 def _uia_match(kind: PostconditionKind, evidence: UIAControlEvidence) -> bool | None:
     if kind == PostconditionKind.CONTROL_PRESENT:
         return evidence.present
+    if kind == PostconditionKind.CONTROL_INACTIVE:
+        if not evidence.present:
+            return True if evidence.tree_complete else None
+        if evidence.enabled is None or evidence.visible is None:
+            return None
+        return (not evidence.enabled) or (not evidence.visible)
     if kind == PostconditionKind.CONTROL_ABSENT:
         if evidence.present:
             return False
