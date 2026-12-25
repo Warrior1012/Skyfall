@@ -4,6 +4,8 @@
 
 Skyfall is an experimental Windows desktop agent project. It combines a deterministic task engine with bounded desktop automation, local inference, privacy controls, and human approval. The goal is to let a user describe a task, inspect the proposed work, approve consequential actions, and verify the result.
 
+**Security boundary:** Skyfall is **not a sandbox**. Any permitted action runs with the current Windows user's privileges. Use it only with explicit task scope, supervised approvals and disposable test data until release acceptance is complete.
+
 Skyfall is **not yet a universal or production-ready desktop operator**. Application support depends on Windows accessibility (UIA), the exact workflow, and explicit safety boundaries. Unsupported or ambiguous targets must be rejected rather than guessed.
 
 ---
@@ -76,7 +78,7 @@ The review branch adds an opt-in hybrid UIA runtime:
 
 ### Important current architecture boundary
 
-The V4 DAG `PolicyGate` and the hybrid runtime's `SafetyGate`-based action classification are **not yet one unified approval authority**. Hybrid approval metadata is persisted in the V4 `StateStore`, but executable proposals remain process-local and cannot resume after restart. This unification is a remaining M21 item, not a completed feature.
+The V4 DAG executor and hybrid desktop path now use the same session `PolicyGate` instance for hybrid action risk and LIVE dispatch. `SafetyGate` remains the pre-capture privacy/cloud policy layer. DAG and hybrid approval writes use the schema-v3 `v4_approval_receipts` ledger, with metadata-only, target-bound, single-use receipts. Executable hybrid proposals remain process-local and cannot resume after restart. M21 is still partial because the full DAG-sensitive `ParamRef`/output dataflow has not yet been connected to the same secret boundary.
 
 ## Safety and privacy
 
@@ -89,7 +91,7 @@ The V4 DAG `PolicyGate` and the hybrid runtime's `SafetyGate`-based action class
 - Uncertain dispatched actions are not blindly retried; they are treated as unknown and require human reconciliation.
 - Screenshots, raw OCR, typed values and secret values must not be sent in MCP responses or stored in approval receipts.
 
-**Memory note:** the SessionVault is process-local and ephemeral. Python cannot guarantee zeroization of all immutable string copies; the implementation must minimize plaintext copies and treat memory cleanup as best-effort, not cryptographic erasure.
+**Memory note:** the SessionVault stores mutable UTF-8 buffers, overwrites vault-owned buffers on consume/expiry/discard/clear, and requires a `windows_host.text_entry` capability for local text entry. The approval UI shows a redacted summary. Python strings/bytes returned to the input sink and interpreter copies cannot be guaranteed zeroized; cleanup remains best-effort, not cryptographic erasure.
 
 ## Requirements
 
@@ -194,8 +196,8 @@ Interactive desktop tests may be opt-in or skipped on hosted CI. A successful CI
 
 The following are still development gaps:
 
-1. Hybrid desktop risk classification is not yet unified with the V4 DAG `PolicyGate`.
-2. SessionVault values are currently held as Python strings; secure memory zeroization cannot be guaranteed.
+1. The hybrid desktop task loop, approval manager and LIVE dispatcher now use the V4 `PolicyGate`; completing the shared sensitive-data path through V4 DAG `ParamRef` outputs remains M21 work.
+2. SessionVault's vault-owned buffers are mutable and best-effort wiped; immutable strings/bytes produced for local sinks cannot be reliably zeroized.
 3. The current GPU manager is a single-slot reservation/lease abstraction, not the complete Rev 2.0 model lifecycle manager with observation epochs and guaranteed unload/readiness handling.
 4. OCR and OpenCV candidates are hints only. Weak-UIA canvas controls cannot yet be safely clicked through a complete semantic visual-action backend.
 5. Hybrid task execution is not yet a complete multi-window, cross-application DAG runtime.
