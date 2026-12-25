@@ -133,25 +133,39 @@ def test_speaker_rejects_invalid_pcm_and_interrupts_inflight_write():
 
 
 
-def test_m28_local_sapi_speech_adapter_reuses_speaker_and_supports_stop():
+def test_m28_local_sapi_speech_adapter_reuses_thread_affine_speaker_and_supports_stop():
     from orchestrator.realtime.audio.speech import LocalSpeechOutput, SpeechOutputError
 
     class FakeSpeaker:
         def __init__(self):
             self.calls = []
             self.stops = 0
+            self.speak_called = threading.Event()
+            self.stop_called_twice = threading.Event()
+            self.call_thread = None
         def speak(self, text, *, wait=True, interrupt=False):
+            self.call_thread = threading.get_ident()
             self.calls.append((text, wait, interrupt))
+            self.speak_called.set()
             return True
         def stop(self):
             self.stops += 1
+            if self.stops >= 2:
+                self.stop_called_twice.set()
 
     speaker = FakeSpeaker()
-    output = LocalSpeechOutput(speaker=speaker)
-    assert output.speak("A short privacy-screened summary")
-    assert speaker.calls == [("A short privacy-screened summary", False, True)]
+    factory_threads = []
+    def factory():
+        factory_threads.append(threading.get_ident())
+        return speaker
+
+    output = LocalSpeechOutput(speaker_factory=factory)
+    assert output.speak("A short privacy-screened summary", interrupt=True)
+    run(asyncio.to_thread(speaker.speak_called.wait, 1))
+    assert speaker.calls == [("A short privacy-screened summary", False, False)]
+    assert speaker.call_thread == factory_threads[0]
     output.stop()
-    assert speaker.stops == 1
+    run(asyncio.to_thread(speaker.stop_called_twice.wait, 1))
     run(output.close())
     with pytest.raises(SpeechOutputError, match="closed"):
         output.speak("late speech")

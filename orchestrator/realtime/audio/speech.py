@@ -1,9 +1,9 @@
 """Thread-affine adapter over M28's local SAPI Speaker.
 
-SAPI/COM objects must be created and used on one thread. M28's Speaker also
-observes cross-thread Stop requests while its synchronous wait loop is active.
-This adapter therefore owns a worker thread and invokes Speaker.speak(wait=True)
-there, keeping the asyncio/session thread non-blocking while preserving Stop.
+SAPI/COM objects must be created and used on one thread. This adapter owns a
+worker thread, creates the default M28 Speaker there, and serializes both speech
+and Stop/purge operations on that thread. SAPI Speak is issued asynchronously
+so the worker can process an interruption request immediately afterwards.
 """
 from __future__ import annotations
 
@@ -17,16 +17,16 @@ class SpeechOutputError(RuntimeError):
 
 
 _STOP = object()
+_INTERRUPT = object()
 
 
 class LocalSpeechOutput:
     """Bounded worker-thread bridge to M28's local SAPI Speaker.
 
-    Call speak() only with text already screened by the M30 core. The worker
-    constructs the default M28 Speaker on its own thread, then serializes all
-    SAPI operations on that same thread. Stop sets M28's cross-thread
-    cancellation flag; the worker's wait=True call observes it and purges SAPI
-    from the owning thread.
+    Call speak() only with text already screened by the M30 core. The default
+    Speaker is constructed on the worker thread. All SAPI speak/stop operations
+    run on that same thread. A bounded FIFO queue serializes response speech and
+    interruption commands without blocking the realtime session's event loop.
     """
 
     def __init__(
@@ -41,8 +41,8 @@ class LocalSpeechOutput:
     ):
         if speaker is not None and speaker_factory is not None:
             raise SpeechOutputError("Pass either a Speaker instance or a factory, not both.")
-        if type(queue_size) is not int or not 1 <= queue_size <= 16:
-            raise SpeechOutputError("Speech output queue must be between 1 and 16.")
+        if type(queue_size) is not int or not 2 <= queue_size <= 16:
+            raise SpeechOutputError("Speech output queue must be between 2 and 16.")
         if type(startup_timeout) not in {int, float} or not 0.1 <= startup_timeout <= 30:
             raise SpeechOutputError("Speech worker startup timeout is invalid.")
         if type(max_chars) is not int or not 1 <= max_chars <= 2000:
@@ -60,6 +60,7 @@ class LocalSpeechOutput:
         self._speaker = None
         self._startup_error = None
         self._last_error = None
+        self._generation = 0
         self._closing = False
         self._closed = False
 
@@ -81,7 +82,6 @@ class LocalSpeechOutput:
                     daemon=True,
                 )
                 self._thread.start()
-            thread = self._thread
 
         if not self._ready.wait(self._startup_timeout):
             raise SpeechOutputError("M28 SAPI speaker worker did not initialize in time.")
@@ -112,14 +112,25 @@ class LocalSpeechOutput:
                 item = self._queue.get()
                 if item is _STOP:
                     return
-                text, interrupt = item
-                try:
-                    # Keep the M28 wait loop on the SAPI-owning thread. A Stop
-                    # from another thread sets its cancellation event; M28's
-                    # wait loop then purges SAPI itself.
-                    self._speaker.speak(text, wait=True, interrupt=interrupt)
-                except Exception as exc:
-                    self._last_error = type(exc).__name__
+                if item is _INTERRUPT:
+                    try:
+                        # Purge SAPI on its owning COM thread.
+                        self._speaker.stop()
+                    except Exception as exc:
+                        self._last_error = type(exc).__name__
+                    continue
+
+                text, generation = item
+                # Stop() increments the generation and queues an interrupt while
+                # holding the same lock. If Stop wins the race, stale speech is
+                # discarded. If Speak wins, the following interrupt purges it.
+                with self._lock:
+                    if self._closing or generation != self._generation:
+                        continue
+                    try:
+                        self._speaker.speak(text, wait=False, interrupt=False)
+                    except Exception as exc:
+                        self._last_error = type(exc).__name__
         finally:
             try:
                 self._speaker.stop()
@@ -137,48 +148,45 @@ class LocalSpeechOutput:
             if self._closing or self._closed:
                 raise SpeechOutputError("Local speech output is closed.")
             try:
-                self._queue.put_nowait((text, bool(interrupt)))
+                self._queue.put_nowait((text, self._generation))
             except queue.Full:
                 raise SpeechOutputError("Speech output queue is full; apply playback backpressure.") from None
         return True
 
+    def _drain_locked(self) -> None:
+        while True:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                return
+
     def stop(self) -> None:
-        """Cancel active speech and discard queued utterances."""
+        """Discard queued speech and enqueue an owner-thread SAPI purge."""
         with self._lock:
-            speaker = self._speaker
             if self._closing or self._closed:
                 return
-            if speaker is not None:
+            self._generation += 1
+            self._drain_locked()
+            if self._thread is not None and self._thread.is_alive():
                 try:
-                    speaker.stop()
-                except Exception as exc:
-                    self._last_error = type(exc).__name__
-            while True:
-                try:
-                    self._queue.get_nowait()
-                except queue.Empty:
-                    break
+                    self._queue.put_nowait(_INTERRUPT)
+                except queue.Full:
+                    self._drain_locked()
+                    self._queue.put_nowait(_INTERRUPT)
 
     async def close(self) -> None:
         """Stop speech and join the SAPI owner thread."""
         with self._lock:
             if self._closed:
                 return
-        self.stop()
-        with self._lock:
-            if self._closed:
-                return
-            self._closing = True
-            thread = self._thread
-            if thread is not None and thread.is_alive():
-                try:
-                    self._queue.put_nowait(_STOP)
-                except queue.Full:
-                    while True:
-                        try:
-                            self._queue.get_nowait()
-                        except queue.Empty:
-                            break
+            if self._closing:
+                thread = self._thread
+            else:
+                self._closing = True
+                self._generation += 1
+                self._drain_locked()
+                thread = self._thread
+                if thread is not None and thread.is_alive():
                     self._queue.put_nowait(_STOP)
 
         if thread is not None:
