@@ -174,7 +174,7 @@ def test_m31_ocr_labels_need_explicit_local_enablement_and_cloud_gate():
     snapshot = _som(observation)
     context = RealtimeContextBuilder(include_ocr_labels=True).build(observation, snapshot)
     assert any(item.label == "Visible heading" for item in context.visual_hints)
-    with pytest.raises(RealtimeContextError, match="external context"):
+    with pytest.raises(RealtimeContextError, match="[Ee]xternal context"):
         context.prompt_payload(external=True)
     with pytest.raises(RealtimeContextError, match="denied"):
         context.prompt_payload(external=True, external_authorizer=lambda _ctx: False)
@@ -368,7 +368,7 @@ def test_m32_tool_result_serializes_only_safe_metadata_and_gates_context():
     local = result.to_provider_payload()
     assert local["status"] == "verified"
     assert "context" in local
-    with pytest.raises(RealtimeContextError, match="external context"):
+    with pytest.raises(RealtimeContextError, match="[Ee]xternal context"):
         result.to_provider_payload(external=True)
     cloud = result.to_provider_payload(
         external=True, external_context_authorizer=lambda _ctx: True,
