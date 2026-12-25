@@ -52,6 +52,19 @@ The shared core sends RealtimeFramePacket objects created only from a fresh M22 
 
 M22 remains the screenshot authority. Browser full-window captures remain blocked at the capture boundary. The shared frame contract does not carry a browser flag because the core accepts only its scoped capture type; a frame cannot be manufactured by this provider. Browser viewport-only screenshots remain unavailable until M22 has a safe viewport-only capture source.
 
+### M31 same-frame context input
+
+The M31 completion branch extends `RealtimeFramePacket` with an optional, bounded context mapping that is bound to the same PID:HWND, M22 observation ID, UIA fingerprint and expiry as the image.
+
+When that field is present, this adapter:
+- Revalidates its identity and TTL against the exact frame before copying it.
+- Counts serialized context bytes together with image bytes against the provider frame-queue byte budget.
+- Carries the context only alongside that exact image in the bounded queue. A stale or mismatched context is rejected before queueing.
+- Adds the context to the local Ollama vision prompt as untrusted UI data. Exact UIA controls are presented as grounded descriptors; OCR/OpenCV hints remain descriptive-only and coordinate-free.
+- Drops the context if it expires before inference and wipes nested context copies after inference, on queue replacement, and on worker shutdown.
+
+The provider never captures a second frame to construct context. It consumes only what M22/M31 attach to the frame packet.
+
 ### Audio transport and events
 
 The shared RealtimeAudioPacket contains owned PCM16 little-endian audio. send_audio copies each packet into a bounded in-memory queue and returns promptly so the core can wipe its source packet. The provider feeds the chunks to M28's cached Silero VAD in 512-sample blocks, assembles speech utterances (up to 15 seconds), converts them to 16 kHz mono float32, then reuses M28 voice_input.transcribe_detailed(..., force_cpu=True). Silence is not independently transcribed. Provider-owned packet copies, VAD blocks and utterance arrays are overwritten best-effort.
