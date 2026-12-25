@@ -165,6 +165,7 @@ def test_browser_tab_title_is_not_returned_by_window_listing(monkeypatch):
 
 
 def test_browser_tab_title_is_not_returned_in_target_description_or_ambiguity(monkeypatch):
+    original_resolve = desktop_automation._resolve_window_target
     monkeypatch.setattr(
         desktop_automation, "_resolve_window_target",
         lambda _query: (object(), SECRET_TITLE, "chrome.exe", 101, 202),
@@ -173,6 +174,7 @@ def test_browser_tab_title_is_not_returned_in_target_description_or_ambiguity(mo
     assert description == 'window "Browser window" (chrome.exe)'
     assert SECRET_TITLE not in description
 
+    monkeypatch.setattr(desktop_automation, "_resolve_window_target", original_resolve)
     monkeypatch.setattr(
         desktop_automation, "_enumerate_windows",
         lambda: [
@@ -209,6 +211,51 @@ def test_browser_screenshot_is_rejected_before_any_camera_or_pixel_acquisition(m
         desktop_automation.capture_screen(object(), target="hwnd:34", activate_target=False)
 
     assert calls == []
+
+
+class _TabControl:
+    def __init__(self):
+        self.element_info = SimpleNamespace(
+            control_type="TabItem",
+            name=SECRET_TITLE,
+            automation_id="tab-" + SECRET_TITLE,
+        )
+
+    def rectangle(self):
+        return SimpleNamespace(left=0, top=0, right=100, bottom=30)
+
+    def is_enabled(self):
+        return True
+
+    def is_visible(self):
+        return True
+
+
+def test_browser_tab_labels_are_redacted_from_ordinary_and_hybrid_uia(monkeypatch):
+    tab = _TabControl()
+    monkeypatch.setattr(desktop_automation, "_context", lambda *_args, **_kwargs: (
+        object(), {
+            "title": "",
+            "title_sha256": hashlib.sha256(SECRET_TITLE.casefold().encode()).hexdigest(),
+            "process_name": "chrome.exe",
+            "process_id": 101,
+            "process_created_at": 1000.0,
+            "hwnd": 202,
+        },
+    ))
+    monkeypatch.setattr(
+        desktop_automation, "_iter_controls",
+        lambda *_args, **_kwargs: iter([tab]),
+    )
+
+    ordinary = desktop_automation.observe_active_window(object())
+    hybrid = desktop_automation.observe_active_window_for_hybrid(object())
+
+    for result in (ordinary, hybrid):
+        assert SECRET_TITLE not in repr(result)
+        assert ("tab-" + SECRET_TITLE) not in repr(result)
+        assert result["elements"][0]["name"] == "[browser tab]"
+        assert result["elements"][0]["automation_id"] == ""
 
 
 def test_password_edit_name_and_automation_id_are_redacted_at_uia_source(monkeypatch):

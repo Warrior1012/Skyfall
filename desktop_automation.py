@@ -374,7 +374,7 @@ def _selected_state(control, control_type):
     return None
 
 
-def _element_record(control):
+def _element_record(control, *, suppress_browser_tab_metadata: bool = False):
     info = control.element_info
     control_type = (getattr(info, "control_type", "") or "").strip()
     sensitive = False
@@ -386,6 +386,10 @@ def _element_record(control):
                 "E_PRIV_02",
                 "UIA observation blocked because Edit sensitivity could not be verified.",
             ) from None
+    is_browser_tab = (
+        suppress_browser_tab_metadata
+        and control_type.casefold() in {"tab", "tabitem"}
+    )
     try:
         rect = control.rectangle()
         bounds = [int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)]
@@ -403,9 +407,13 @@ def _element_record(control):
         # A provider must never be able to serialize a password Edit's label.
         # Preserve a non-identifying marker so typed observation contracts can
         # retain the protected region without carrying its provider-supplied label.
-        "name": "[protected]" if sensitive else (getattr(info, "name", "") or "").strip(),
+        "name": (
+            "[protected]" if sensitive else
+            "[browser tab]" if is_browser_tab else
+            (getattr(info, "name", "") or "").strip()
+        ),
         "control_type": control_type,
-        "automation_id": "" if sensitive else (getattr(info, "automation_id", "") or "").strip(),
+        "automation_id": "" if sensitive or is_browser_tab else (getattr(info, "automation_id", "") or "").strip(),
         "enabled": enabled,
         "visible": visible,
         "sensitive": sensitive,
@@ -423,6 +431,7 @@ def _fingerprint(records):
 
 def _observe_window(window, context, *, max_elements: int = 80, stop_check=None):
     records = []
+    suppress_browser_tabs = str(context.get("process_name") or "").casefold() in BROWSER_PROCESSES
     try:
         for control in _iter_controls(
             window, max_nodes=max(1, min(int(max_elements), 200)),
@@ -430,7 +439,9 @@ def _observe_window(window, context, *, max_elements: int = 80, stop_check=None)
         ):
             _stop(stop_check)
             try:
-                record = _element_record(control)
+                record = _element_record(
+                    control, suppress_browser_tab_metadata=suppress_browser_tabs,
+                )
             except SafetyError:
                 raise
             except Exception:
@@ -461,6 +472,7 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
     if type(max_elements) is not int or not 1 <= max_elements <= 80:
         raise DesktopAutomationError("Hybrid UIA observation is limited to 1–80 controls.")
     window, context = _context(safety_gate, target=target)
+    suppress_browser_tabs = str(context.get("process_name") or "").casefold() in BROWSER_PROCESSES
     records = []
     tree_complete = True
     try:
@@ -473,7 +485,9 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
                 break
             _stop(stop_check)
             try:
-                record = _element_record(control)
+                record = _element_record(
+                    control, suppress_browser_tab_metadata=suppress_browser_tabs,
+                )
                 sensitive = bool(record.get("sensitive", False))
                 if record["name"] or record["control_type"]:
                     records.append({
