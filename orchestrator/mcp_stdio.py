@@ -1,19 +1,15 @@
-"""stdio MCP entry point that owns the interactive Windows desktop Host.
+"""Deprecated compatibility alias for the official M27 stdio MCP Gateway.
 
-Run with: python -m orchestrator.mcp_stdio
-Protocol input/output is newline-delimited JSON-RPC. Diagnostic messages go
-only to stderr; stdout is reserved for MCP responses.
+Use python -m orchestrator.mcp_gateway --transport stdio. This module never
+constructs a V4Session or a second in-process desktop Host.
 """
+
 from __future__ import annotations
 
 import json
 import sys
 from typing import TextIO
 
-from config import DATA_DIR
-from orchestrator.app import build_v4_session
-from orchestrator.locking import InstanceAlreadyRunning, SingleInstanceLock
-from orchestrator.mcp_host import SkyfallMCPDesktopHost
 
 
 def serve_stdio(service, *, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
@@ -39,28 +35,9 @@ def serve_stdio(service, *, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdo
 
 
 def main() -> int:
-    if sys.platform != "win32":
-        sys.stderr.write("Skyfall stdio MCP Host requires Windows 10/11.\n")
-        return 2
-    lock = SingleInstanceLock(DATA_DIR / "skyfall-v4.lock")
-    try:
-        with lock:
-            session = build_v4_session()
-            host = SkyfallMCPDesktopHost(session)
-            try:
-                return serve_stdio(host.service)
-            finally:
-                host.close()
-    except InstanceAlreadyRunning:
-        sys.stderr.write(
-            "Another Skyfall V4 desktop Host is already running. Close it before starting the MCP stdio Host.\n"
-        )
-        return 3
-    except KeyboardInterrupt:
-        return 0
-    except Exception as exc:
-        sys.stderr.write(f"Skyfall MCP Host stopped safely ({type(exc).__name__}).\n")
-        return 1
+    """Compatibility alias for the official SDK gateway; never creates a local Host."""
+    from .mcp_gateway import main as gateway_main
+    return gateway_main(["--transport", "stdio"])
 
 
 if __name__ == "__main__":
