@@ -8,6 +8,7 @@
 - Added `docs/PROJECT_STATUS.md` as the single M21–M29 implementation tracker. No milestone is marked complete merely because a design or partial implementation exists.
 - Clarified that the V4 DAG PolicyGate and hybrid SafetyGate-based approval path are not yet unified.
 - Expanded `.gitignore` for local Python caches, test output, build artifacts, SQLite files, logs and OS-generated files.
+- Added `.editorconfig` and enabled pull-request CI triggers for `main`, `v3-*` and `v4-*` target branches.
 
 ### Not changed
 - No application source files, test fixtures, historical audit documents or Git history were deleted.
