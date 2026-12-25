@@ -90,6 +90,7 @@ class RealtimeSession:
         self._cleanup_task = None
         self._worker_task = None
         self._deadline_task = None
+        self._task_guard_task = None
         self._latest_observation: DesktopObservation | None = None
         self._provider_text_tail = ""
         self._accepted_frames = 0
@@ -163,6 +164,9 @@ class RealtimeSession:
                     self._deadline_task = asyncio.create_task(
                         self._duration_guard(), name="skyfall-m30-duration-guard",
                     )
+                    self._task_guard_task = asyncio.create_task(
+                        self._task_controller_guard(), name="skyfall-m30-task-guard",
+                    )
             if startup_cancelled:
                 raise RealtimeSessionError("Realtime session was stopped during provider connection.")
         except asyncio.CancelledError:
@@ -183,6 +187,10 @@ class RealtimeSession:
         """Copy one approved scoped frame into a bounded wipeable transport packet."""
         if self._state != RealtimeSessionState.RUNNING or self._closing:
             raise RealtimeSessionError("Realtime session is not running.")
+        try:
+            self.task_controller.check()
+        except Exception:
+            raise RealtimeSessionError("V4 task control no longer authorizes media submission.") from None
         if not isinstance(scoped, ScopedDesktopObservation):
             raise RealtimeSessionError("Only M22 ScopedDesktopObservation frames are accepted.")
         if not scoped.is_fresh() or scoped.frame is None:
@@ -246,6 +254,10 @@ class RealtimeSession:
         """Accept PCM16 only after the session was configured and consented for audio."""
         if self._state != RealtimeSessionState.RUNNING or self._closing:
             raise RealtimeSessionError("Realtime session is not running.")
+        try:
+            self.task_controller.check()
+        except Exception:
+            raise RealtimeSessionError("V4 task control no longer authorizes audio submission.") from None
         if not self.config.audio_enabled or not self._audio_consent_granted:
             raise RealtimeSessionError("Microphone streaming is disabled or not consented.")
         try:
@@ -289,7 +301,7 @@ class RealtimeSession:
 
     async def _cleanup(self, *, reason: str, was_failed: bool, initiator) -> None:
         """Close queues/provider once; do not await the task that initiated Stop."""
-        for task in (self._deadline_task, self._worker_task):
+        for task in (self._deadline_task, self._worker_task, self._task_guard_task):
             if task is not None and task is not initiator and not task.done():
                 task.cancel()
         try:
@@ -302,7 +314,7 @@ class RealtimeSession:
             except Exception:
                 was_failed = True
 
-            for task in (self._worker_task, self._deadline_task):
+            for task in (self._worker_task, self._deadline_task, self._task_guard_task):
                 if task is not None and task is not initiator:
                     try:
                         await asyncio.gather(task, return_exceptions=True)
@@ -330,6 +342,7 @@ class RealtimeSession:
             state_value = getattr(getattr(self.task_controller, "state", None), "value", None)
             terminal = {
                 TaskState.CANCELLED.value, TaskState.COMPLETED.value,
+                TaskState.PAUSED.value, TaskState.TAKEN_OVER.value,
                 TaskState.OUTCOME_UNKNOWN.value, TaskState.FAILED.value,
             }
             if state_value not in terminal:
@@ -346,6 +359,28 @@ class RealtimeSession:
         await asyncio.sleep(self.config.max_duration_seconds)
         await self.stop(reason="session_duration_limit")
 
+    async def _task_controller_guard(self) -> None:
+        """Stop media transport promptly when V4 task control is interrupted."""
+        while not self._closing:
+            try:
+                self.task_controller.check()
+            except Exception:
+                state_value = getattr(getattr(self.task_controller, "state", None), "value", None)
+                normal_interruption = state_value in {
+                    TaskState.PAUSED.value, TaskState.TAKEN_OVER.value,
+                    TaskState.CANCELLED.value, TaskState.COMPLETED.value,
+                    TaskState.OUTCOME_UNKNOWN.value, TaskState.FAILED.value,
+                }
+                if not normal_interruption:
+                    self._failed = True
+                    self._failure_code = "task_controller_guard_failed"
+                await self.stop(
+                    reason=f"task_controller_{state_value or 'unavailable'}",
+                    preserve_failure=not normal_interruption,
+                )
+                return
+            await asyncio.sleep(0.1)
+
     async def _notify(self, event) -> None:
         if self.on_event is None:
             return
@@ -361,6 +396,7 @@ class RealtimeSession:
             try:
                 if packet.is_expired():
                     continue
+                self.task_controller.check()
                 await self.provider.send_frame(packet)
             finally:
                 packet.wipe()
@@ -373,6 +409,7 @@ class RealtimeSession:
             try:
                 if packet.is_expired():
                     continue
+                self.task_controller.check()
                 await self.provider.send_audio(packet)
             finally:
                 packet.wipe()
