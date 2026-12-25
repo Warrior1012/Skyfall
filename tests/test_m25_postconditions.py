@@ -142,6 +142,13 @@ def test_control_inactive_requires_exact_state_or_a_complete_tree(setup_context)
     )
     assert hidden.status == PostconditionStatus.VERIFIED
 
+    truncated_but_disabled = evaluate_postcondition(
+        spec, action, observation,
+        [uia(action, observation, enabled=False, visible=True, tree_complete=False)],
+        policy=policy, now_monotonic=10.4,
+    )
+    assert truncated_but_disabled.status == PostconditionStatus.UNKNOWN
+
     still_active = evaluate_postcondition(
         spec, action, observation,
         [uia(action, observation, enabled=True, visible=True)],
