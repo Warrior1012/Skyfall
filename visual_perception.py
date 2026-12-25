@@ -9,6 +9,7 @@ import threading
 import numpy as np
 
 from visual_control_detection import detect_visual_controls
+from orchestrator.perception.frame_gate import FrameGate
 
 from desktop_automation import (
     DesktopAutomationError,
@@ -88,12 +89,18 @@ def recognize_text(frame, *, origin=(0, 0), min_confidence=0.45, max_regions=120
 
 def analyze_screen(safety_gate, *, target=None, stop_check=None,
                    min_confidence=0.45, max_text_regions=120,
-                   max_ui_elements=120, max_visual_candidates=80):
+                   max_ui_elements=120, max_visual_candidates=80,
+                   frame_gate: FrameGate | None = None, force_full: bool = False):
     """Capture one privacy-approved window and combine OCR with UIA metadata.
 
-    The image remains in memory only. OCR text is returned to the CLI but should
-    not be persisted in task logs because it may contain sensitive user content.
+    Frame-change gating is opt-in and session-scoped. When enabled, unchanged
+    frames skip OCR/OpenCV work, but UIA is refreshed on every call. Callers
+    must reset the gate after input or any event requiring guaranteed re-analysis.
     """
+    if frame_gate is not None and not isinstance(frame_gate, FrameGate):
+        raise DesktopAutomationError("frame_gate must be a FrameGate instance.")
+    if type(force_full) is not bool:
+        raise DesktopAutomationError("force_full must be a boolean.")
     if stop_check:
         stop_check()
     frame, capture = capture_screen(
@@ -102,19 +109,43 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
     try:
         if stop_check:
             stop_check()
+        window = capture.get("window") or {}
+        process_id, hwnd = window.get("process_id"), window.get("hwnd")
+        if type(process_id) is not int or process_id <= 0 or type(hwnd) is not int or hwnd <= 0:
+            raise DesktopAutomationError("Captured frame has no stable process/window identity.")
+        if frame_gate is not None and force_full:
+            frame_gate.reset()
+
+        frame_change = None
+        if frame_gate is not None:
+            frame_change = frame_gate.feed(frame, scope=f"{process_id}:{hwnd}")
+
         origin = capture.get("frame_origin", (0, 0))
-        ocr = recognize_text(
-            frame, origin=origin, min_confidence=min_confidence,
-            max_regions=max_text_regions,
-        )
+        if frame_change is not None and frame_change.kind == "unchanged":
+            # Do not replay cached OCR strings: they may contain sensitive data.
+            # A fresh UIA tree is still requested below.
+            ocr = {
+                "texts": [], "text_count": 0,
+                "engine": "RapidOCR/ONNX Runtime CPU", "skipped": True,
+            }
+            visual = {
+                "candidates": [], "candidate_count": 0,
+                "engine": "OpenCV geometry heuristic",
+                "score_type": "heuristic_not_probability", "skipped": True,
+            }
+        else:
+            ocr = recognize_text(
+                frame, origin=origin, min_confidence=min_confidence,
+                max_regions=max_text_regions,
+            )
+            if stop_check:
+                stop_check()
+            visual = detect_visual_controls(
+                frame, origin=origin, max_candidates=max_visual_candidates
+            )
         if stop_check:
             stop_check()
-        visual = detect_visual_controls(
-            frame, origin=origin, max_candidates=max_visual_candidates
-        )
-        if stop_check:
-            stop_check()
-        observed_target = target or f"hwnd:{capture['window']['hwnd']}"
+        observed_target = target or f"hwnd:{hwnd}"
         ui = observe_active_window(
             safety_gate, target=observed_target, max_elements=max_ui_elements,
             stop_check=stop_check,
@@ -127,6 +158,7 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
                 "stored": False,
                 "cropped": True,
             },
+            "frame_change": frame_change.as_dict() if frame_change is not None else None,
             "ocr": ocr,
             "visual": visual,
             "ui": {
@@ -138,9 +170,15 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
                 "OCR detects visible text, not its meaning.",
                 "UIA coverage depends on what the target application exposes.",
                 "Visual regions use geometry heuristics; they are not semantic button/icon detections.",
+                "Frame gating is a compute optimization, not action evidence or authorization.",
                 "No autonomous planner is enabled.",
             ],
         }
+    except Exception:
+        # A failed downstream analysis must not make the next request skip it.
+        if frame_gate is not None:
+            frame_gate.reset()
+        raise
     finally:
         del frame
 

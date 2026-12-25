@@ -50,10 +50,7 @@ def test_local_proposer_outputs_only_observation_grounded_click():
     calls = []
     def generate(prompt, *, max_tokens):
         calls.append((prompt, max_tokens))
-        return json.dumps({
-            "action": "click_control", "target_label": "Save",
-            "control_type": "Button", "automation_id": "saveButton",
-        })
+        return json.dumps({"action": "click_control", "candidate_id": 1})
     proposal = LocalHybridStepProposer(generate, _gate())("Click Save", obs, ())
     assert proposal.action_type == "click_control"
     assert proposal.target_label == "Save"
@@ -71,19 +68,18 @@ def test_local_proposer_rejects_sensitive_edit_even_if_model_suggests_typing():
     obs = observation_from_uia_snapshot(snap)
     proposer = LocalHybridStepProposer(
         lambda prompt, **kwargs: json.dumps({
-            "action": "type_text", "target_label": "Password",
-            "control_type": "Edit", "automation_id": "pwd", "text": "secret",
+            "action": "type_text", "candidate_id": 1, "text": "secret",
         }),
         _gate(),
     )
-    with pytest.raises(WindowsHostError, match="sensitive"):
+    with pytest.raises(WindowsHostError, match="candidate_id"):
         proposer("Enter a value", obs, ())
 
 
 def test_local_proposer_rejects_extra_fields_and_duplicate_json_keys():
     obs = observation_from_uia_snapshot(_snapshot())
     bad_outputs = [
-        '{"action":"click_control","target_label":"Save","control_type":"Button","automation_id":"saveButton","shell":"whoami"}',
+        '{"action":"click_control","candidate_id":1,"shell":"whoami"}',
         '{"action":"complete","action":"click_control"}',
     ]
     for output in bad_outputs:
@@ -101,8 +97,7 @@ def test_local_proposer_allows_only_literal_text_from_user_objective():
     }]
     obs = observation_from_uia_snapshot(snap)
     proposal_json = json.dumps({
-        "action": "type_text", "target_label": "Search",
-        "control_type": "Edit", "automation_id": "searchBox", "text": "hello",
+        "action": "type_text", "candidate_id": 1, "text": "hello",
     })
     proposer = LocalHybridStepProposer(lambda prompt, **kwargs: proposal_json, _gate())
     proposal = proposer("Type hello into the Search field", obs, ())
@@ -178,3 +173,41 @@ def test_visible_stop_control_cancels_task(monkeypatch):
     fake_root.button.invoke()
     assert controller.state == TaskState.CANCELLED
     stop.stop()
+
+
+
+def test_candidate_ids_skip_duplicate_labels_and_are_observation_local():
+    snap = _snapshot()
+    snap["elements"] = [
+        {"name": "Save", "control_type": "Button", "automation_id": "saveA",
+         "visible": True, "enabled": True, "sensitive": False},
+        {"name": "Save", "control_type": "Button", "automation_id": "saveB",
+         "visible": True, "enabled": True, "sensitive": False},
+        {"name": "Cancel", "control_type": "Button", "automation_id": "cancel",
+         "visible": True, "enabled": True, "sensitive": False},
+    ]
+    obs = observation_from_uia_snapshot(snap)
+    prompts = []
+
+    def generate(prompt, **kwargs):
+        prompts.append(prompt)
+        return json.dumps({"action": "click_control", "candidate_id": 1})
+
+    proposal = LocalHybridStepProposer(generate, _gate())("Click Cancel", obs, ())
+    assert proposal.target_label == "Cancel"
+    assert '"candidate_id":1' in prompts[0]
+    assert '"label":"Save"' not in prompts[0]
+    assert '"label":"Cancel"' in prompts[0]
+
+
+def test_candidate_id_rejects_boolean_and_out_of_scope_ids():
+    obs = observation_from_uia_snapshot(_snapshot())
+    for candidate_id in (True, 99):
+        proposer = LocalHybridStepProposer(
+            lambda prompt, **kwargs: json.dumps({
+                "action": "click_control", "candidate_id": candidate_id,
+            }),
+            _gate(),
+        )
+        with pytest.raises(WindowsHostError, match="candidate_id"):
+            proposer("Click Save", obs, ())
