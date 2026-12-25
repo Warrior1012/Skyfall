@@ -2,7 +2,9 @@
 
 References may be carried through an in-memory proposal, but the values are
 never serialized into proposal params, SQLite state, logs, or approval receipts.
-This is an ephemeral safety boundary, not an encrypted durable secret store.
+The vault stores mutable UTF-8 buffers and overwrites those buffers on consume,
+expiry, discard and clear. Python strings/copies returned to a trusted sink cannot
+be reliably zeroized; this is best-effort process-memory hygiene, not encryption.
 """
 from __future__ import annotations
 
@@ -39,22 +41,29 @@ class SessionVault:
         self.ttl_seconds = ttl_seconds
         self._now = now or time.monotonic
         self._lock = threading.RLock()
-        self._values: dict[str, tuple[str, float]] = {}
+        self._values: dict[str, tuple[bytearray, float]] = {}
+
+    @staticmethod
+    def _wipe(buffer: bytearray) -> None:
+        """Best-effort overwrite of the mutable buffer owned by this vault."""
+        if isinstance(buffer, bytearray):
+            buffer[:] = b"\\x00" * len(buffer)
 
     def put(self, value: str) -> SecretParamRef:
         if not isinstance(value, str) or not value or len(value) > 2000:
             raise SecretVaultError("Secret parameter must contain 1–2000 characters.")
-        if any(ord(char) < 32 and char not in "\n\t" for char in value):
+        if any(ord(char) < 32 and char not in "\\n\\t" for char in value):
             raise SecretVaultError("Secret parameter contains unsupported control characters.")
         token = "sv1:" + uuid4().hex
         expires_at = self._now() + self.ttl_seconds
+        buffer = bytearray(value.encode("utf-8"))
         with self._lock:
             self._purge_expired_locked()
-            self._values[token] = (value, expires_at)
+            self._values[token] = (buffer, expires_at)
         return SecretParamRef(token)
 
     def peek(self, reference: SecretParamRef | str) -> str:
-        """Read for a trusted, transient approval preview without consuming the value."""
+        """Return a transient copy for a trusted approval preview; do not persist it."""
         token = reference.token if isinstance(reference, SecretParamRef) else reference
         if not isinstance(token, str) or not token.startswith("sv1:") or len(token) > 64:
             raise SecretVaultError("Secret parameter reference is invalid.")
@@ -62,14 +71,15 @@ class SessionVault:
             item = self._values.get(token)
             if item is None:
                 raise SecretVaultError("Secret parameter is missing or expired.")
-            value, expires_at = item
+            buffer, expires_at = item
             if self._now() >= expires_at:
                 self._values.pop(token, None)
+                self._wipe(buffer)
                 raise SecretVaultError("Secret parameter has expired.")
-            return value
+            return bytes(buffer).decode("utf-8")
 
     def take(self, reference: SecretParamRef | str) -> str:
-        """Remove a value and return it exactly once; references cannot be replayed."""
+        """Consume once, wiping the vault-owned byte buffer before returning a sink copy."""
         token = reference.token if isinstance(reference, SecretParamRef) else reference
         if not isinstance(token, str) or not token.startswith("sv1:") or len(token) > 64:
             raise SecretVaultError("Secret parameter reference is invalid.")
@@ -77,28 +87,38 @@ class SessionVault:
             item = self._values.pop(token, None)
             if item is None:
                 raise SecretVaultError("Secret parameter is missing, expired, or already consumed.")
-            value, expires_at = item
+            buffer, expires_at = item
             if self._now() >= expires_at:
+                self._wipe(buffer)
                 raise SecretVaultError("Secret parameter has expired.")
-            return value
+            raw = bytes(buffer)
+            self._wipe(buffer)
+        return raw.decode("utf-8")
 
     def discard(self, reference: SecretParamRef | str) -> bool:
         token = reference.token if isinstance(reference, SecretParamRef) else reference
         if not isinstance(token, str):
             return False
         with self._lock:
-            return self._values.pop(token, None) is not None
+            item = self._values.pop(token, None)
+            if item is None:
+                return False
+            self._wipe(item[0])
+            return True
 
     def clear(self) -> None:
-        """Drop all held references during task shutdown or cancellation."""
+        """Overwrite all vault-owned buffers during task shutdown or cancellation."""
         with self._lock:
+            for buffer, _expires_at in self._values.values():
+                self._wipe(buffer)
             self._values.clear()
 
     def _purge_expired_locked(self) -> None:
         now = self._now()
-        expired = [token for token, (_, expires_at) in self._values.items() if now >= expires_at]
+        expired = [token for token, (_buffer, expires_at) in self._values.items() if now >= expires_at]
         for token in expired:
-            self._values.pop(token, None)
+            buffer, _expires_at = self._values.pop(token)
+            self._wipe(buffer)
 
     def __len__(self) -> int:
         with self._lock:
