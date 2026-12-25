@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Callable, Mapping
 
 from ..action_contract import ActionProposal, DesktopObservation
+from ..secret_vault import contains_credential_material
 from .contracts import RealtimeToolCall
 
 
@@ -78,6 +79,8 @@ class RealtimePolicyBridge:
             raise RealtimePolicyBridgeError("Provider tool call is not a validated typed request.")
         if tool_call.name not in self.allowed_tool_names:
             raise RealtimePolicyBridgeError("Provider requested a tool outside the desktop allowlist.")
+        if contains_credential_material(tool_call.arguments):
+            raise RealtimePolicyBridgeError("Credential-like tool arguments were blocked by the M21 tripwire.")
         if tool_call.call_id in self._seen_call_ids:
             raise RealtimePolicyBridgeError("Provider tool-call replay was rejected.")
         if len(self._seen_call_ids) >= self.max_tool_calls:
