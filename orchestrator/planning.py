@@ -119,6 +119,22 @@ def _workspace_relative_path(value: str) -> bool:
 def _type_matches(value: Any, expected: ValueType) -> bool:
     if expected in {ValueType.STRING, ValueType.ARTIFACT}:
         return isinstance(value, str)
+    if expected == ValueType.ARTIFACT_REF:
+        return (
+            isinstance(value, dict)
+            and set(value) == {
+                "task_id", "relative_path", "sha256",
+                "size_bytes", "media_type", "sensitive",
+            }
+            and isinstance(value.get("task_id"), str)
+            and isinstance(value.get("relative_path"), str)
+            and isinstance(value.get("sha256"), str)
+            and len(value["sha256"]) == 64
+            and type(value.get("size_bytes")) is int
+            and value["size_bytes"] >= 0
+            and isinstance(value.get("media_type"), str)
+            and type(value.get("sensitive")) is bool
+        )
     if expected == ValueType.PATH:
         return isinstance(value, str) and _workspace_relative_path(value)
     if expected == ValueType.INTEGER:

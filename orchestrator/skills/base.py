@@ -56,9 +56,23 @@ class ExecutionContext:
     secret_inputs: Mapping[str, SecretParamRef] = field(default_factory=dict, repr=False)
     secret_sink: str | None = field(default=None, repr=False)
     secret_capability: SecretSinkCapability | None = field(default=None, repr=False)
+    task_scope: object | None = field(default=None, repr=False)
+    scoped_observation: object | None = field(default=None, repr=False)
+    window_identity: object | None = field(default=None, repr=False)
 
     def check_cancelled(self) -> None:
         self.cancellation.check()
+        if self.task_scope is not None:
+            self.task_scope.check_cancelled(self.cancellation)
+
+    def read_artifact_reference(self, reference, *, max_bytes: int | None = None) -> bytes:
+        """Read a typed task artifact through the active TaskScope boundary."""
+        if self.task_scope is None:
+            raise SkillBindingError("Task-scoped artifact access is unavailable in this execution.")
+        try:
+            return self.task_scope.read_artifact_reference(reference, max_bytes=max_bytes)
+        except Exception:
+            raise SkillBindingError("Task artifact reference is invalid, stale or out of scope.") from None
 
     def read_sensitive_param(self, name: str) -> Any:
         """Read one declared sensitive input through this skill's scoped capability.

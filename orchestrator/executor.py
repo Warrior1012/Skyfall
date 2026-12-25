@@ -22,6 +22,7 @@ from .state import StateError, StateStore
 from .workspace import Workspace, WorkspaceError
 from .gpu import GpuError, GpuLeaseManager
 from .secret_vault import SecretParamRef, SessionVault
+from .cross_app import ArtifactReference, CrossAppError, TaskScope, UnknownDesktopOutcome, validate_cross_app_plan
 
 
 class ExecutionError(RuntimeError):
@@ -41,6 +42,8 @@ ApprovalHandler = Callable[[object], str | bool | None]
 
 
 def _to_plain(value: Any) -> Any:
+    if isinstance(value, ArtifactReference):
+        return value.to_dict()
     if isinstance(value, ParamRef):
         raise ExecutionError("Unresolved ParamRef reached the skill boundary.")
     if isinstance(value, Mapping):
@@ -88,12 +91,16 @@ class Executor:
         self.gpu_manager = gpu_manager
         self._session_outputs: dict[str, dict[str, dict[str, Any]]] = {}
         self._plan_vaults: dict[str, SessionVault] = {}
+        self._task_scopes: dict[str, TaskScope] = {}
 
     def clear_plan_secrets(self, plan_id: str) -> None:
         """Wipe all vault-owned buffers and in-memory output handles for one plan."""
         vault = self._plan_vaults.pop(plan_id, None)
         if vault is not None:
             vault.clear()
+        scope = self._task_scopes.pop(plan_id, None)
+        if scope is not None:
+            scope.close(clear_secrets=True)
         self._session_outputs.pop(plan_id, None)
 
     def clear_all_secrets(self) -> None:
@@ -138,6 +145,13 @@ class Executor:
                 workspace.describe(value)
                 return True
             except WorkspaceError:
+                return False
+        if expected == ValueType.ARTIFACT_REF:
+            try:
+                reference = ArtifactReference.from_value(value)
+                reference.validate_workspace(workspace)
+                return True
+            except CrossAppError:
                 return False
         if expected == ValueType.PATH:
             if not isinstance(value, str):
@@ -225,6 +239,10 @@ class Executor:
             output_spec = expected[name]
             if not self._validate_value(plain, output_spec.value_type, workspace):
                 raise ExecutionError(f"Output {node_id}.{name} failed its declared type check.")
+            if output_spec.value_type == ValueType.ARTIFACT_REF:
+                reference = ArtifactReference.from_value(plain)
+                if reference.sensitive and not output_spec.sensitive:
+                    raise ExecutionError("Sensitive artifact references must be declared sensitive in SkillSpec.")
             outputs[name] = plain
         if not _json_safe(outputs):
             raise ExecutionError("Skill outputs are not finite JSON-safe values.")
@@ -336,11 +354,24 @@ class Executor:
         approval_handler: ApprovalHandler | None = None,
         cancellation: CancellationToken | None = None,
         resume: bool = False,
+        task_scope: TaskScope | None = None,
     ) -> ExecutionResult:
         if not isinstance(validated_plan, ValidatedPlan):
             raise ExecutionError("Executor accepts only a ValidatedPlan.")
         if not isinstance(workspace, Workspace):
             raise ExecutionError("A task-scoped Workspace is required.")
+        if task_scope is not None:
+            if (
+                not isinstance(task_scope, TaskScope)
+                or task_scope.task_id != plan_id
+                or task_scope.workspace is not workspace
+            ):
+                raise ExecutionError("TaskScope does not own this exact plan and Workspace.")
+            try:
+                validate_cross_app_plan(validated_plan, self.registry, task_scope)
+                task_scope.bind_plan(validated_plan.digest, self.registry.digest)
+            except CrossAppError:
+                raise ExecutionError("Cross-application plan validation failed closed.") from None
         if validated_plan.registry_digest != self.registry.digest:
             raise ExecutionError("Plan registry digest is stale; revalidate before execution.")
         stored = self.state_store.get_plan(plan_id)
@@ -349,6 +380,17 @@ class Executor:
         if stored["plan_digest"] != validated_plan.digest or stored["registry_digest"] != self.registry.digest:
             raise ExecutionError("Persisted plan or registry digest mismatch.")
         status = stored["status"]
+        if task_scope is not None and resume:
+            try:
+                task_scope.load_checkpoint(
+                    plan_digest=validated_plan.digest,
+                    registry_digest=self.registry.digest,
+                    node_rows=self.state_store.list_nodes(plan_id),
+                )
+            except UnknownDesktopOutcome:
+                return ExecutionResult(plan_id, "interrupted", (), error_code="E_EXEC_OUTCOME_UNKNOWN")
+            except CrossAppError:
+                raise ExecutionError("Cross-application checkpoint reconciliation failed.") from None
         if status == "paused":
             if not resume:
                 return ExecutionResult(plan_id, "paused", ())
@@ -357,7 +399,15 @@ class Executor:
             raise ExecutionError(f"Plan in state {status!r} cannot be started by this executor.")
         token = cancellation or CancellationToken()
         outputs_by_node = self._session_outputs.setdefault(plan_id, {})
-        plan_vault = self._plan_vaults.setdefault(plan_id, SessionVault())
+        if task_scope is not None:
+            existing_vault = self._plan_vaults.get(plan_id)
+            if existing_vault is not None and existing_vault is not task_scope.secret_vault:
+                raise ExecutionError("TaskScope SessionVault does not match the active plan vault.")
+            plan_vault = task_scope.secret_vault
+            self._plan_vaults[plan_id] = plan_vault
+            self._task_scopes[plan_id] = task_scope
+        else:
+            plan_vault = self._plan_vaults.setdefault(plan_id, SessionVault())
         nodes_by_id = {item.node_id: item for item in validated_plan.ordered_nodes}
         completed: list[str] = []
         try:
@@ -442,15 +492,24 @@ class Executor:
             else:
                 receipt = self.policy_gate.automatic_receipt(decision)
 
+            scoped_observation = None
             try:
+                if task_scope is not None:
+                    scoped_observation = task_scope.prepare_node(
+                        node.node_id, external_cancellation=token,
+                    )
                 token.check()
             except (ExecutionCancelled, KeyboardInterrupt):
                 token.cancel()
+                if task_scope is not None:
+                    task_scope.cancel("executor_cancellation")
                 state = current_row["state"]
                 if state in {"pending", "awaiting_approval"}:
                     self.state_store.transition_node(plan_id, node.node_id, "cancelled", error_code="E_EXEC_CANCELLED")
                 self.state_store.set_plan_status(plan_id, "cancelled", event_code="TASK_CANCELLED_BEFORE_SKILL")
                 return ExecutionResult(plan_id, "cancelled", tuple(completed), node.node_id, "E_EXEC_CANCELLED")
+            except Exception:
+                return self._pause(plan_id, completed, node.node_id, "E_EXEC_SCOPE")
 
             gpu_lease = None
             if spec.requires_gpu:
@@ -481,11 +540,21 @@ class Executor:
                     secret_inputs=MappingProxyType(dict(secret_inputs)),
                     secret_sink=secret_sink,
                     secret_capability=secret_capability,
+                    task_scope=task_scope,
+                    scoped_observation=scoped_observation,
+                    window_identity=scoped_observation.window if scoped_observation is not None else None,
                 )
+                if task_scope is not None:
+                    for reference in secret_inputs.values():
+                        task_scope.track_secret_reference(
+                            f"secret_{len(task_scope.secret_references)}", reference,
+                        )
                 immutable_params = MappingProxyType(dict(skill_params))
                 self.state_store.transition_node(plan_id, node.node_id, "running")
                 raw_outputs = binding.execute(context, immutable_params)
                 token.check()
+                if task_scope is not None:
+                    task_scope.validate_after_node(node.node_id)
                 outputs = self._validate_outputs(node.node_id, spec, raw_outputs, workspace)
                 if binding.verify is not None:
                     verified = binding.verify(context, immutable_params, MappingProxyType(outputs))
@@ -498,6 +567,17 @@ class Executor:
                 for output_spec in spec.outputs:
                     if output_spec.value_type == ValueType.ARTIFACT:
                         artifact = workspace.describe(outputs[output_spec.name])
+                        self.state_store.add_artifact(
+                            plan_id,
+                            relative_path=artifact.relative_path,
+                            sha256=artifact.sha256,
+                            size_bytes=artifact.size_bytes,
+                            node_id=node.node_id,
+                        )
+                    elif output_spec.value_type == ValueType.ARTIFACT_REF:
+                        reference = ArtifactReference.from_value(outputs[output_spec.name])
+                        reference.validate_workspace(workspace)
+                        artifact = workspace.describe(reference.relative_path)
                         self.state_store.add_artifact(
                             plan_id,
                             relative_path=artifact.relative_path,
@@ -526,6 +606,17 @@ class Executor:
                         value = plan_vault.put_payload(self._encode_secret_payload(value))
                     internal_outputs[output_spec.name] = value
                 outputs_by_node[node.node_id] = internal_outputs
+                if task_scope is not None:
+                    for output_name, output_value in internal_outputs.items():
+                        if isinstance(output_value, SecretParamRef):
+                            task_scope.track_secret_reference(
+                                f"secret_{len(task_scope.secret_references)}", output_value,
+                            )
+                    task_scope.write_checkpoint(
+                        plan_digest=validated_plan.digest,
+                        registry_digest=self.registry.digest,
+                        node_rows=self.state_store.list_nodes(plan_id),
+                    )
                 completed.append(node.node_id)
             except (ExecutionCancelled, KeyboardInterrupt):
                 token.cancel()
@@ -541,6 +632,12 @@ class Executor:
                     plan_id, node.node_id, target_state, error_code="E_EXEC_CANCELLED",
                 )
                 self.state_store.set_plan_status(plan_id, plan_state, event_code="SKILL_CANCELLED")
+                if task_scope is not None:
+                    task_scope.write_checkpoint(
+                        plan_digest=validated_plan.digest,
+                        registry_digest=self.registry.digest,
+                        node_rows=self.state_store.list_nodes(plan_id),
+                    )
                 return ExecutionResult(plan_id, plan_state, tuple(completed), node.node_id, "E_EXEC_CANCELLED")
             except Exception as exc:
                 if gpu_lease is not None:
@@ -556,11 +653,87 @@ class Executor:
                     error_code="E_EXEC_SKILL_FAILED",
                 )
                 self.state_store.set_plan_status(plan_id, plan_state, event_code="SKILL_FAILED")
+                if task_scope is not None:
+                    task_scope.write_checkpoint(
+                        plan_digest=validated_plan.digest,
+                        registry_digest=self.registry.digest,
+                        node_rows=self.state_store.list_nodes(plan_id),
+                    )
                 return ExecutionResult(plan_id, plan_state, tuple(completed), node.node_id, "E_EXEC_SKILL_FAILED")
 
         self.state_store.set_plan_status(plan_id, "completed")
+        if task_scope is not None:
+            task_scope.write_checkpoint(
+                plan_digest=validated_plan.digest,
+                registry_digest=self.registry.digest,
+                node_rows=self.state_store.list_nodes(plan_id),
+            )
         return ExecutionResult(plan_id, "completed", tuple(completed))
 
+
+    def prepare_interrupted_resume(
+        self,
+        validated_plan: ValidatedPlan,
+        *,
+        plan_id: str,
+        workspace: Workspace,
+        task_scope: TaskScope,
+        human_confirmed: bool,
+    ) -> tuple[str, ...]:
+        """Prepare an interrupted task for explicit user-confirmed safe resume.
+
+        StateStore requeues only interrupted, idempotent local-safe nodes. Any
+        unknown desktop outcome, changed plan/registry, invalid checkpoint or
+        changed workspace artifact blocks resume. This method never executes.
+        """
+        if human_confirmed is not True:
+            raise ExecutionError("Interrupted-plan resume requires explicit human confirmation.")
+        if (
+            not isinstance(validated_plan, ValidatedPlan)
+            or not isinstance(workspace, Workspace)
+            or not isinstance(task_scope, TaskScope)
+            or task_scope.task_id != plan_id
+            or task_scope.workspace is not workspace
+        ):
+            raise ExecutionError("Resume requires the exact validated plan, Workspace and TaskScope.")
+        stored = self.state_store.get_plan(plan_id)
+        if (
+            stored is None
+            or stored.get("status") != "interrupted"
+            or stored.get("plan_digest") != validated_plan.digest
+            or stored.get("registry_digest") != self.registry.digest
+            or validated_plan.registry_digest != self.registry.digest
+        ):
+            raise ExecutionError("Only the exact interrupted plan and registry may be resumed.")
+        try:
+            task_scope.bind_plan(validated_plan.digest, self.registry.digest)
+            task_scope.load_checkpoint(
+                plan_digest=validated_plan.digest,
+                registry_digest=self.registry.digest,
+                node_rows=self.state_store.list_nodes(plan_id),
+            )
+            validate_cross_app_plan(validated_plan, self.registry, task_scope)
+            expected_nodes = {
+                node.node_id: (
+                    node.skill_name,
+                    self.registry.get(node.skill_name).version,
+                    tuple(node.depends_on),
+                    self.registry.get(node.skill_name).idempotent,
+                    self.registry.get(node.skill_name).side_effect.value,
+                )
+                for node in validated_plan.ordered_nodes
+            }
+            requeued = self.state_store.prepare_interrupted_plan_resume(
+                plan_id,
+                expected_plan_digest=validated_plan.digest,
+                expected_registry_digest=self.registry.digest,
+                expected_nodes=expected_nodes,
+            )
+        except UnknownDesktopOutcome:
+            raise ExecutionError("An uncertain desktop outcome must be reconciled before resume.") from None
+        except (CrossAppError, StateError):
+            raise ExecutionError("Cross-application resume reconciliation failed closed.") from None
+        return requeued
 
     def run(
         self,
@@ -571,6 +744,7 @@ class Executor:
         approval_handler: ApprovalHandler | None = None,
         cancellation: CancellationToken | None = None,
         resume: bool = False,
+        task_scope: TaskScope | None = None,
     ) -> ExecutionResult:
         """Run a plan and wipe its ephemeral secrets on every non-paused exit."""
         try:
@@ -581,6 +755,7 @@ class Executor:
                 approval_handler=approval_handler,
                 cancellation=cancellation,
                 resume=resume,
+                task_scope=task_scope,
             )
         except Exception:
             self.clear_plan_secrets(plan_id)
