@@ -173,7 +173,7 @@ class PostActionObservation:
                 fingerprint=observation.fingerprint,
                 observed_monotonic=observation.observed_monotonic,
                 ttl_seconds=observation.ttl_seconds,
-                tree_complete=observation.tree_complete,
+                tree_complete=getattr(observation, "tree_complete", False),
             )
         except (AttributeError, TypeError, ValueError) as exc:
             raise PostconditionError("A valid DesktopObservation is required.") from exc
