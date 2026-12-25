@@ -24,11 +24,16 @@ class StopWatcher:
     """Listens for a spoken 'stop' / 'ruko' while an action runs and triggers the stop signal."""
 
     def __init__(self, stop_controller, speaker=None, *, listen=listen_detailed,
-                 min_confidence: float = 0.30, model_name: str | None = None):
+                 min_confidence: float = 0.30, model_name: str | None = None,
+                 force_cpu: bool = True, fail_closed: bool = False):
         self.stop_controller = stop_controller
         self.speaker = speaker
         self.listen = listen
         self.min_confidence = min_confidence
+        if type(force_cpu) is not bool or type(fail_closed) is not bool:
+            raise ValueError("force_cpu and fail_closed must be booleans.")
+        self.force_cpu = force_cpu
+        self.fail_closed = fail_closed
         self.model_name = model_name
         self.fired = False
         self.error = None
@@ -107,6 +112,7 @@ class StopWatcher:
             try:
                 transcript = self.listen(
                     stop_check=self._check, max_seconds=4.0, silence_seconds=0.5,
+                    force_cpu=self.force_cpu,
                     **({"model_name": self.model_name} if self.model_name else {}),
                 )
                 failures = 0
@@ -118,11 +124,19 @@ class StopWatcher:
                 # "No speech detected" is normal while waiting; real mic failures repeat.
                 failures = failures + 1 if "No speech" not in str(exc) else 0
                 if failures >= 5:
-                    self.error = str(exc)
+                    self.error = "Microphone watcher stopped after repeated capture failures."
+                    if self.fail_closed:
+                        self.stop_controller.request_stop()
+                        if self.speaker is not None:
+                            self.speaker.stop()
                     return
                 continue
-            except Exception as exc:  # never let the watcher crash the agent
-                self.error = f"{type(exc).__name__}: {exc}"
+            except Exception as exc:  # never echo raw device/transcript details into diagnostics
+                self.error = f"{type(exc).__name__}: microphone watcher failed."
+                if self.fail_closed:
+                    self.stop_controller.request_stop()
+                    if self.speaker is not None:
+                        self.speaker.stop()
                 return
             finally:
                 with self._state_lock:
@@ -139,18 +153,24 @@ class VoiceSession:
     """Wake-word command loop. next_instruction() returns a router-ready command or None to exit."""
 
     def __init__(self, speaker, *, listen=listen_detailed, wake_word: str = WAKE_WORD,
-                 min_confidence: float = 0.40, say=print):
+                 min_confidence: float = 0.40, say=print, force_cpu: bool = True):
         self.speaker = speaker
         self.listen = listen
         self.wake_word = wake_word
         self.min_confidence = float(min_confidence)
         self.say = say
+        if type(force_cpu) is not bool:
+            raise ValueError("force_cpu must be a boolean.")
+        self.force_cpu = force_cpu
         self._awaiting_command = False
 
     def next_instruction(self, stop_check=None):
         while True:
             try:
-                transcript = self.listen(stop_check=stop_check, max_seconds=12.0, silence_seconds=0.9)
+                transcript = self.listen(
+                    stop_check=stop_check, max_seconds=12.0, silence_seconds=0.9,
+                    force_cpu=self.force_cpu,
+                )
             except VoiceInputError:
                 continue                      # silence / no speech: keep waiting
             if transcript.confidence < self.min_confidence:
@@ -186,14 +206,17 @@ def preflight():
         )
 
 
-def start_voice_runtime(stop_controller, *, speaker=None, listen=listen_detailed, say=print):
-    """Create (session, interaction, watcher_factory) for the agent."""
+def start_voice_runtime(stop_controller, *, speaker=None, listen=listen_detailed, say=print,
+                        force_cpu: bool = True):
+    """Create (session, interaction, watcher_factory) for the legacy V3 command loop."""
     speaker = speaker or Speaker()
-    session = VoiceSession(speaker, listen=listen, say=say)
+    session = VoiceSession(speaker, listen=listen, say=say, force_cpu=force_cpu)
     interaction = VoiceInteraction(speaker, listen=listen, say=say)
 
     def make_watcher():
-        watcher = StopWatcher(stop_controller, speaker, listen=listen)
+        watcher = StopWatcher(
+            stop_controller, speaker, listen=listen, force_cpu=force_cpu,
+        )
         interaction.watcher = watcher
         return watcher
 
