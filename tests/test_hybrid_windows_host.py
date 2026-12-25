@@ -32,6 +32,7 @@ def _snapshot(*, sensitive=False):
             "visible": True, "enabled": True, "sensitive": sensitive,
         }],
         "uia_fingerprint": hashlib.sha256(b"v4-uia-tree").hexdigest(),
+        "tree_complete": True,
         "source": "uia",
     }
 
@@ -42,6 +43,7 @@ def test_uia_snapshot_maps_hashes_and_host_fingerprint_without_raw_title():
     assert obs.window.process_name == "notepad.exe"
     assert obs.window.title_sha256 == _snapshot()["window"]["title_sha256"]
     assert obs.host_fingerprint == _snapshot()["uia_fingerprint"]
+    assert obs.tree_complete is True
     assert not hasattr(obs.window, "title")
 
 
@@ -630,16 +632,22 @@ def test_windows_host_exposes_only_typed_action_local_evidence(monkeypatch):
     )
     post_observation = observation("post-action", label="Saved")
 
+    from orchestrator.postconditions import PostconditionKind, UIAControlEvidence
     click_proposal = SimpleNamespace(
         proposal_id="proposal-click", action_type="click_control",
+        target_label="Save",
+        params={"control_type": "Button", "automation_id": "saveButton"},
         fingerprint="0" * 64, digest=lambda: "a" * 64,
     )
     click_spec = parts["postcondition_spec_resolver"](click_proposal)
+    assert click_spec.kind == PostconditionKind.CONTROL_INACTIVE
     click_evidence = parts["postcondition_evidence_provider"](
         click_proposal, click_spec, post_observation, {"action_type": "click_control"},
     )
-    assert click_evidence[0].matched is True
-    assert click_evidence[0].adapter_id == "windows_host.uia_tree_change.v1"
+    assert len(click_evidence) == 1 and isinstance(click_evidence[0], UIAControlEvidence)
+    assert click_evidence[0].present is False
+    assert click_evidence[0].tree_complete is True
+    assert click_evidence[0].adapter_id == "windows_host.uia_inactive.v1"
 
     text_proposal = SimpleNamespace(
         proposal_id="proposal-text", action_type="type_text",
@@ -661,9 +669,10 @@ def test_windows_host_exposes_only_typed_action_local_evidence(monkeypatch):
     assert not ({"text", "value", "expected_value", "actual_value"} & set(text_evidence[0].__dict__))
 
     trusted = parts["postcondition_policy"].trusted_readback_adapters
-    assert trusted == frozenset({
-        "windows_host.uia_tree_change.v1",
-        "windows_host.edit_readback.v1",
+    assert trusted == frozenset({"windows_host.edit_readback.v1"})
+    assert parts["postcondition_policy"].trusted_uia_adapters == frozenset({
+        "windows_host.uia_selection.v1",
+        "windows_host.uia_inactive.v1",
     })
 
 
@@ -681,6 +690,86 @@ def test_local_proposer_binds_checkable_control_pre_action_state():
     proposal = proposer("Click Remember", obs, ())
     assert proposal.action_type == "click_control"
     assert proposal.params["selected_before"] is False
+
+
+def test_ordinary_click_requires_exact_target_inactive_state_and_complete_absence(monkeypatch):
+    import orchestrator.windows_host as windows_host
+    from types import SimpleNamespace
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.postconditions import (
+        ActionBinding, PostActionObservation, PostconditionKind,
+        PostconditionStatus, evaluate_postcondition,
+    )
+    from tests.hybrid_helpers import observation
+
+    snapshot = _snapshot()
+    snapshot["elements"] = [{
+        "name": "Submit", "control_type": "Button", "automation_id": "submit",
+        "visible": True, "enabled": True, "sensitive": False,
+    }]
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(
+        "desktop_automation.observe_active_window_for_hybrid",
+        lambda *args, **kwargs: snapshot,
+    )
+    monkeypatch.setattr(windows_host, "build_v4_hybrid_runtime", lambda session, **kwargs: kwargs)
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(privacy_mode="PRIVATE", ollama_vision_model=""),
+        planner=SimpleNamespace(generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}'),
+    )
+    parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Submit the form", mode=ExecutionMode.DRY_RUN,
+    )
+    proposal = SimpleNamespace(
+        proposal_id="submit-proposal",
+        action_type="click_control",
+        target_label="Submit",
+        params={"control_type": "Button", "automation_id": "submit"},
+        fingerprint="0" * 64,
+        digest=lambda: "b" * 64,
+    )
+    spec = parts["postcondition_spec_resolver"](proposal)
+    assert spec.kind == PostconditionKind.CONTROL_INACTIVE
+    action = ActionBinding(
+        proposal_id=proposal.proposal_id, proposal_digest=proposal.digest(),
+        window_id="123:456", pre_observation_id="before",
+        pre_fingerprint="0" * 64, dispatched_monotonic=10.0,
+    )
+
+    absent_but_truncated = observation("post-truncated")
+    absent_but_truncated = type(absent_but_truncated)(
+        absent_but_truncated.observation_id, absent_but_truncated.source,
+        absent_but_truncated.window, (), 10.2, 3.0, tree_complete=False,
+    )
+    evidence = parts["postcondition_evidence_provider"](proposal, spec, absent_but_truncated, {})
+    unknown = evaluate_postcondition(
+        spec, action, PostActionObservation.from_desktop_observation(absent_but_truncated),
+        evidence, policy=parts["postcondition_policy"], now_monotonic=10.3,
+    )
+    assert unknown.status == PostconditionStatus.UNKNOWN
+
+    still_active = observation("post-active", label="Submit")
+    evidence = parts["postcondition_evidence_provider"](proposal, spec, still_active, {})
+    failed = evaluate_postcondition(
+        spec, action, PostActionObservation.from_desktop_observation(still_active),
+        evidence, policy=parts["postcondition_policy"], now_monotonic=10.3,
+    )
+    assert failed.status == PostconditionStatus.FAILED
+
+    disabled = observation("post-disabled", label="Submit")
+    from orchestrator.action_contract import DesktopObservation, ObservedElement
+    disabled = DesktopObservation(
+        disabled.observation_id, disabled.source, disabled.window,
+        (ObservedElement("Submit", "Button", "submit", True, False),),
+        10.2, 3.0, tree_complete=True,
+    )
+    evidence = parts["postcondition_evidence_provider"](proposal, spec, disabled, {})
+    verified = evaluate_postcondition(
+        spec, action, PostActionObservation.from_desktop_observation(disabled),
+        evidence, policy=parts["postcondition_policy"], now_monotonic=10.3,
+    )
+    assert verified.status == PostconditionStatus.VERIFIED
 
 
 def test_checkable_click_uses_fresh_exact_uia_selection_evidence(monkeypatch):
