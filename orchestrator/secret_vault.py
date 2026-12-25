@@ -60,12 +60,12 @@ class SessionVault:
     def _wipe(buffer: bytearray) -> None:
         """Best-effort overwrite of the mutable buffer owned by this vault."""
         if isinstance(buffer, bytearray):
-            buffer[:] = b"\\x00" * len(buffer)
+            buffer[:] = b"\x00" * len(buffer)
 
     def put(self, value: str) -> SecretParamRef:
         if not isinstance(value, str) or not value or len(value) > 2000:
             raise SecretVaultError("Secret parameter must contain 1–2000 characters.")
-        if any(ord(char) < 32 and char not in "\\n\\t" for char in value):
+        if any(ord(char) < 32 and char not in "\n\t" for char in value):
             raise SecretVaultError("Secret parameter contains unsupported control characters.")
         token = "sv1:" + uuid4().hex
         expires_at = self._now() + self.ttl_seconds
