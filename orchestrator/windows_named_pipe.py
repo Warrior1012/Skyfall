@@ -447,7 +447,7 @@ class WindowsNamedPipeServer:
                 thread.join(timeout_seconds)
         for thread in workers:
             if thread is not current:
-                thread.join(min(timeout_seconds, 0.1))
+                thread.join(timeout_seconds)
         with self._state_lock:
             self._listener_threads.clear()
 

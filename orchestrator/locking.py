@@ -23,8 +23,13 @@ class SingleInstanceLock:
     On Windows, lock_path is intentionally ignored: a real kernel mutex is
     derived from the current token SID and protected by a restrictive DACL.
     WAIT_ABANDONED is treated as successful acquisition, which lets the new
-    owner recover after the prior process crashed.
+    owner recover after the prior process crashed. A process-local registry
+    additionally prevents the Windows same-thread recursive mutex behavior
+    from allowing two Host objects in one process to own the same instance.
     """
+
+    _process_mutex_names: set[str] = set()
+    _process_mutex_lock = threading.RLock()
 
     def __init__(self, lock_path: str | os.PathLike | None = None, *, timeout: float = 0.0):
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout < 0:
@@ -37,6 +42,7 @@ class SingleInstanceLock:
         self._is_windows_mutex = os.name == "nt"
         self.path: Path | None = None
         self.mutex_name: str | None = None
+        self._process_mutex_reserved = False
         if self._is_windows_mutex:
             from .windows_security import current_user_sid
             sid = current_user_sid()
@@ -65,7 +71,20 @@ class SingleInstanceLock:
             WindowsSecurityError,
             build_restricted_security_attributes,
             free_security_descriptor,
+            current_user_sid,
         )
+
+        sid = current_user_sid()
+        mutex_name = rf"Global\Skyfall.CentralHost.{hashlib.sha256(sid.encode('ascii')).hexdigest()[:32]}"
+        self.mutex_name = mutex_name
+        with self._process_mutex_lock:
+            if mutex_name in self._process_mutex_names:
+                raise InstanceAlreadyRunning(
+                    "Another Skyfall Central Host object in this process owns the Windows user mutex."
+                )
+            self._process_mutex_names.add(mutex_name)
+            self._process_mutex_reserved = True
+
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel32.CreateMutexW.argtypes = (
             ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR,
@@ -78,33 +97,41 @@ class SingleInstanceLock:
         kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
         kernel32.CloseHandle.restype = wintypes.BOOL
 
-        from .windows_security import current_user_sid
-        sid = current_user_sid()
-        attributes, descriptor, _sddl = build_restricted_security_attributes(sid)
         handle = None
+        acquired = False
         try:
-            handle = kernel32.CreateMutexW(
-                ctypes.byref(attributes), False, self.mutex_name,
-            )
-        finally:
-            free_security_descriptor(descriptor)
-        if not handle:
-            raise WindowsSecurityError("Could not create the per-user Skyfall named mutex.")
+            attributes, descriptor, _sddl = build_restricted_security_attributes(sid)
+            try:
+                handle = kernel32.CreateMutexW(
+                    ctypes.byref(attributes), False, mutex_name,
+                )
+            finally:
+                free_security_descriptor(descriptor)
+            if not handle:
+                raise WindowsSecurityError("Could not create the per-user Skyfall named mutex.")
 
-        wait_ms = min(0xFFFFFFFE, max(0, int(self.timeout * 1000)))
-        result = kernel32.WaitForSingleObject(handle, wait_ms)
-        if result in (0x00000000, 0x00000080):  # WAIT_OBJECT_0 / WAIT_ABANDONED
-            self._handle = handle
-            self._locked = True
-            self._owner_thread = threading.get_ident()
-            self.abandoned = result == 0x00000080
-            return
-        kernel32.CloseHandle(handle)
-        if result == 0x00000102:  # WAIT_TIMEOUT
-            raise InstanceAlreadyRunning("Another Skyfall Central Host already owns this Windows user mutex.")
-        if result == 0xFFFFFFFF:
-            raise WindowsSecurityError("Waiting for the per-user Skyfall mutex failed.")
-        raise WindowsSecurityError(f"Unexpected Windows mutex wait result: {result}.")
+            wait_ms = min(0xFFFFFFFE, max(0, int(self.timeout * 1000)))
+            result = kernel32.WaitForSingleObject(handle, wait_ms)
+            if result in (0x00000000, 0x00000080):  # WAIT_OBJECT_0 / WAIT_ABANDONED
+                acquired = True
+                self._handle = handle
+                self._locked = True
+                self._owner_thread = threading.get_ident()
+                self.abandoned = result == 0x00000080
+                return
+            if result == 0x00000102:  # WAIT_TIMEOUT
+                raise InstanceAlreadyRunning("Another Skyfall Central Host already owns this Windows user mutex.")
+            if result == 0xFFFFFFFF:
+                raise WindowsSecurityError("Waiting for the per-user Skyfall mutex failed.")
+            raise WindowsSecurityError(f"Unexpected Windows mutex wait result: {result}.")
+        except Exception:
+            if handle and not acquired:
+                kernel32.CloseHandle(handle)
+            if self._process_mutex_reserved:
+                with self._process_mutex_lock:
+                    self._process_mutex_names.discard(mutex_name)
+                self._process_mutex_reserved = False
+            raise
 
     def _acquire_portable_file_lock(self) -> None:
         assert self.path is not None
@@ -158,6 +185,10 @@ class SingleInstanceLock:
                 self._handle = None
                 self._locked = False
                 self._owner_thread = None
+                if self._process_mutex_reserved:
+                    with self._process_mutex_lock:
+                        self._process_mutex_names.discard(self.mutex_name)
+                    self._process_mutex_reserved = False
             return
 
         try:
