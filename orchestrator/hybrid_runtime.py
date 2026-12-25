@@ -119,6 +119,7 @@ def build_v4_hybrid_runtime(
         safety_gate=safety_gate,
         state_store=getattr(session, "state_store", None),
         session_id=uuid4().hex,
+        policy_gate=getattr(session, "policy", None),
     )
     monitor = UserInputMonitor(controller)
     dispatcher = HybridActionDispatcher(
