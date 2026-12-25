@@ -1,6 +1,8 @@
 """M30 core lifecycle, bounded queue, privacy and proposal-bridge tests."""
 from __future__ import annotations
 
+from functools import wraps
+
 import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -30,6 +32,15 @@ from orchestrator.realtime.policy_bridge import (
 from orchestrator.realtime.queues import BoundedPacketQueue, RealtimeQueueError
 from orchestrator.realtime.session import RealtimeSession, RealtimeSessionError
 
+
+
+
+def _run_async_test(function):
+    """Run async tests with stdlib asyncio; pytest-asyncio is not a project dependency."""
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        return asyncio.run(function(*args, **kwargs))
+    return wrapped
 
 def _observation():
     window = WindowIdentity(
@@ -138,7 +149,7 @@ def test_session_config_rejects_unsafe_or_unbounded_values(kwargs):
         RealtimeSessionConfig(**kwargs)
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_queue_drop_oldest_wipes_stale_frame_packet():
     queue = BoundedPacketQueue(max_items=1, max_bytes=1024)
     old = _frame_packet(12)
@@ -150,7 +161,7 @@ async def test_queue_drop_oldest_wipes_stale_frame_packet():
     await queue.close()
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_queue_close_wipes_pending_packets_and_unblocks_get():
     queue = BoundedPacketQueue(max_items=2, max_bytes=1024)
     packet = _frame_packet(55)
@@ -160,7 +171,7 @@ async def test_queue_close_wipes_pending_packets_and_unblocks_get():
     assert await queue.get() is None
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_session_start_requires_typed_confirmation_before_connect():
     provider = FakeProvider()
     session = RealtimeSession(
@@ -173,7 +184,7 @@ async def test_session_start_requires_typed_confirmation_before_connect():
     assert session.state == RealtimeSessionState.FAILED
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_audio_requires_explicit_opt_in_and_consent():
     provider = FakeProvider()
     session = RealtimeSession(
@@ -186,7 +197,7 @@ async def test_audio_requires_explicit_opt_in_and_consent():
     await session.stop()
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_scoped_frame_is_copied_and_bound_to_exact_window_then_wiped():
     provider = FakeProvider()
     scoped = _scoped()
@@ -209,7 +220,7 @@ async def test_scoped_frame_is_copied_and_bound_to_exact_window_then_wiped():
     scoped.release()
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_scoped_frame_from_another_window_is_rejected():
     provider = FakeProvider()
     scoped = _scoped()
@@ -309,7 +320,7 @@ def test_cloud_session_requires_budget_guard_and_trusted_frame_authorizer():
     asyncio.run(exercise())
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_audio_requires_consent_and_is_sent_then_wiped():
     provider = FakeProvider()
     session = RealtimeSession(
@@ -408,7 +419,7 @@ def test_policy_bridge_registers_review_only_proposal_and_rejects_replay():
         bridge.review_tool_call(call, observation)
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_provider_credential_split_across_text_deltas_is_blocked():
     provider = FakeProvider(events=[
         ProviderEvent(ProviderEventKind.TEXT_DELTA, text="sk-"),
@@ -431,7 +442,7 @@ async def test_provider_credential_split_across_text_deltas_is_blocked():
     assert controller.state == TaskState.CANCELLED
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_stop_during_provider_connect_cannot_transition_back_to_running():
     class BlockingProvider(FakeProvider):
         def __init__(self):
@@ -464,7 +475,7 @@ async def test_stop_during_provider_connect_cannot_transition_back_to_running():
     assert controller.state == TaskState.CANCELLED
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_concurrent_stop_calls_share_one_provider_cleanup():
     class SlowCloseProvider(FakeProvider):
         def __init__(self):
@@ -498,7 +509,7 @@ async def test_concurrent_stop_calls_share_one_provider_cleanup():
     assert session.state == RealtimeSessionState.STOPPED
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_failed_consent_state_remains_failed_after_cleanup():
     provider = FakeProvider()
     controller = FakeController()
@@ -513,7 +524,7 @@ async def test_failed_consent_state_remains_failed_after_cleanup():
     assert provider.closed is True
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_cloud_budget_is_reserved_used_and_settled_by_session_id():
     class CloudProvider(FakeProvider):
         is_local = False
@@ -577,7 +588,7 @@ async def test_cloud_budget_is_reserved_used_and_settled_by_session_id():
     }]
 
 
-@pytest.mark.asyncio
+@_run_async_test
 async def test_cancelled_startup_still_closes_provider_and_session():
     class BlockingProvider(FakeProvider):
         def __init__(self):
