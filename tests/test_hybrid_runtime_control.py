@@ -150,7 +150,10 @@ def test_live_dispatch_consumes_l1_auto_decision_once(monkeypatch):
     result = dispatcher.dispatch(
         proposal, approval=decision, current_observation=obs,
     )
-    assert result.error_code == "E_POLICY_DENIED" or result.status == "executed"
+    # This test is about single-use approval consumption. The action may be
+    # verified or conservatively left uncertain by the typed postcondition path.
+    assert result.status in {"executed", "outcome_unknown"}
+    assert result.executed is True
     with pytest.raises(ApprovalReviewError, match="already been consumed"):
         approvals.consume_decision(proposal.proposal_id)
 
