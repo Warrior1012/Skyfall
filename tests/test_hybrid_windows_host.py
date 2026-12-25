@@ -309,12 +309,19 @@ def test_windows_host_uses_opt_in_local_vision_fallback_for_grounded_uia_action(
                 "fingerprint": payload["observation"]["fingerprint"],
             })
 
+        def ollama_probe_ready(self, model, *, stop_check=None):
+            return True
+
+        def ollama_unload_model(self, model, *, stop_check=None):
+            return True
+
     monkeypatch.setattr(llm_provider, "LLMProvider", FakeVisionProvider)
     monkeypatch.setattr(
         windows_host, "build_v4_hybrid_runtime",
         lambda session, **kwargs: kwargs,
     )
 
+    from orchestrator.gpu import GpuLeaseManager
     session = SimpleNamespace(
         database=SimpleNamespace(get_blocklist=lambda: []),
         config=SimpleNamespace(
@@ -325,6 +332,7 @@ def test_windows_host_uses_opt_in_local_vision_fallback_for_grounded_uia_action(
         planner=SimpleNamespace(
             generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}',
         ),
+        gpu_manager=GpuLeaseManager(max_reserved_vram_mb=4608),
     )
     runtime_parts = windows_host.build_windows_hybrid_runtime(
         session, objective="Click Save", mode=ExecutionMode.DRY_RUN,
@@ -402,12 +410,17 @@ def test_windows_host_visual_fallback_refuses_changed_uia_fingerprint(monkeypatc
         def __init__(self, *args, **kwargs): pass
         def ollama_generate_vision(self, *args, **kwargs):
             raise AssertionError("Vision must not be called for stale UIA evidence.")
+        def ollama_probe_ready(self, model, *, stop_check=None):
+            return True
+        def ollama_unload_model(self, model, *, stop_check=None):
+            return True
 
     monkeypatch.setattr(llm_provider, "LLMProvider", FakeVisionProvider)
     monkeypatch.setattr(
         windows_host, "build_v4_hybrid_runtime",
         lambda session, **kwargs: kwargs,
     )
+    from orchestrator.gpu import GpuLeaseManager
     session = SimpleNamespace(
         database=SimpleNamespace(get_blocklist=lambda: []),
         config=SimpleNamespace(
@@ -417,6 +430,7 @@ def test_windows_host_visual_fallback_refuses_changed_uia_fingerprint(monkeypatc
         planner=SimpleNamespace(
             generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}',
         ),
+        gpu_manager=GpuLeaseManager(max_reserved_vram_mb=4608),
     )
     runtime_parts = windows_host.build_windows_hybrid_runtime(
         session, objective="Click Save", mode=ExecutionMode.DRY_RUN,

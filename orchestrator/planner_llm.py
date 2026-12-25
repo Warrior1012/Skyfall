@@ -54,6 +54,10 @@ class ConstrainedPlanner:
                 raise PlannerError(
                     "Planner requires the configured ollama_model name, not a placeholder."
                 )
+            if not callable(readiness_probe):
+                raise PlannerError(
+                    "GPU-managed planner requires a real local readiness_probe callable."
+                )
             if type(reserved_vram_mb) is not int or not 128 <= reserved_vram_mb <= gpu_manager.max_reserved_vram_mb:
                 raise PlannerError("Planner VRAM reservation exceeds the configured GPU budget.")
         self.registry = registry
@@ -105,10 +109,11 @@ class ConstrainedPlanner:
                 self.gpu_manager.transition_to_loading(self.model_name, lease=lease)
                 if stop_check is not None:
                     stop_check()
-                if self._readiness_probe is not None:
-                    ready = self._readiness_probe(self.model_name, stop_check=stop_check)
-                    if ready is not True:
-                        raise PlannerError("Local planner model failed readiness verification.")
+                if self._readiness_probe is None:
+                    raise PlannerError("GPU-managed planner cannot reach READY without a readiness probe.")
+                ready = self._readiness_probe(self.model_name, stop_check=stop_check)
+                if ready is not True:
+                    raise PlannerError("Local planner model failed readiness verification.")
                 self.gpu_manager.mark_model_ready(
                     self.model_name,
                     lease=lease,

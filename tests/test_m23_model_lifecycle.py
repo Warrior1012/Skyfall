@@ -143,6 +143,7 @@ def test_planner_and_vlm_contend_on_shared_gpu_lease():
         gpu_manager=gpu,
         model_name="qwen2.5:3b-instruct",
         reserved_vram_mb=2048,
+        readiness_probe=lambda model, stop_check=None: True,
     )
     selector = LocalVisionCandidateSelector(
         lambda *a, **kw: "{}",
@@ -295,12 +296,21 @@ def test_planner_rejects_placeholder_or_empty_model_name():
             gpu_manager=gpu,
             model_name="",
         )
+    with pytest.raises(PlannerError, match="readiness_probe"):
+        ConstrainedPlanner(
+            _make_registry(),
+            lambda *a, **kw: _make_valid_plan_json("Echo hello"),
+            gpu_manager=gpu,
+            model_name="qwen2.5:3b-instruct",
+            reserved_vram_mb=1024,
+        )
     planner = ConstrainedPlanner(
         _make_registry(),
         lambda *a, **kw: _make_valid_plan_json("Echo hello"),
         gpu_manager=gpu,
         model_name="qwen2.5:3b-instruct",
         reserved_vram_mb=1024,
+        readiness_probe=lambda model, stop_check=None: True,
     )
     assert planner.model_name == "qwen2.5:3b-instruct"
 
@@ -374,6 +384,7 @@ def test_cancellation_during_load_and_generation_still_releases_lease():
         gpu_manager=gpu,
         model_name="qwen2.5:3b-instruct",
         reserved_vram_mb=1024,
+        readiness_probe=lambda model, stop_check=None: True,
         unloader=lambda model: unloaded.__setitem__("count", unloaded["count"] + 1) or True,
     )
     with pytest.raises(_Cancelled):
@@ -408,3 +419,28 @@ def test_vram_measurement_validation_and_missing_nvidia_smi():
     gpu = GpuLeaseManager(max_reserved_vram_mb=4608, vram_probe=None)
     with gpu.acquire("no-probe", "planner", requested_vram_mb=1024, model_name="m1"):
         assert gpu.last_vram_measurement is None
+
+
+# 10. Production composition shares one exact GpuLeaseManager instance
+def test_build_v4_session_shares_single_gpu_manager_and_uses_measurement_probe(tmp_path):
+    from config import AppConfig
+    from orchestrator.app import build_v4_session
+    from safety import PrivacyMode
+
+    config = AppConfig(privacy_mode=PrivacyMode.PRIVATE, ollama_model="qwen2.5:3b-instruct")
+    fake_probe = lambda: VramMeasurement(free_mb=4096, total_mb=6144, measured=True)
+
+    with patch("orchestrator.app.optional_nvidia_smi_measurement_probe", return_value=fake_probe):
+        session = build_v4_session(
+            config=config,
+            database_path=tmp_path / "test.db",
+            workspace_root=tmp_path / "ws",
+            ollama_generate=lambda *a, **kw: _make_valid_plan_json("Echo hello"),
+            readiness_probe=lambda model, stop_check=None: True,
+        )
+
+    assert session.gpu_manager is not None
+    assert session.executor.gpu_manager is session.gpu_manager
+    assert session.planner.gpu_manager is session.gpu_manager
+    assert session.gpu_manager.vram_probe is fake_probe
+    session.close()
