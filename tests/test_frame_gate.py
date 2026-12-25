@@ -38,8 +38,10 @@ def test_localized_change_returns_frame_local_bounding_box():
 def test_subthreshold_changes_accumulate_against_last_reported_baseline():
     gate = FrameGate(threshold=6)
     baseline = np.zeros((240, 320, 3), dtype=np.uint8)
-    slight = np.full_like(baseline, 3)
-    meaningful = np.full_like(baseline, 8)
+    slight = baseline.copy()
+    meaningful = baseline.copy()
+    slight[40:80, 50:100] = 3
+    meaningful[40:80, 50:100] = 8
 
     gate.feed(baseline, scope="123:456")
     assert gate.feed(slight, scope="123:456").kind == "unchanged"
