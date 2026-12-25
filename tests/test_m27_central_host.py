@@ -6,6 +6,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from mcp.server import MCPServer
 
 from orchestrator.central_host import HostLifecycleState, SkyfallCentralHost
 from orchestrator.host_ipc import (
@@ -19,7 +20,11 @@ from orchestrator.host_ipc import (
     windows_pipe_name,
 )
 from orchestrator.locking import InstanceAlreadyRunning
-from orchestrator.mcp_gateway import MCPGatewayError, SkyfallMCPGateway
+from orchestrator.mcp_gateway import (
+    MCPGatewayError,
+    SkyfallMCPGateway,
+    build_official_mcp_server,
+)
 
 
 class _FakeDesktopHost:
@@ -147,6 +152,16 @@ def test_gateway_forwards_tools_and_rejects_unknown_or_replay(tmp_path):
         replay = client.call("host_health", request_id="dup-1")
         assert replay.status == "error"
         assert replay.error_code == "E_IPC_REPLAY"
+    finally:
+        host.stop()
+
+
+def test_official_mcp_sdk_v2_server_registers_gateway_tools(tmp_path):
+    host = SkyfallCentralHost(_fake_session(), desktop_host_factory=_FakeDesktopHost)
+    host.start()
+    try:
+        server = build_official_mcp_server(SkyfallMCPGateway(host.create_local_client()))
+        assert isinstance(server, MCPServer)
     finally:
         host.stop()
 
