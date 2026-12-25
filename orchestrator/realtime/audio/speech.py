@@ -33,15 +33,14 @@ class LocalSpeechOutput:
     def __init__(
         self,
         *,
-        speaker=None,
         speaker_factory=None,
         enabled: bool = True,
         max_chars: int = 300,
         queue_size: int = 4,
         startup_timeout: float = 5.0,
     ):
-        if speaker is not None and speaker_factory is not None:
-            raise SpeechOutputError("Pass either a Speaker instance or a factory, not both.")
+        if speaker_factory is not None and not callable(speaker_factory):
+            raise SpeechOutputError("speaker_factory must be callable.")
         if type(queue_size) is not int or not 2 <= queue_size <= 16:
             raise SpeechOutputError("Speech output queue must be between 2 and 16.")
         if type(startup_timeout) not in {int, float} or not 0.1 <= startup_timeout <= 30:
@@ -49,7 +48,6 @@ class LocalSpeechOutput:
         if type(max_chars) is not int or not 1 <= max_chars <= 2000:
             raise SpeechOutputError("Speech output character limit is invalid.")
 
-        self._injected_speaker = speaker
         self._speaker_factory = speaker_factory or self._default_speaker_factory(
             enabled=enabled, max_chars=max_chars,
         )
@@ -105,11 +103,9 @@ class LocalSpeechOutput:
                     pythoncom.CoInitialize()
                     com_initialized = True
 
-                self._speaker = (
-                    self._injected_speaker
-                    if self._injected_speaker is not None
-                    else self._speaker_factory()
-                )
+                # Only accept a factory, never a preconstructed COM object.
+                # The factory is always invoked on the SAPI owner thread.
+                self._speaker = self._speaker_factory()
                 if not callable(getattr(self._speaker, "speak", None)) or not callable(
                     getattr(self._speaker, "stop", None)
                 ):
