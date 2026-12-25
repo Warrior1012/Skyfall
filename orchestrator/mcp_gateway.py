@@ -49,15 +49,14 @@ class SkyfallMCPGateway:
 
 
 def build_official_mcp_server(gateway: SkyfallMCPGateway, *, name: str = "skyfall-central-host"):
-    """Build an official Python MCP SDK server backed strictly by SkyfallMCPGateway.
-
-    Requires the official `mcp` package (`pip install mcp`).
-    """
+    """Build the official MCP Python SDK v2 server backed by the Central Host gateway."""
     if not isinstance(gateway, SkyfallMCPGateway):
         raise MCPGatewayError("A SkyfallMCPGateway instance is required.")
-    from mcp.server.fastmcp import FastMCP
 
-    server = FastMCP(name)
+    # In the official SDK v2, FastMCP was renamed to MCPServer and moved.
+    from mcp.server import MCPServer
+
+    server = MCPServer(name, version="4.0.0")
 
     @server.tool(description="Return non-sensitive Central Host health metadata.")
     def skyfall_host_health() -> dict[str, Any]:
