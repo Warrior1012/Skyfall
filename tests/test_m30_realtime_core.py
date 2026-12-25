@@ -104,8 +104,11 @@ class FakeController:
         self.cancelled = []
 
     def check(self):
-        if self.state in {TaskState.CANCELLED, TaskState.COMPLETED}:
-            raise RuntimeError("terminal")
+        if self.state in {
+            TaskState.PAUSED, TaskState.TAKEN_OVER, TaskState.CANCELLED,
+            TaskState.COMPLETED, TaskState.OUTCOME_UNKNOWN, TaskState.FAILED,
+        }:
+            raise RuntimeError("task interrupted")
 
     def observed(self, observation):
         pass
@@ -636,3 +639,43 @@ def test_provider_audio_response_requires_typed_pcm_format():
             audio_sample_rate=24000,
             audio_channels=1,
         )
+
+
+@_run_async_test
+async def test_task_controller_user_takeover_stops_stream_without_overwriting_state():
+    provider = FakeProvider()
+    controller = FakeController()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider,
+        task_controller=controller,
+    )
+    await session.start(confirmation="YES")
+    controller.state = TaskState.TAKEN_OVER
+    for _ in range(50):
+        if session.state != RealtimeSessionState.RUNNING:
+            break
+        await asyncio.sleep(0.01)
+    assert session.state == RealtimeSessionState.STOPPED
+    assert provider.closed is True
+    assert controller.state == TaskState.TAKEN_OVER
+
+
+@_run_async_test
+async def test_task_controller_pause_stops_stream_and_preserves_paused_state():
+    provider = FakeProvider()
+    controller = FakeController()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider,
+        task_controller=controller,
+    )
+    await session.start(confirmation="YES")
+    controller.state = TaskState.PAUSED
+    for _ in range(50):
+        if session.state != RealtimeSessionState.RUNNING:
+            break
+        await asyncio.sleep(0.01)
+    assert session.state == RealtimeSessionState.STOPPED
+    assert provider.closed is True
+    assert controller.state == TaskState.PAUSED
