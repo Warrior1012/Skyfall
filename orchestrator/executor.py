@@ -236,7 +236,7 @@ class Executor:
             SideEffect.NONE, SideEffect.WORKSPACE_WRITE,
         }
 
-    def _hydrate_completed_nodes(self, validated_plan, rows, outputs_by_node, workspace) -> None:
+    def _hydrate_completed_nodes(self, validated_plan, rows, outputs_by_node, workspace, *, plan_id: str) -> None:
         """Restore safe outputs and provenance; redact any legacy sensitive history."""
         by_id = {row["node_id"]: row for row in rows}
         referenced = {
@@ -285,8 +285,7 @@ class Executor:
                 legacy_sensitive = sensitive_names & set(outputs)
                 if legacy_sensitive:
                     self.state_store.redact_node_outputs(
-                        validated_plan.plan and next(iter(by_id.values())).get("plan_id", "") or "",
-                        node.node_id, legacy_sensitive,
+                        plan_id, node.node_id, legacy_sensitive,
                     )
                     for name in legacy_sensitive:
                         outputs.pop(name, None)
@@ -364,7 +363,7 @@ class Executor:
         try:
             self.state_store.set_plan_status(plan_id, "running")
             rows = self.state_store.list_nodes(plan_id)
-            self._hydrate_completed_nodes(validated_plan, rows, outputs_by_node, workspace)
+            self._hydrate_completed_nodes(validated_plan, rows, outputs_by_node, workspace, plan_id=plan_id)
         except (StateError, ExecutionError, WorkspaceError) as exc:
             current = self.state_store.get_plan(plan_id)
             if current and current["status"] == "running":
@@ -523,7 +522,7 @@ class Executor:
                 internal_outputs = {}
                 for output_spec in spec.outputs:
                     value = outputs[output_spec.name]
-                    if output_spec.sensitive:
+                    if output_spec.name in sensitive_output_names:
                         value = plan_vault.put_payload(self._encode_secret_payload(value))
                     internal_outputs[output_spec.name] = value
                 outputs_by_node[node.node_id] = internal_outputs
