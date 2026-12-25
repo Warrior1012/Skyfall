@@ -197,3 +197,25 @@ def test_mcp_type_text_preview_stays_local_and_vault_is_cleared_after_execution(
     assert stops[0].approval_calls[0][2] == "hello"
     assert len(vault) == 0
     assert "hello" not in json.dumps(host.status())
+
+
+
+def test_mcp_host_rejects_proposal_bound_to_another_window_before_approval():
+    gate = SafetyGate(_EmptyDB(), "PRIVATE")
+    other_window = observation("mcp-other-window", window_title="Different - Browser")
+    proposal = build_evidence_proposal(
+        other_window,
+        action_type="click_control",
+        target_label="Save",
+        intended_result="Click Save",
+        postcondition="The target UI changes",
+        safety_gate=gate,
+    )
+    host, runtime, stops, _ = _build_fake_host(proposal=proposal)
+
+    with pytest.raises(MCPDesktopHostError, match="E_WINDOW_CHANGED"):
+        host.propose("Click Save")
+
+    assert stops[0].started
+    assert stops[0].stopped
+    assert host.status()["pending_action"] is False

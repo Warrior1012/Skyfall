@@ -12,7 +12,7 @@ import sys
 import threading
 from typing import Callable
 
-from .action_contract import ExecutionMode, RiskLevel, TaskState
+from .action_contract import ExecutionMode, RiskLevel, TaskState, validate_action_proposal
 from .approval_review import classify_proposal_risk
 from .windows_host import (
     VisibleStopControl,
@@ -153,6 +153,16 @@ class SkyfallMCPDesktopHost:
             runtime.controller.check()
             if proposal is None:
                 raise MCPDesktopHostError("Local planner could not identify a safe next action.")
+            contract_errors = validate_action_proposal(
+                proposal,
+                current_observation=observation,
+                require_approval=False,
+            )
+            if contract_errors:
+                raise MCPDesktopHostError(
+                    "The proposed action did not match the current desktop evidence: "
+                    + ",".join(contract_errors)
+                )
             trusted_risk = classify_proposal_risk(proposal, safety_gate=runtime.safety_gate)
             if trusted_risk == RiskLevel.L4_NEVER or proposal.risk_level == RiskLevel.L4_NEVER:
                 raise MCPDesktopHostError("The proposed action is prohibited by Skyfall policy.")
@@ -189,11 +199,12 @@ class SkyfallMCPDesktopHost:
             self._ensure_open()
             with self._lock:
                 self._expire_pending_locked()
-                task = self._pending
-                if task is None or task.proposal.proposal_id != proposal_id:
+                pending = self._pending
+                if pending is None or pending.proposal.proposal_id != proposal_id:
                     raise MCPDesktopHostError("No matching live proposal is pending in this Host.")
-                if task.executing:
+                if pending.executing:
                     raise MCPDesktopHostError("This proposal is already being executed.")
+                task = pending
                 task.executing = True
 
             runtime, proposal = task.runtime, task.proposal
