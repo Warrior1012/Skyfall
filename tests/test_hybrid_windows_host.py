@@ -749,7 +749,13 @@ def test_ordinary_click_requires_exact_target_inactive_state_and_complete_absenc
     )
     assert unknown.status == PostconditionStatus.UNKNOWN
 
-    still_active = observation("post-active", label="Submit")
+    from orchestrator.action_contract import DesktopObservation, ObservedElement
+    active_base = observation("post-active", label="Submit")
+    still_active = DesktopObservation(
+        active_base.observation_id, active_base.source, active_base.window,
+        (ObservedElement("Submit", "Button", "submit", True, True),),
+        10.2, 3.0, tree_complete=True,
+    )
     evidence = parts["postcondition_evidence_provider"](proposal, spec, still_active, {})
     failed = evaluate_postcondition(
         spec, action, PostActionObservation.from_desktop_observation(still_active),
@@ -757,10 +763,9 @@ def test_ordinary_click_requires_exact_target_inactive_state_and_complete_absenc
     )
     assert failed.status == PostconditionStatus.FAILED
 
-    disabled = observation("post-disabled", label="Submit")
-    from orchestrator.action_contract import DesktopObservation, ObservedElement
+    disabled_base = observation("post-disabled", label="Submit")
     disabled = DesktopObservation(
-        disabled.observation_id, disabled.source, disabled.window,
+        disabled_base.observation_id, disabled_base.source, disabled_base.window,
         (ObservedElement("Submit", "Button", "submit", True, False),),
         10.2, 3.0, tree_complete=True,
     )
