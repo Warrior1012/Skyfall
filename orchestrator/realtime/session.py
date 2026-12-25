@@ -107,6 +107,7 @@ class RealtimeSession:
         if not self.config.audio_enabled and audio_consent is not None:
             self._state = RealtimeSessionState.FAILED
             raise RealtimeSessionError("Audio consent was supplied for a session with audio disabled.")
+        self._audio_consent_granted = self.config.audio_enabled
         if self.config.provider_mode == ProviderMode.CLOUD:
             if cloud_consent != _CLOUD_CONSENT_PHRASE:
                 self._state = RealtimeSessionState.FAILED
@@ -164,6 +165,8 @@ class RealtimeSession:
         size = int(getattr(frame, "nbytes", 0))
         if size <= 0 or size > self.config.max_frame_packet_bytes:
             raise RealtimeSessionError("Scoped frame exceeds the configured frame byte limit.")
+        if self._accepted_frames >= self.config.max_frames:
+            raise RealtimeSessionError("Session frame limit reached.")
         captured = float(scoped.captured_monotonic)
         expires = min(
             captured + 5.0,
@@ -171,6 +174,7 @@ class RealtimeSession:
         )
         if expires <= time.monotonic():
             raise RealtimeSessionError("Scoped frame expired before it could be queued.")
+        payload = None
         try:
             payload = bytearray(frame.tobytes(order="C"))
             packet = RealtimeFramePacket(
@@ -183,11 +187,11 @@ class RealtimeSession:
             )
             await self.frame_queue.put(packet, drop_oldest=True)
         except (RealtimeQueueError, ValueError, TypeError):
+            if payload is not None:
+                payload[:] = b"\\x00" * len(payload)
             raise RealtimeSessionError("Scoped frame could not enter the bounded frame queue.") from None
         self._latest_observation = observation
         self._accepted_frames += 1
-        if self._accepted_frames > self.config.max_frames:
-            raise RealtimeSessionError("Session frame limit exceeded.")
         return True
 
     async def submit_audio(
