@@ -45,14 +45,15 @@ The legacy (bool, reason) verifier is not accepted by the LIVE dispatcher. It re
 
 ## Windows host adapters
 
-The Windows host registers two exact, host-owned adapter IDs:
+The Windows host registers three exact, host-owned adapter IDs:
 
-- windows_host.uia_tree_change.v1: a click is considered matched only when a fresh post-action UIA observation for the same PID/HWND has a different UIA-backed fingerprint from the proposal's pre-action fingerprint. The visual screenshot difference returned by the click helper is ignored as verification evidence.
+- windows_host.uia_tree_change.v1: a click on an ordinary button, hyperlink or menu item is considered matched only when a fresh post-action UIA observation for the same PID/HWND has a different UIA-backed fingerprint from the proposal's pre-action fingerprint. The visual screenshot difference returned by the click helper is ignored as verification evidence.
+- windows_host.uia_selection.v1: for CheckBox, RadioButton and TabItem controls whose pre-action state is available from a UIA Toggle or SelectionItem pattern, the proposal digest binds the pre-action selected state. The host derives the expected post-action state (toggle for CheckBox; selected for RadioButton/TabItem) and evaluates a fresh exact-target UIAControlEvidence object. Unknown pre-action state does not get guessed; the generic click fallback remains explicitly weaker.
 - windows_host.edit_readback.v1: set_edit_text_exact performs the comparison inside the UIA adapter. Only the resulting boolean and the actual monotonic time of that comparison cross into the host evidence provider; submitted or read-back text is never included in the evidence object, output summary, or audit record. The evaluator allows this action-local readback to precede the final metadata observation, but still requires it to be after dispatch, fresh, and bound to the same proposal and PID/HWND.
 
-The Windows EvaluationPolicy allowlists only those two adapter IDs. The evaluator's default allowlists remain empty. OCR, geometry and VLM hints cannot establish VERIFIED or FAILED.
+The Windows EvaluationPolicy allowlists those exact UIA/readback adapter IDs. The evaluator's default allowlists remain empty. OCR, geometry and VLM hints cannot establish VERIFIED or FAILED.
 
-These adapters are intentionally conservative. A UIA tree change is a weak generic click postcondition, not proof that an entire user objective has completed. A missing change or any ambiguous verification is surfaced as uncertain rather than silently retried.
+These adapters are intentionally conservative. A UIA tree change for an ordinary click is a weak generic postcondition, not proof that an entire user objective has completed. A missing change or any ambiguous verification is surfaced as uncertain rather than silently retried. Checkable controls have a stronger state-based predicate only when their observed UIA state is available. Physical target-laptop acceptance is still required.
 
 Run the evaluator and dispatcher tests with:
 
