@@ -15,7 +15,7 @@ jobs:
       - name: Check out exact M30 provider branch head
         uses: actions/checkout@v4
         with:
-          ref: 0ad7d67083fd758e216bfd1b4ce85ac9c2c21805
+          ref: c8fba49005b921cd31ad3b617fa92012ae38a449
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
