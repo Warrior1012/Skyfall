@@ -35,9 +35,11 @@ Conclusion: neither module is dead code. Their native Named Pipe runtime is Wind
 
 LocalOllamaProvider implements the shared async RealtimeProvider surface: connect, send_frame, send_audio, receive_events and close. It declares is_local=True and accepts only typed RealtimeSessionConfig with ProviderMode.LOCAL, provider_id=local and cloud_opt_in=False.
 
-It reuses the V4-owned LLMProvider. It does not create its own policy, credential store, cloud path or second capture authority. The vision model comes from the injected provider config (ollama_vision_model, then ollama_model) unless explicitly supplied.
+It reuses the V4-owned LLMProvider. It does not create its own policy, credential store, cloud path or second capture authority. The vision model must come from the injected provider config's explicit ollama_vision_model setting or the constructor argument. It never falls back to the default text model; configure OLLAMA_VISION_MODEL with an installed vision-capable local model before enabling frame transport.
 
 ### Frame transport
+
+Frame transport requires an explicitly configured vision-capable Ollama model (`OLLAMA_VISION_MODEL`). Skyfall's default text model is never assumed to support images.
 
 The shared core sends RealtimeFramePacket objects created only from a fresh M22 ScopedDesktopObservation. Packets contain owned BGR24 bytes. The provider:
 

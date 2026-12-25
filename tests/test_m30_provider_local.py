@@ -398,3 +398,14 @@ def test_adapter_maps_model_tool_call_to_the_shared_typed_tool_proposal():
         assert dict(event.tool_call.arguments) == {"control": "Save"}
         await provider.close()
     run(scenario())
+
+
+
+def test_vision_model_must_be_explicit_and_never_falls_back_to_text_model():
+    async def scenario():
+        llm = FakeLLM()
+        llm.config.ollama_vision_model = ""
+        llm.config.ollama_model = "qwen2.5:3b"
+        with pytest.raises(ProviderConfigurationError, match="OLLAMA_VISION_MODEL"):
+            LocalOllamaProvider(llm)
+    run(scenario())

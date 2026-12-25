@@ -89,7 +89,6 @@ class LocalOllamaProvider:
         self._model = str(
             vision_model
             or getattr(llm_config, "ollama_vision_model", "")
-            or getattr(llm_config, "ollama_model", "")
         ).strip()
         timeout = request_timeout_seconds
         if timeout is None:
@@ -97,7 +96,9 @@ class LocalOllamaProvider:
         if type(timeout) not in {int, float} or not math.isfinite(timeout) or not 1 <= timeout <= 180:
             raise ProviderConfigurationError("Local provider timeout must be from 1 to 180 seconds.")
         if not self._model or len(self._model) > 200:
-            raise ProviderConfigurationError("A local Ollama vision model is required.")
+            raise ProviderConfigurationError(
+                "Configure OLLAMA_VISION_MODEL explicitly; the default text model is not assumed to support images."
+            )
         if type(lane_wait_seconds) not in {int, float} or not 0.1 <= lane_wait_seconds <= 30:
             raise ProviderConfigurationError("Provider lane wait must be between 0.1 and 30 seconds.")
         self._llm = llm_provider
@@ -293,6 +294,8 @@ class LocalOllamaProvider:
         async with self._bounded_gate(self._frame_gate, "frame"):
             import cv2
             import numpy as np
+            if packet.is_expired():
+                raise ProviderProtocolError("Frame expired while waiting for the provider lane.")
             frame = None
             view = None
             encoded_bytes = None
@@ -334,6 +337,9 @@ class LocalOllamaProvider:
             finally:
                 # Core wipes RealtimeFramePacket immediately after this method
                 # returns. These adapter-owned temporary copies die here.
+                if isinstance(encoded, np.ndarray):
+                    encoded.fill(0)
+                _wipe(encoded_bytes)
                 if isinstance(encoded, np.ndarray):
                     encoded.fill(0)
                 _wipe(encoded_bytes)
