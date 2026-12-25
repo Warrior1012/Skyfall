@@ -36,7 +36,7 @@ def test_state_history_redacts_credential_like_objective_and_unclassified_params
     registry = SkillRegistry([
         SkillSpec(
             "plain_text", 1, "Accept ordinary text.",
-            params=(ParamSpec("text", ValueType.STRING),),
+            params=(ParamSpec("text", ValueType.JSON),),
             base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
         )
     ])
