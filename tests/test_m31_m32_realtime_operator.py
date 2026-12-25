@@ -594,3 +594,42 @@ def test_m32_expired_unconsumed_text_proposal_discards_staged_m21_secret():
     assert len(vault) == 0
     with pytest.raises(RealtimeOperatorError, match="missing"):
         bridge.take_reviewed_tool(review)
+
+
+def test_m32_dry_run_discards_staged_text_after_simulation():
+    objective = "Type hello into Search"
+    controller, safety, approvals, dispatcher = _dry_runtime(objective)
+    vault = SessionVault()
+    observation = _observation((ObservedElement("Search", "Edit"),))
+    factory = build_realtime_proposal_factory(
+        objective=objective,
+        safety_gate=safety,
+        secret_vault=vault,
+    )
+    bridge = CoordinatedRealtimePolicyBridge(
+        task_controller=controller,
+        approval_manager=approvals,
+        proposal_factory=factory,
+    )
+    review = bridge.review_tool_call(
+        RealtimeToolCall(
+            "call-type-dry", "skyfall_type_text",
+            {"target_label": "Search", "text": "hello"},
+        ),
+        observation,
+    )
+    assert len(vault) == 1
+    results = []
+    coordinator = RealtimeActionCoordinator(
+        policy_bridge=bridge,
+        controller=controller,
+        approvals=approvals,
+        dispatcher=dispatcher,
+        observer=lambda: observation,
+        approval_handler=None,
+        result_sink=results.append,
+    )
+    asyncio.run(coordinator.handle_event(review))
+    assert results[0]["status"] == "simulated"
+    assert results[0]["verified"] is False
+    assert len(vault) == 0
