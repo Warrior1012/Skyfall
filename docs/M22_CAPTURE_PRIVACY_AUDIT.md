@@ -9,7 +9,7 @@
 
 Supported browser families are detected by process name. The trusted browser-owned address Edit is found only through the allowlisted AutomationIds, and its visibility, enabled state and UIA `IsPassword` state are verified before reading its URL. If the field is password-protected or its sensitivity cannot be established, URL inspection fails closed. Embedded URL credentials are rejected by the URL normalizer.
 
-The raw URL (including path, query and fragment) is used only transiently by the local `SafetyGate` blocklist. The returned observation context contains neither the raw URL nor a safe-origin string. Browser tab/title text is replaced by an empty value plus a SHA-256 title identity. Raw query values, fragments, embedded credentials and tab titles therefore do not enter typed observations, JSON metadata, logs or MCP output.
+The raw URL (including path, query and fragment) is used only transiently by the local `SafetyGate` blocklist. The returned observation context contains neither the raw URL nor a safe-origin string. Browser tab/title text is replaced by an empty value plus a SHA-256 title identity. Window-list output, target descriptions and ambiguity diagnostics use the generic label `Browser window` rather than a browser title. Raw query values, fragments, embedded credentials and tab titles therefore do not enter typed observations, JSON metadata, target-list results, logs or MCP output.
 
 Whole-window browser screenshots are refused after the source-level privacy gate and before camera/DXcam acquisition. This is deliberate: a full browser-window crop necessarily includes browser chrome and can expose URL/query/token and tab metadata. Until a trusted viewport-only source-crop backend exists, the software supports browser UIA metadata-only observation, not browser screenshot/OCR.
 
@@ -33,6 +33,7 @@ The coordinate transform continues to use physical virtual-desktop coordinates, 
 
 The M22 adversarial tests cover:
 - Browser address Edit `IsPassword=True` and unknown sensitivity; neither path reads the address value.
+- Browser tab titles are suppressed from list-window results, target descriptions and ambiguous-target diagnostics.
 - Browser context title/URL suppression and whole-window screenshot denial before camera acquisition.
 - Password Edit name/AutomationId redaction in both ordinary and hybrid UIA observation; unknown Edit sensitivity fails closed.
 - Process restart with reused HWND/PID/title invalidates the observation identity.

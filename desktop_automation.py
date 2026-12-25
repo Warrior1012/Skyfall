@@ -962,6 +962,13 @@ def _enumerate_windows():
         ) from exc
 
 
+def _safe_window_title(title: str, process_name: str) -> str:
+    """Avoid emitting browser tab titles outside the local privacy-gate boundary."""
+    if (process_name or "").casefold() in BROWSER_PROCESSES:
+        return "Browser window"
+    return str(title or "")[:160]
+
+
 def _resolve_window_target(query: str):
     wanted = (query or "").strip()
     if not wanted:
@@ -986,10 +993,12 @@ def _resolve_window_target(query: str):
         )
     if len(matches) > 1:
         choices = "; ".join(
-            f"{item[2]} ({item[3]}, PID {item[4]})" for item in matches[:8]
+            f"{_safe_window_title(item[2], item[3])} ({item[3]}, PID {item[4]}, HWND {item[0]})"
+            for item in matches[:8]
         )
         raise DesktopAutomationError(
-            f"Application target '{wanted}' is ambiguous. Matches: {choices}. Use hwnd:<number> from list windows to select one exact window."
+            f"Application target '{wanted[:80]}' is ambiguous. Matches: {choices}. "
+            "Use hwnd:<number> from list windows to select one exact window."
         )
     return matches[0][1], matches[0][2], matches[0][3], matches[0][4], matches[0][0]
 
@@ -1000,7 +1009,7 @@ def describe_target(query: str) -> str:
         _window, title, process, _pid, _hwnd = _resolve_window_target(query)
     except Exception:
         return ""
-    return f'window "{title[:60]}" ({process})'
+    return f'window "{_safe_window_title(title, process)}" ({process})'
 
 
 def list_windows(safety_gate, *, stop_check=None):
@@ -1037,7 +1046,7 @@ def list_windows(safety_gate, *, stop_check=None):
                 skipped["inspection_error"] += 1
             continue
         safe.append({
-            "title": title,
+            "title": _safe_window_title(title, process_name),
             "process_name": process_name,
             "process_id": pid,
             "hwnd": hwnd,

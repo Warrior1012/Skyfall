@@ -141,6 +141,52 @@ def test_browser_context_uses_url_only_for_local_gate_and_redacts_title_and_url(
     assert context["process_created_at"] == 1000.0
 
 
+def test_browser_tab_title_is_not_returned_by_window_listing(monkeypatch):
+    monkeypatch.setattr(
+        desktop_automation, "_enumerate_windows",
+        lambda: [(202, object(), SECRET_TITLE, "chrome.exe", 101)],
+    )
+
+    class Gate:
+        def assert_capture_allowed(self, title, process, *, url=""):
+            assert title == SECRET_TITLE
+            assert process == "chrome.exe"
+
+    monkeypatch.setattr(desktop_automation, "_browser_url", lambda *_args: "https://private.example/")
+    result = desktop_automation.list_windows(Gate())
+
+    assert result["windows"] == [{
+        "title": "Browser window",
+        "process_name": "chrome.exe",
+        "process_id": 101,
+        "hwnd": 202,
+    }]
+    assert SECRET_TITLE not in repr(result)
+
+
+def test_browser_tab_title_is_not_returned_in_target_description_or_ambiguity(monkeypatch):
+    monkeypatch.setattr(
+        desktop_automation, "_resolve_window_target",
+        lambda _query: (object(), SECRET_TITLE, "chrome.exe", 101, 202),
+    )
+    description = desktop_automation.describe_target("Chrome")
+    assert description == 'window "Browser window" (chrome.exe)'
+    assert SECRET_TITLE not in description
+
+    monkeypatch.setattr(
+        desktop_automation, "_enumerate_windows",
+        lambda: [
+            (202, object(), SECRET_TITLE, "chrome.exe", 101),
+            (203, object(), "Other private tab", "chrome.exe", 101),
+        ],
+    )
+    with pytest.raises(desktop_automation.DesktopAutomationError) as error:
+        desktop_automation._resolve_window_target("chrome.exe")
+    assert SECRET_TITLE not in str(error.value)
+    assert "Other private tab" not in str(error.value)
+    assert "Browser window" in str(error.value)
+
+
 def test_browser_screenshot_is_rejected_before_any_camera_or_pixel_acquisition(monkeypatch):
     calls = []
     monkeypatch.setattr(
