@@ -327,7 +327,7 @@ class Executor:
         self.state_store.set_plan_status(plan_id, "paused", event_code="EXECUTION_PAUSED")
         return ExecutionResult(plan_id, "paused", tuple(completed), node_id, error_code)
 
-    def run(
+    def _run_impl(
         self,
         validated_plan: ValidatedPlan,
         *,
@@ -560,3 +560,31 @@ class Executor:
 
         self.state_store.set_plan_status(plan_id, "completed")
         return ExecutionResult(plan_id, "completed", tuple(completed))
+
+
+    def run(
+        self,
+        validated_plan: ValidatedPlan,
+        *,
+        plan_id: str,
+        workspace: Workspace,
+        approval_handler: ApprovalHandler | None = None,
+        cancellation: CancellationToken | None = None,
+        resume: bool = False,
+    ) -> ExecutionResult:
+        """Run a plan and wipe its ephemeral secrets on every non-paused exit."""
+        try:
+            result = self._run_impl(
+                validated_plan,
+                plan_id=plan_id,
+                workspace=workspace,
+                approval_handler=approval_handler,
+                cancellation=cancellation,
+                resume=resume,
+            )
+        except Exception:
+            self.clear_plan_secrets(plan_id)
+            raise
+        if result.status != "paused":
+            self.clear_plan_secrets(plan_id)
+        return result

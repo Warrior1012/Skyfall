@@ -624,36 +624,50 @@ def test_offline_ocr_filters_low_confidence_and_caps_regions(monkeypatch):
 
 
 def test_analyze_screen_combines_ocr_and_uia_without_persisting_text(monkeypatch):
+    import hashlib
     import numpy as np
     import visual_perception
+    import orchestrator.perception.capture as capture_module
 
     frame = np.zeros((10, 10, 3), dtype=np.uint8)
-    monkeypatch.setattr(
-        visual_perception, "capture_screen",
-        lambda *_args, **_kwargs: (frame, {
-            "window": {"title": "Notepad", "process_name": "notepad.exe", "hwnd": 5678},
-            "width": 10, "height": 10, "stored": False,
-            "frame_origin": [50, 60],
-        }),
-    )
+    title = "Notepad"
+    window = {
+        "process_id": 123, "hwnd": 5678, "process_name": "notepad.exe",
+        "title_sha256": hashlib.sha256(title.casefold().encode("utf-8")).hexdigest(),
+    }
+    raw = {
+        "window": window,
+        "elements": [{
+            "name": "Save", "control_type": "Button", "automation_id": "save",
+            "visible": True, "enabled": True, "sensitive": False,
+            "bounds": [50, 60, 55, 65],
+        }],
+        "uia_fingerprint": "a" * 64, "source": "uia",
+    }
+    capture = {
+        "window": {**window, "title": title},
+        "width": 10, "height": 10, "stored": False, "cropped": True,
+        "frame_origin": [50, 60], "window_bounds": [50, 60, 60, 70],
+        "virtual_screen_bounds": [0, 0, 1920, 1080], "dpi_scale": [1.0, 1.0],
+    }
+    monkeypatch.setattr(capture_module, "_observe_raw", lambda *_a, **_k: raw)
+    monkeypatch.setattr(capture_module, "_capture_raw", lambda *_a, **_k: (frame.copy(), capture))
+    monkeypatch.setattr(visual_perception, "observe_active_window_for_hybrid", lambda *_a, **_k: raw)
     monkeypatch.setattr(
         visual_perception, "recognize_text",
-        lambda *_args, **_kwargs: {
-            "texts": [{"text": "hello", "confidence": 0.99, "bounds": [50, 60, 55, 65]}],
-            "text_count": 1, "engine": "test",
-        },
+        lambda *_a, **_k: {"texts": [{"text": "hello", "confidence": 0.99,
+                                      "bounds": [50, 60, 55, 65]}],
+                             "text_count": 1, "engine": "test"},
     )
     monkeypatch.setattr(
-        visual_perception, "observe_active_window",
-        lambda *_args, **_kwargs: {
-            "elements": [{"name": "Save", "control_type": "Button"}],
-            "element_count": 1, "fingerprint": "abc",
-        },
+        visual_perception, "detect_visual_controls",
+        lambda *_a, **_k: {"candidates": [], "candidate_count": 0},
     )
     result = visual_perception.analyze_screen(object())
     assert result["ocr"]["texts"][0]["text"] == "hello"
     assert result["ui"]["elements"][0]["name"] == "Save"
     assert result["capture"]["stored"] is False
+    assert result["window"]["hwnd"] == 5678
     assert any("meaning" in item for item in result["limitations"])
 
 

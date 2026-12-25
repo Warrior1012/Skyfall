@@ -31,20 +31,24 @@ def _grounding_capture():
 
 def _install_capture(monkeypatch, frame):
     capture = _grounding_capture()
+    capture["width"] = int(frame.shape[1])
+    capture["height"] = int(frame.shape[0])
+    capture["window_bounds"] = [0, 0, max(160, int(frame.shape[1])), max(120, int(frame.shape[0]))]
     title_hash = hashlib.sha256(capture["window"]["title"].casefold().encode("utf-8")).hexdigest()
     raw_window = {
         "process_id": 123, "hwnd": 456, "process_name": "notepad.exe",
         "title_sha256": title_hash,
     }
+    import orchestrator.perception.capture as capture_module
     monkeypatch.setattr(
-        visual_perception, "_observe_raw",
+        capture_module, "_observe_raw",
         lambda *_a, **_k: {
             "window": raw_window, "elements": [], "uia_fingerprint": "a" * 64,
             "source": "uia",
         },
     )
     monkeypatch.setattr(
-        visual_perception, "_capture_raw",
+        capture_module, "_capture_raw",
         lambda *_a, **_k: (frame.copy(), capture),
     )
     return raw_window
@@ -95,26 +99,45 @@ def test_analyze_screen_can_return_som_prompt_payload_and_overlay(monkeypatch):
     assert np.array_equal(frame, np.zeros_like(frame))
 
 
-def test_analyze_screen_grounding_requires_explicit_coordinate_metadata(monkeypatch):
+def test_analyze_screen_refuses_invalid_capture_geometry_before_ocr(monkeypatch):
+    from orchestrator.perception.capture import CaptureContractError
+
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    raw_window = _install_capture(monkeypatch, frame)
+    invalid_capture = _grounding_capture()
+    invalid_capture["width"] = int(frame.shape[1])
+    invalid_capture["height"] = int(frame.shape[0])
+    invalid_capture["window_bounds"] = [0, 0, 10, 10]
+    invalid_capture.pop("window_bounds")
+    import orchestrator.perception.capture as capture_module
+    monkeypatch.setattr(
+        capture_module, "_capture_raw",
+        lambda *_a, **_k: (frame.copy(), invalid_capture),
+    )
+    ocr_calls = []
+    monkeypatch.setattr(
+        visual_perception, "recognize_text",
+        lambda *_a, **_k: ocr_calls.append(True) or {"texts": [], "text_count": 0},
+    )
+
+    with pytest.raises(CaptureContractError, match="observation/capture failed"):
+        visual_perception.analyze_screen(_Gate(), include_grounding=True)
+    assert ocr_calls == []
+
+
+def test_analyze_screen_rejects_uia_drift_after_ocr(monkeypatch):
     frame = np.zeros((10, 10, 3), dtype=np.uint8)
     raw_window = _install_capture(monkeypatch, frame)
     monkeypatch.setattr(
-        visual_perception, "recognize_text",
-        lambda *args, **kwargs: {"texts": [], "text_count": 0},
-    )
-    monkeypatch.setattr(
-        visual_perception, "detect_visual_controls",
-        lambda *args, **kwargs: {"candidates": [], "candidate_count": 0},
-    )
-    monkeypatch.setattr(
         visual_perception, "observe_active_window_for_hybrid",
-        lambda *args, **kwargs: {
-            "window": raw_window, "elements": [], "uia_fingerprint": "a" * 64,
+        lambda *_a, **_k: {
+            "window": raw_window,
+            "elements": [],
+            "uia_fingerprint": "b" * 64,
         },
     )
-
-    with pytest.raises(DesktopAutomationError, match="Visual grounding failed closed"):
-        visual_perception.analyze_screen(_Gate(), include_grounding=True)
+    with pytest.raises(DesktopAutomationError, match="control tree changed during visual analysis"):
+        visual_perception.analyze_screen(_Gate())
 
 
 def test_som_overlay_option_requires_grounding():
