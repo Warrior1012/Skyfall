@@ -214,6 +214,15 @@ class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
             return
         super()._validate_proposal_matches_tool(tool_call, proposal)
 
+    def clear_pending(self) -> int:
+        """Discard all unconsumed proposals and any associated M21 secret handles."""
+        with self._review_lock:
+            pending = list(self._reviewed.values())
+            self._reviewed.clear()
+        for item in pending:
+            item.discard_secret()
+        return len(pending)
+
     def take_reviewed_tool(self, review: ToolCallReview) -> _ReviewedTool:
         if not isinstance(review, ToolCallReview):
             raise RealtimeOperatorError("A typed M30 ToolCallReview is required.")
@@ -482,8 +491,8 @@ class RealtimeActionCoordinator:
         retained = None
         with self._execution_lock:
             try:
-                self.controller.check()
                 retained = self.policy_bridge.take_reviewed_tool(review)
+                self.controller.check()
                 proposal = retained.proposal
                 original_observation = retained.observation
                 if not proposal.window.matches(original_observation.window):
@@ -601,6 +610,7 @@ class RealtimeOperator:
         await self.session.start(**consent)
 
     async def stop(self, *, reason: str = "user_stop") -> None:
+        self.policy_bridge.clear_pending()
         await self.session.stop(reason=reason)
 
 
