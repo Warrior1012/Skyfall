@@ -360,6 +360,23 @@ def test_wake_word_ignores_ambient_speech_and_routes_command_through_v4(monkeypa
     session.close()
 
 
+def test_wake_word_prefixed_stop_closes_session_without_constructing_runtime(monkeypatch):
+    listener = QueueListener(Transcript("Skyfall ruko", 0.99))
+    created = []
+    session, _gate, speaker, _ = make_session(
+        monkeypatch,
+        listener=listener,
+        runtime_factory=lambda objective: created.append(objective),
+    )
+    assert session.start(confirmation="YES")
+    result = session.run_once()
+    assert result.status == "stopped"
+    assert result.reason == "voice_stop_requested"
+    assert created == []
+    assert session.state == VoiceRuntimeState.STOPPED
+    assert speaker.stopped is True
+
+
 def test_spoken_hindi_stop_closes_session_without_constructing_runtime(monkeypatch):
     listener = QueueListener(Transcript("रुको", 0.99))
     created = []
