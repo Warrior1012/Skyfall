@@ -58,6 +58,13 @@ def _is_loopback_ollama_url(value: str) -> bool:
         return False
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Never follow a local Ollama readiness probe to a remote endpoint."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _check_ollama(config: AppConfig, timeout: float) -> CheckResult:
     if not _is_loopback_ollama_url(config.ollama_base_url):
         return CheckResult(
@@ -67,7 +74,8 @@ def _check_ollama(config: AppConfig, timeout: float) -> CheckResult:
     url = config.ollama_base_url.rstrip("/") + "/api/tags"
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        opener = urllib.request.build_opener(_NoRedirectHandler())
+        with opener.open(request, timeout=timeout) as response:
             if response.status != 200:
                 return CheckResult("Ollama", "WARN", "Local Ollama is not ready.")
             import json
