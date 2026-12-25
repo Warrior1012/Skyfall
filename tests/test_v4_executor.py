@@ -654,6 +654,55 @@ def test_executor_redacts_legacy_output_that_becomes_sensitive_by_input_taint(tm
     executor.clear_plan_secrets("plan-001")
 
 
+def test_recovery_reclassifies_and_redacts_legacy_credential_like_output(tmp_path):
+    from orchestrator.policy import TaintLabel
+
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    registry = SkillRegistry([
+        SkillSpec(
+            "produce_text", 1, "Return a string output.",
+            outputs=(OutputSpec("summary", ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        ),
+        SkillSpec(
+            "consume_text", 1, "Consume a text dependency.",
+            params=(ParamSpec("body", ValueType.STRING),),
+            outputs=(OutputSpec("accepted", ValueType.BOOLEAN),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        ),
+    ])
+    raw = (
+        '{"version":1,"nodes":['
+        '{"id":"producer","skill":"produce_text","params":{}},'
+        '{"id":"consumer","skill":"consume_text","params":{"body":{"$ref":{"node":"producer","output":"summary"}}},'
+        '"depends_on":["producer"]}]}'
+    )
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    runtime.register("produce_text", 1, execute=lambda _ctx, _params: {"summary": "safe-old"})
+    runtime.register("consume_text", 1, execute=lambda _ctx, _params: {"accepted": True})
+    runtime.freeze()
+
+    store.transition_node("plan-001", "producer", "running")
+    store.transition_node(
+        "plan-001", "producer", "completed", output={"summary": "legacy-placeholder"},
+    )
+    # Simulate a pre-hardening database whose older writer persisted the value.
+    with sqlite3.connect(store.path) as con:
+        con.execute(
+            "UPDATE v4_plan_nodes SET output_json=? WHERE plan_id=? AND node_id=?",
+            (json.dumps({"summary": credential}), "plan-001", "producer"),
+        )
+
+    executor = Executor(registry, store, policy, runtime)
+    with pytest.raises(ExecutionError, match="Sensitive dependency outputs"):
+        executor._hydrate_completed_nodes(
+            validated, store.list_nodes("plan-001"), {}, workspace, plan_id="plan-001",
+        )
+
+    assert TaintLabel.SENSITIVE in policy.taint_ledger.get("producer", "summary")
+    assert store.list_nodes("plan-001")[0]["output_json"] == "{}"
+
+
 def test_paused_sensitive_paramref_retains_vault_only_for_same_process_resume(tmp_path):
     registry = SkillRegistry([
         SkillSpec(
