@@ -45,12 +45,12 @@ A provider adapter implements the async protocol in orchestrator.realtime.contra
 - receive_events() returning an async iterator of ProviderEvent
 - async close()
 
-send_frame receives packed BGR24 pixels with dimensions and exact observation provenance. The adapter encodes/compresses them for its provider. send_audio receives signed PCM16 little-endian audio, sample rate and channel count. Both methods must finish consuming packet payloads before returning and must not retain packet or memoryview references after the awaited call. The core overwrites packet-owned mutable buffers after transmission.
+send_frame receives packed BGR24 pixels with dimensions and exact observation provenance. The adapter encodes/compresses them for its provider. send_audio receives signed PCM16 little-endian audio, sample rate and channel count. Both methods must finish consuming packet payloads before returning and must not retain packet or memoryview references after the awaited call. Provider tool-call arguments are bounded flat scalar JSON only; nested mutable structures are rejected. The core overwrites packet-owned mutable buffers after transmission.
 
 ProviderEvent supports:
 - TEXT_DELTA: bounded provider text delta.
 - TRANSCRIPT: bounded transcription text.
-- AUDIO_RESPONSE: one owned mutable audio chunk, wiped after the output callback returns.
+- AUDIO_RESPONSE: one owned mutable PCM16 little-endian audio chunk with explicit sample-rate and channel metadata, wiped after the output callback returns.
 - TOOL_CALL: a typed RealtimeToolCall.
 - USAGE: provider-reported incremental Decimal cost.
 - ERROR / CLOSED: terminal provider conditions.
