@@ -806,6 +806,22 @@ def test_ordinary_click_requires_exact_target_inactive_state_and_complete_absenc
     assert verified.status == PostconditionStatus.VERIFIED
 
 
+
+def test_checkbox_click_is_rejected_when_pre_action_state_is_unavailable():
+    snap = _snapshot()
+    snap["elements"] = [{
+        "name": "Remember", "control_type": "CheckBox", "automation_id": "remember",
+        "visible": True, "enabled": True, "sensitive": False, "selected": None,
+    }]
+    obs = observation_from_uia_snapshot(snap)
+    proposer = LocalHybridStepProposer(
+        lambda prompt, **kwargs: json.dumps({"action": "click_control", "candidate_id": 1}),
+        _gate(),
+    )
+    with pytest.raises(WindowsHostError, match="pre-action UIA toggle state"):
+        proposer("Enable Remember", obs, ())
+
+
 def test_checkable_click_uses_fresh_exact_uia_selection_evidence(monkeypatch):
     import orchestrator.windows_host as windows_host
     from types import SimpleNamespace
