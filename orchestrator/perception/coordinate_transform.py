@@ -85,12 +85,18 @@ class CoordinateTransform:
             raise CoordinateTransformError("Capture metadata must be a mapping.")
         try:
             origin = tuple(capture["frame_origin"])
-            size = (int(capture["width"]), int(capture["height"]))
+            width = capture["width"]
+            height = capture["height"]
+            if type(width) is not int or type(height) is not int:
+                raise TypeError("Frame dimensions must be integers.")
+            size = (width, height)
             window_rect = tuple(capture["window_bounds"])
             virtual_rect = tuple(capture["virtual_screen_bounds"])
-            dpi = tuple(capture.get("dpi_scale", (1.0, 1.0)))
+            # No implicit 100% fallback: the capture backend must state the
+            # verified physical/logical coordinate scale explicitly.
+            dpi = tuple(capture["dpi_scale"])
         except (KeyError, TypeError, ValueError):
-            raise CoordinateTransformError("Capture metadata is missing required geometry.") from None
+            raise CoordinateTransformError("Capture metadata is missing required verified geometry.") from None
         return cls(origin, size, window_rect, virtual_rect, dpi)
 
     def frame_point_to_desktop(self, point: Point) -> Point:

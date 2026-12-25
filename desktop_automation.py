@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import ipaddress
+import math
 import os
 import re
 import threading
@@ -139,9 +140,21 @@ def _browser_url(window, process_name: str) -> str:
             actual_id = str(getattr(info, "automation_id", "") or "")
             if actual_id != automation_id:
                 continue
+            try:
+                is_password = _is_password_edit_control(address, info)
+            except Exception:
+                raise DesktopAutomationError(
+                    "Browser capture blocked: address-bar sensitivity could not be verified."
+                ) from None
+            if is_password:
+                raise DesktopAutomationError(
+                    "Browser capture blocked: the trusted address control is marked as a password field."
+                )
             normalized = _looks_like_web_address(address.get_value() or "")
             if normalized:
                 return normalized
+        except DesktopAutomationError:
+            raise
         except Exception:
             continue
     raise DesktopAutomationError("Browser capture blocked: trusted browser address control for the current URL was not found.")
@@ -170,31 +183,42 @@ def _context(safety_gate, target=None):
     else:
         window, title, process_name, pid = _active_window()
         hwnd = _window_handle(window)
+    process_key = process_name.casefold()
     # Unknown browser families fail closed instead of being captured without URL context.
-    if process_name.casefold() in UNSUPPORTED_BROWSER_PROCESSES:
+    if process_key in UNSUPPORTED_BROWSER_PROCESSES:
         raise DesktopAutomationError("Desktop capture blocked: this browser's URL cannot be verified.")
+    try:
+        import psutil
+        process_created_at = float(psutil.Process(pid).create_time())
+    except Exception:
+        raise DesktopAutomationError(
+            "Desktop capture blocked: the target process incarnation could not be verified."
+        ) from None
+    if not math.isfinite(process_created_at) or process_created_at <= 0:
+        raise DesktopAutomationError(
+            "Desktop capture blocked: the target process incarnation is invalid."
+        )
+
     # Apply title/process privacy rules before reading browser UI for its URL.
     safety_gate.assert_capture_allowed(title, process_name, url="")
     url = _browser_url(window, process_name)
     # Re-check with the confirmed URL so URL-based privacy rules remain fail-closed.
     safety_gate.assert_capture_allowed(title, process_name, url=url)
-    safe_origin = ""
-    if url:
-        parsed = urlparse(url)
-        host = parsed.hostname or ""
-        # Preserve the full origin authority without exposing URL user-info.
-        # Ports matter for local services and are part of a web origin.
-        if ":" in host and not host.startswith("["):
-            host = f"[{host}]"
-        try:
-            port = parsed.port
-        except ValueError as exc:
-            raise DesktopAutomationError(
-                "Browser capture blocked: Skyfall could not safely identify the current URL."
-            ) from exc
-        authority = f"{host}:{port}" if port is not None else host
-        safe_origin = f"{parsed.scheme}://{authority}"
-    return window, {"title": title, "process_name": process_name, "process_id": pid, "url": safe_origin, "hwnd": hwnd}
+
+    is_browser = process_key in BROWSER_PROCESSES
+    title_digest = hashlib.sha256(title.casefold().encode("utf-8")).hexdigest()
+    # Browser titles and the full current URL may contain user data, page names,
+    # query tokens and fragments. They are used transiently for the local
+    # blocklist check only; never return them in observation metadata.
+    return window, {
+        "title": "" if is_browser else title,
+        "title_sha256": title_digest,
+        "process_name": process_name,
+        "process_id": pid,
+        "process_created_at": process_created_at,
+        "url": "",
+        "hwnd": hwnd,
+    }
 
 def _stop(stop_check):
     if stop_check:
@@ -273,9 +297,12 @@ def _assert_no_password_fields(window, stop_check=None):
             info = control.element_info
             control_type = str(getattr(info, "control_type", "") or "").casefold()
         except Exception:
-            # A broken, unrelated UIA node does not establish that an Edit field
-            # exists. Continue; identified Edit controls are checked strictly.
-            continue
+            # An unreadable UIA node might be a protected Edit control. Do not
+            # assume that an inaccessible control is harmless before capture.
+            raise SafetyError(
+                "E_PRIV_02",
+                "Screen capture blocked because UIA control sensitivity could not be verified.",
+            ) from None
         if control_type != "edit":
             continue
         try:
@@ -344,6 +371,15 @@ def _selected_state(control, control_type):
 def _element_record(control):
     info = control.element_info
     control_type = (getattr(info, "control_type", "") or "").strip()
+    sensitive = False
+    if control_type.casefold() == "edit":
+        try:
+            sensitive = _is_password_edit_control(control, info)
+        except Exception:
+            raise SafetyError(
+                "E_PRIV_02",
+                "UIA observation blocked because Edit sensitivity could not be verified.",
+            ) from None
     try:
         rect = control.rectangle()
         bounds = [int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)]
@@ -358,11 +394,13 @@ def _element_record(control):
     except Exception:
         visible = False
     return {
-        "name": (getattr(info, "name", "") or "").strip(),
+        # A provider must never be able to serialize a password Edit's label.
+        "name": "" if sensitive else (getattr(info, "name", "") or "").strip(),
         "control_type": control_type,
-        "automation_id": (getattr(info, "automation_id", "") or "").strip(),
+        "automation_id": "" if sensitive else (getattr(info, "automation_id", "") or "").strip(),
         "enabled": enabled,
         "visible": visible,
+        "sensitive": sensitive,
         "selected": _selected_state(control, control_type),
         "bounds": bounds,
     }
@@ -385,6 +423,8 @@ def _observe_window(window, context, *, max_elements: int = 80, stop_check=None)
             _stop(stop_check)
             try:
                 record = _element_record(control)
+            except SafetyError:
+                raise
             except Exception:
                 continue
             if record["name"] or record["control_type"]:
@@ -424,15 +464,7 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
             _stop(stop_check)
             try:
                 record = _element_record(control)
-                sensitive = False
-                if str(record.get("control_type") or "").casefold() == "edit":
-                    try:
-                        sensitive = _is_password_edit_control(control, control.element_info)
-                    except Exception as exc:
-                        raise SafetyError(
-                            "E_PRIV_02",
-                            "Hybrid observation blocked because Edit sensitivity could not be verified.",
-                        ) from exc
+                sensitive = bool(record.get("sensitive", False))
                 if record["name"] or record["control_type"]:
                     records.append({
                         "name": record["name"][:160],
@@ -456,9 +488,10 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
         ) from None
     return {
         "window": {
-            "title_sha256": hashlib.sha256(context["title"].casefold().encode("utf-8")).hexdigest(),
+            "title_sha256": context["title_sha256"],
             "process_name": context["process_name"],
             "process_id": context["process_id"],
+            "process_created_at": context["process_created_at"],
             "hwnd": context["hwnd"],
         },
         "elements": records,
@@ -604,8 +637,10 @@ def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None
         raise DesktopAutomationError("The target process changed after inspection; no value was written.")
     if expected_process_name and str(context.get("process_name") or "").casefold() != expected_process_name.casefold():
         raise DesktopAutomationError("The target application changed after inspection; no value was written.")
-    title = str(context.get("title") or "")
-    if expected_title_sha256 and hashlib.sha256(title.casefold().encode("utf-8")).hexdigest() != expected_title_sha256:
+    title_digest = str(context.get("title_sha256") or hashlib.sha256(
+        str(context.get("title") or "").casefold().encode("utf-8")
+    ).hexdigest())
+    if expected_title_sha256 and title_digest != expected_title_sha256:
         raise DesktopAutomationError("The target window changed after inspection; no value was written.")
     _assert_no_password_fields(window, stop_check=stop_check)
     if not _window_is_foreground(window):
@@ -758,6 +793,14 @@ def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target
     # are never focused merely to be rejected.
     window, context = _context(safety_gate, target=target)
     _stop(stop_check)
+    if str(context.get("process_name") or "").casefold() in BROWSER_PROCESSES:
+        # A whole-window screenshot necessarily includes browser chrome and
+        # potentially private tab titles, URL paths, query tokens and fragments.
+        # Until a trusted viewport-only source-crop backend exists, do not
+        # acquire any pixels from browser windows.
+        raise DesktopAutomationError(
+            "Browser screenshot capture is disabled because URL and tab metadata cannot be safely redacted at source."
+        )
     _assert_no_password_fields(window, stop_check=stop_check)
 
     if target and activate_target:

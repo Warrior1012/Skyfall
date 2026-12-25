@@ -1,0 +1,289 @@
+"""Adversarial M22 capture privacy and identity regression tests."""
+import hashlib
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+import desktop_automation
+from safety import SafetyError
+from orchestrator.action_contract import WindowIdentity
+from orchestrator.perception.capture import (
+    CaptureContractError, CaptureRequest, _make_observation, observe_desktop,
+)
+from orchestrator.perception.coordinate_transform import (
+    CoordinateTransform, CoordinateTransformError,
+)
+
+
+SECRET_URL = "https://private.example/app?access_token=URL-SECRET#fragment-secret"
+SECRET_TITLE = "Private tab title URL-SECRET"
+
+
+class _Address:
+    def __init__(self, *, automation_id="omnibox", value=SECRET_URL):
+        self.element_info = SimpleNamespace(
+            automation_id=automation_id, control_type="Edit",
+        )
+        self.value = value
+        self.reads = 0
+
+    def is_visible(self):
+        return True
+
+    def is_enabled(self):
+        return True
+
+    def get_value(self):
+        self.reads += 1
+        return self.value
+
+
+class _BrowserWindow:
+    def __init__(self, address):
+        self.address = address
+
+    def child_window(self, **_kwargs):
+        return self
+
+    def wrapper_object(self):
+        return self.address
+
+
+class _EditControl:
+    def __init__(self, *, name="PASSWORD-VALUE-SECRET", automation_id="passwordInput"):
+        self.element_info = SimpleNamespace(
+            control_type="Edit", name=name, automation_id=automation_id,
+        )
+
+    def rectangle(self):
+        return SimpleNamespace(left=10, top=20, right=110, bottom=50)
+
+    def is_enabled(self):
+        return True
+
+    def is_visible(self):
+        return True
+
+
+def _identity_raw(*, created_at=1000.0):
+    return {
+        "window": {
+            "process_id": 101,
+            "hwnd": 202,
+            "process_name": "notepad.exe",
+            "title_sha256": hashlib.sha256(b"untitled - notepad").hexdigest(),
+            "process_created_at": created_at,
+        },
+        "elements": [{
+            "name": "Save",
+            "control_type": "Button",
+            "automation_id": "save",
+            "visible": True,
+            "enabled": True,
+            "sensitive": False,
+        }],
+        "uia_fingerprint": "a" * 64,
+    }
+
+
+def test_browser_address_bar_never_reads_an_edit_marked_password(monkeypatch):
+    address = _Address()
+    monkeypatch.setattr(desktop_automation, "_is_password_edit_control", lambda *_: True)
+
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="password field"):
+        desktop_automation._browser_url(_BrowserWindow(address), "chrome.exe")
+
+    assert address.reads == 0
+
+
+def test_browser_address_bar_fails_closed_when_password_status_is_unknown(monkeypatch):
+    address = _Address()
+    def unknown(*_args):
+        raise RuntimeError("provider did not expose IsPassword")
+    monkeypatch.setattr(desktop_automation, "_is_password_edit_control", unknown)
+
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="sensitivity could not be verified"):
+        desktop_automation._browser_url(_BrowserWindow(address), "chrome.exe")
+
+    assert address.reads == 0
+
+
+def test_browser_context_uses_url_only_for_local_gate_and_redacts_title_and_url(monkeypatch):
+    calls = []
+    address_url = SECRET_URL
+
+    class Gate:
+        def assert_capture_allowed(self, title, process, *, url=""):
+            calls.append((title, process, bool(url)))
+
+    monkeypatch.setattr(desktop_automation, "_ensure_per_monitor_dpi_awareness_v2", lambda: None)
+    monkeypatch.setattr(
+        desktop_automation, "_active_window",
+        lambda: (object(), SECRET_TITLE, "chrome.exe", 101),
+    )
+    monkeypatch.setattr(desktop_automation, "_window_handle", lambda _window: 202)
+    monkeypatch.setattr(desktop_automation, "_process_created_at", lambda _pid: 1000.0)
+    monkeypatch.setattr(desktop_automation, "_browser_url", lambda _window, _process: address_url)
+
+    _window, context = desktop_automation._context(Gate())
+
+    assert calls == [
+        (SECRET_TITLE, "chrome.exe", False),
+        (SECRET_TITLE, "chrome.exe", True),
+    ]
+    assert context["title"] == ""
+    assert context["url"] == ""
+    assert context["title_sha256"] == hashlib.sha256(SECRET_TITLE.casefold().encode()).hexdigest()
+    assert SECRET_TITLE not in repr(context)
+    assert "URL-SECRET" not in repr(context)
+    assert "fragment-secret" not in repr(context)
+    assert context["process_created_at"] == 1000.0
+
+
+def test_browser_screenshot_is_rejected_before_any_camera_or_pixel_acquisition(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        desktop_automation, "_context",
+        lambda _gate, target=None: (object(), {
+            "process_name": "msedge.exe", "process_id": 12,
+            "process_created_at": 50.0, "hwnd": 34,
+        }),
+    )
+    monkeypatch.setattr(
+        desktop_automation, "_get_camera",
+        lambda *_args: calls.append("camera") or object(),
+    )
+    monkeypatch.setattr(
+        desktop_automation, "_assert_no_password_fields",
+        lambda *_args, **_kwargs: calls.append("password_scan"),
+    )
+
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="Browser screenshot capture is disabled"):
+        desktop_automation.capture_screen(object(), target="hwnd:34", activate_target=False)
+
+    assert calls == []
+
+
+def test_password_edit_name_and_automation_id_are_redacted_at_uia_source(monkeypatch):
+    control = _EditControl()
+    monkeypatch.setattr(desktop_automation, "_is_password_edit_control", lambda *_: True)
+
+    record = desktop_automation._element_record(control)
+
+    assert record["sensitive"] is True
+    assert record["name"] == ""
+    assert record["automation_id"] == ""
+    assert record["control_type"] == "Edit"
+    assert "PASSWORD-VALUE-SECRET" not in repr(record)
+    assert "passwordInput" not in repr(record)
+
+
+def test_observation_backends_do_not_return_password_edit_labels(monkeypatch):
+    control = _EditControl()
+    monkeypatch.setattr(desktop_automation, "_is_password_edit_control", lambda *_: True)
+    monkeypatch.setattr(desktop_automation, "_context", lambda *_args, **_kwargs: (
+        object(), {
+            "title": "Notepad",
+            "title_sha256": hashlib.sha256(b"notepad").hexdigest(),
+            "process_name": "notepad.exe",
+            "process_id": 101,
+            "process_created_at": 1000.0,
+            "hwnd": 202,
+        },
+    ))
+    monkeypatch.setattr(
+        desktop_automation, "_iter_controls",
+        lambda *_args, **_kwargs: iter([control]),
+    )
+
+    ordinary = desktop_automation.observe_active_window(object())
+    hybrid = desktop_automation.observe_active_window_for_hybrid(object())
+
+    for result in (ordinary, hybrid):
+        rendered = repr(result)
+        assert "PASSWORD-VALUE-SECRET" not in rendered
+        assert "passwordInput" not in rendered
+        assert result["elements"][0]["sensitive"] is True
+        assert result["elements"][0]["name"] == ""
+
+
+def test_unknown_edit_sensitivity_blocks_observation_instead_of_dropping_the_field(monkeypatch):
+    control = _EditControl()
+    def unknown(*_args):
+        raise RuntimeError("IsPassword unavailable")
+    monkeypatch.setattr(desktop_automation, "_is_password_edit_control", unknown)
+    with pytest.raises(SafetyError, match="sensitivity could not be verified"):
+        desktop_automation._element_record(control)
+
+
+def test_process_restart_with_reused_pid_hwnd_and_title_invalidates_observation(monkeypatch):
+    first = _make_observation(_identity_raw(created_at=1000.0), ttl_seconds=5.0)
+    restarted = _identity_raw(created_at=1001.0)
+    monkeypatch.setattr(
+        "orchestrator.perception.capture._observe_raw",
+        lambda *_args, **_kwargs: restarted,
+    )
+    monkeypatch.setattr(
+        "orchestrator.perception.capture._capture_raw",
+        lambda *_args, **_kwargs: pytest.fail("UIA-only identity check must not capture pixels"),
+    )
+
+    with pytest.raises(CaptureContractError, match="identity or fingerprint changed"):
+        observe_desktop(
+            object(), CaptureRequest(include_frame=False),
+            expected_observation=first,
+        )
+
+
+def test_window_identity_matches_only_the_same_process_incarnation():
+    first = WindowIdentity(
+        101, 202, "notepad.exe", "a" * 64, process_created_at=1000.0,
+    )
+    reused = WindowIdentity(
+        101, 202, "notepad.exe", "a" * 64, process_created_at=1001.0,
+    )
+    assert not first.matches(reused)
+
+
+def test_mixed_dpi_transform_supports_negative_monitor_coordinates():
+    transform = CoordinateTransform(
+        crop_origin=(-1600, -200),
+        crop_size=(800, 600),
+        window_rect=(-1600, -200, -400, 700),
+        virtual_screen_rect=(-1920, -200, 1920, 1080),
+        dpi_scale=(1.5, 1.5),
+    )
+    assert transform.frame_point_to_desktop((10, 10)) == (-1585, -185)
+    mapped = transform.frame_rect_to_desktop((10, 20, 110, 120))
+    assert mapped == (-1585, -170, -1435, -20)
+    assert transform.desktop_rect_to_frame(mapped) == (10, 20, 110, 120)
+
+
+def test_capture_metadata_requires_explicit_verified_dpi_scale():
+    capture = {
+        "frame_origin": [0, 0],
+        "width": 40,
+        "height": 30,
+        "window_bounds": [0, 0, 40, 30],
+        "virtual_screen_bounds": [0, 0, 1920, 1080],
+    }
+    with pytest.raises(CoordinateTransformError, match="verified geometry"):
+        CoordinateTransform.from_capture(capture)
+
+    capture["dpi_scale"] = [1.0, 1.0]
+    capture["width"] = 40.5
+    with pytest.raises(CoordinateTransformError, match="verified geometry"):
+        CoordinateTransform.from_capture(capture)
+
+
+def test_monitor_topology_change_that_excludes_mapped_region_is_rejected():
+    transform = CoordinateTransform(
+        crop_origin=(-1920, 0),
+        crop_size=(800, 600),
+        window_rect=(-1920, 0, -1120, 600),
+        virtual_screen_rect=(-1920, 0, 1920, 1080),
+        dpi_scale=(1.0, 1.0),
+    )
+    with pytest.raises(CoordinateTransformError):
+        transform.frame_rect_to_desktop((700, 500, 810, 590))

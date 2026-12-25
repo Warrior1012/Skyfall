@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import math
 import time
 from typing import Callable
 from uuid import uuid4
@@ -161,12 +162,21 @@ def _make_observation(raw: dict, *, ttl_seconds: float) -> DesktopObservation:
     pid = window.get("process_id")
     hwnd = window.get("hwnd")
     process_name = window.get("process_name")
+    process_created_at = window.get("process_created_at")
     title_sha256 = window.get("title_sha256")
     fingerprint = raw.get("uia_fingerprint")
     if (
         type(pid) is not int or pid <= 0
         or type(hwnd) is not int or hwnd <= 0
         or not isinstance(process_name, str) or not process_name.strip()
+        or (
+            process_created_at is not None and (
+                isinstance(process_created_at, bool)
+                or not isinstance(process_created_at, (int, float))
+                or not math.isfinite(process_created_at)
+                or process_created_at <= 0
+            )
+        )
         or not isinstance(title_sha256, str) or len(title_sha256) != 64
         or not isinstance(fingerprint, str) or len(fingerprint) != 64
     ):
@@ -203,6 +213,7 @@ def _make_observation(raw: dict, *, ttl_seconds: float) -> DesktopObservation:
             handle=hwnd,
             process_name=process_name,
             title_sha256=title_sha256,
+            process_created_at=process_created_at,
         ),
         elements=tuple(elements),
         observed_monotonic=time.monotonic(),
@@ -222,9 +233,15 @@ def _capture_matches_window(capture: dict, expected: WindowIdentity) -> bool:
         and window.get("hwnd") == expected.handle
         and isinstance(window.get("process_name"), str)
         and window["process_name"].casefold() == expected.process_name.casefold()
-        and isinstance(window.get("title"), str)
-        and hashlib.sha256(window["title"].casefold().encode("utf-8")).hexdigest()
-            == expected.title_sha256
+        and (
+            window.get("title_sha256")
+            if isinstance(window.get("title_sha256"), str)
+            else (
+                hashlib.sha256(window["title"].casefold().encode("utf-8")).hexdigest()
+                if isinstance(window.get("title"), str) else None
+            )
+        ) == expected.title_sha256
+        and window.get("process_created_at") == expected.process_created_at
     )
 
 
