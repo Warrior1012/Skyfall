@@ -245,3 +245,13 @@ def test_cli_and_mcp_startup_write_only_non_sensitive_lifecycle_metadata():
     assert 'logging.getLogger("skyfall.runtime").info' in cli
     assert 'logging.getLogger("skyfall.runtime").info' in mcp
     assert "objective" not in cli[cli.index('logging.getLogger("skyfall.runtime").info'):cli.index('logging.getLogger("skyfall.runtime").info') + 250]
+
+
+def test_installer_acceptance_script_covers_upgrade_and_user_data_preservation():
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "installer" / "acceptance_smoke.ps1").read_text(encoding="utf-8")
+    assert "clean per-user installation" in source
+    assert "in-place application upgrade preserves user data" in source
+    assert "default uninstall removes app but preserves user data" in source
+    assert "Refusing destructive installer acceptance test" in source
+    assert "-Confirm:$false" in source
