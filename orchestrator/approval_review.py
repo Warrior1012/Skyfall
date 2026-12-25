@@ -109,6 +109,7 @@ class ApprovalReviewManager:
         state_store=None,
         session_id: str | None = None,
         policy_gate: PolicyGate | None = None,
+        context_text: str = "",
     ):
         if type(approval_ttl_seconds) is not int or not 5 <= approval_ttl_seconds <= 600:
             raise ApprovalReviewError("Approval TTL must be between 5 and 600 seconds.")
@@ -124,7 +125,10 @@ class ApprovalReviewManager:
         self.safety_gate = safety_gate or SafetyGate(None, "PRIVATE")
         if policy_gate is not None and not callable(getattr(policy_gate, "assess_hybrid_action", None)):
             raise ApprovalReviewError("policy_gate must be the configured V4 PolicyGate.")
+        if not isinstance(context_text, str) or len(context_text) > 1000:
+            raise ApprovalReviewError("Policy context must be a bounded string of at most 1000 characters.")
         self._policy_gate = policy_gate
+        self._context_text = context_text
         self._approval_ttl_s = approval_ttl_seconds
         self._state_store = state_store
         self.session_id = session_id
@@ -144,7 +148,9 @@ class ApprovalReviewManager:
         """Re-evaluate risk from V4 policy; proposal risk may only raise the floor."""
         try:
             if self._policy_gate is not None:
-                policy_decision = self._policy_gate.assess_hybrid_action(proposal)
+                policy_decision = self._policy_gate.assess_hybrid_action(
+                    proposal, context_text=self._context_text,
+                )
                 if policy_decision.blocked:
                     raise ApprovalReviewError(
                         "V4 PolicyGate blocked this desktop action: " + ",".join(policy_decision.reasons)
