@@ -107,8 +107,10 @@ Only unique, visible, enabled, non-sensitive UIA controls can become actionable.
 OCR text and OpenCV geometry candidates remain hints and are rejected for
 click/type proposals. Text entry must be an exact substring of the user's
 objective and is moved into the ephemeral SessionVault before proposal
-construction. The normal evidence-bound approval, PolicyGate risk
+construction. The normal evidence-bound approval, trusted hybrid SafetyGate risk
 classification, UIA revalidation, and postcondition verification still apply.
+The hybrid approval path is not yet unified with the V4 DAG PolicyGate; see
+[hybrid integration](hybrid_integration.md) and [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 Each vision request uses the single-slot GPU lease and an explicit reservation
 (default 4096 MiB, manager ceiling 4608 MiB). Ollama receives \`keep_alive=0\`
