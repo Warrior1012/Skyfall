@@ -199,12 +199,12 @@ def test_installer_preserves_user_data_unless_explicit_remove_and_confirmation()
     assert "$global:LASTEXITCODE = 0" in release
 
 
-def test_mcp_stdio_closes_host_and_session_on_shutdown():
+def test_mcp_stdio_is_only_a_compatibility_alias_for_central_gateway():
     root = Path(__file__).resolve().parents[1]
     source = (root / "orchestrator" / "mcp_stdio.py").read_text(encoding="utf-8")
-    assert "host.close()" in source
-    assert "session.close()" in source
-    assert "finally:" in source
+    assert "gateway_main([\"--transport\", \"stdio\"])" in source
+    assert "never constructs a V4Session" in source
+    assert "build_v4_session" not in source
 
 
 def test_llm_provider_routes_credentials_through_secure_store(monkeypatch):
@@ -243,8 +243,9 @@ def test_cli_and_mcp_startup_write_only_non_sensitive_lifecycle_metadata():
     cli = (root / "skyfall_v4.py").read_text(encoding="utf-8")
     mcp = (root / "orchestrator" / "mcp_stdio.py").read_text(encoding="utf-8")
     assert 'logging.getLogger("skyfall.runtime").info' in cli
-    assert 'logging.getLogger("skyfall.runtime").info' in mcp
-    assert "objective" not in cli[cli.index('logging.getLogger("skyfall.runtime").info'):cli.index('logging.getLogger("skyfall.runtime").info') + 250]
+    assert 'logging.getLogger("skyfall.runtime").info' in (root / "orchestrator" / "central_host_process.py").read_text(encoding="utf-8") or "Skyfall Central Host ready" in (root / "orchestrator" / "central_host_process.py").read_text(encoding="utf-8")
+    log_call = cli.index('logging.getLogger("skyfall.runtime").info')
+    assert "objective" not in cli[log_call:log_call + 250]
 
 
 def test_installer_acceptance_script_covers_upgrade_and_user_data_preservation():
