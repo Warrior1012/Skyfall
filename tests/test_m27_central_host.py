@@ -560,6 +560,35 @@ def test_real_stdio_mcp_client_discovers_and_calls_tools_through_central_host():
             status = await client.call_tool("skyfall_status", {})
             assert status.structured_content["privacy_mode"] == "PRIVATE"
 
+        # Start three additional official MCP stdio clients at once. Each
+        # gets an independent Gateway subprocess and shares the one Host.
+        async def concurrent_mcp_client():
+            concurrent_parameters = StdioServerParameters(
+                command=sys.executable,
+                args=[
+                    "-m", "orchestrator.mcp_gateway", "--transport", "stdio",
+                    "--pipe-name", pipe,
+                ],
+                cwd=root,
+                env={
+                    **{
+                        key: value for key, value in os.environ.items()
+                        if key.upper() in {
+                            "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP",
+                            "LOCALAPPDATA", "APPDATA", "USERPROFILE", "PYTHONHOME",
+                        }
+                    },
+                    "PYTHONPATH": root,
+                },
+            )
+            async with Client(concurrent_parameters) as concurrent_client:
+                concurrent_tools = await concurrent_client.list_tools()
+                assert "skyfall_status" in {tool.name for tool in concurrent_tools.tools}
+                concurrent_status = await concurrent_client.call_tool("skyfall_status", {})
+                assert concurrent_status.structured_content["privacy_mode"] == "PRIVATE"
+
+        await asyncio.gather(*(concurrent_mcp_client() for _ in range(3)))
+
         # Additional native IPC clients share the same Central Host. Request
         # IDs are replay-checked across fresh Named Pipe connections.
         native_client = WindowsNamedPipeClient(pipe_name=pipe, timeout_seconds=5.0)
