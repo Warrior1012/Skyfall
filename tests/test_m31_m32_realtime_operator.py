@@ -26,6 +26,7 @@ from orchestrator.realtime.contracts import RealtimeToolCall, ProviderMode
 from orchestrator.realtime.context import (
     RealtimeContextBuilder, RealtimeContextCache, RealtimeContextError,
 )
+from orchestrator.realtime.policy_bridge import RealtimePolicyBridgeError
 from orchestrator.realtime.operator import (
     CoordinatedRealtimePolicyBridge, RealtimeActionCoordinator,
     RealtimeToolExecutionResult, TypedApprovalResponse,
