@@ -130,3 +130,28 @@ def test_speaker_rejects_invalid_pcm_and_interrupts_inflight_write():
             await task
         assert stream.aborted and not speaker.active
     run(scenario())
+
+
+
+def test_m28_local_sapi_speech_adapter_reuses_speaker_and_supports_stop():
+    from orchestrator.realtime.audio.speech import LocalSpeechOutput, SpeechOutputError
+
+    class FakeSpeaker:
+        def __init__(self):
+            self.calls = []
+            self.stops = 0
+        def speak(self, text, *, wait=True, interrupt=False):
+            self.calls.append((text, wait, interrupt))
+            return True
+        def stop(self):
+            self.stops += 1
+
+    speaker = FakeSpeaker()
+    output = LocalSpeechOutput(speaker=speaker)
+    assert output.speak("A short privacy-screened summary", interrupt=True)
+    assert speaker.calls == [("A short privacy-screened summary", False, True)]
+    output.stop()
+    assert speaker.stops == 1
+    run(output.close())
+    with pytest.raises(SpeechOutputError, match="closed"):
+        output.speak("late speech")

@@ -62,7 +62,7 @@ The local provider can convert a tool_call_request into the shared RealtimeToolC
 
 WindowsMicrophoneCapture opens sounddevice.InputStream only after start(confirmed=True). The M30 core must pass that latch only after explicit microphone consent has been obtained through its typed startup flow. The device class does not mint consent. It captures 16 kHz mono PCM16 into a bounded in-memory queue, drops and overwrites the oldest queued chunk on overrun, and provides forward_to_session() to feed the core's consented submit_audio path. Each handed-off chunk is zeroed afterwards. No raw recording is written to disk.
 
-WindowsAudioPlayback streams PCM16 to a local sounddevice.OutputStream. It bounds in-flight chunks and aborts/closes the output stream on Stop or cancellation. It does not open the microphone. M28 SAPI Speaker remains a separate local text-to-speech option; it is not an audio-chunk encoder.
+WindowsAudioPlayback streams PCM16 to a local sounddevice.OutputStream. It bounds in-flight chunks and aborts/closes the output stream on Stop or cancellation. It does not open the microphone. LocalSpeechOutput reuses M28's SAPI Speaker for short, already-screened text responses in non-blocking mode and preserves its Stop interruption path. SAPI text synthesis is not treated as an audio-chunk encoder.
 
 Linux tests inject fake audio streams and a fake model. They do not prove Windows device enumeration, permissions, physical microphone/speaker timing, driver behavior, or hardware cleanup.
 
