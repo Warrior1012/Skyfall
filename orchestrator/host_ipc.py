@@ -15,6 +15,8 @@ import sys
 import threading
 import time
 from typing import Any, Callable, Mapping
+
+from .secret_vault import contains_credential_material
 from uuid import uuid4
 
 IPC_PROTOCOL_VERSION = "1.0"
@@ -127,7 +129,12 @@ class IPCResponse:
 
 
 def encode_frame(message: Mapping[str, Any]) -> bytes:
-    """Serialize a dict as a 4-byte big-endian length-prefixed UTF-8 JSON frame."""
+    """Serialize bounded JSON while preventing raw credential transit over IPC."""
+    if contains_credential_material(message):
+        raise HostIPCError(
+            "E_IPC_SECRET",
+            "IPC payload contains credential-like material; transfer only an authorized vault reference.",
+        )
     try:
         body = json.dumps(
             message, ensure_ascii=False, separators=(",", ":"), allow_nan=False
@@ -160,6 +167,11 @@ def decode_frame(raw: bytes) -> dict[str, Any]:
         raise HostIPCError("E_IPC_JSON", "IPC frame contains invalid UTF-8 or JSON.") from None
     if not isinstance(parsed, dict):
         raise HostIPCError("E_IPC_SCHEMA", "IPC message must be a JSON object.")
+    if contains_credential_material(parsed):
+        raise HostIPCError(
+            "E_IPC_SECRET",
+            "IPC frame contains credential-like material; transfer only an authorized vault reference.",
+        )
     return parsed
 
 
