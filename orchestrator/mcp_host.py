@@ -1,8 +1,9 @@
-"""Single-process MCP desktop host backed by Skyfall's guarded Windows runtime.
+"""Central-Host-owned desktop service backing the official M27 MCP Gateway.
 
-The MCP process owns the desktop runtime, visible Stop window, typed approval UI,
-and the one-action dispatcher. MCP clients can propose and request execution,
-but cannot self-approve, send coordinates, or bypass the PolicyGate.
+This object exists only inside the persistent Central Host process. The
+separate MCP Gateway owns no V4Session, desktop runtime, secret vault or
+approval authority. Clients can propose and request execution, but cannot
+self-approve, send coordinates, or bypass the PolicyGate.
 """
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ class _PendingDesktopTask:
     proposal: object
     decision: object | None
     executing: bool = False
+    cleanup_started: bool = False
 
 
 _TERMINAL_STATES = {
@@ -70,6 +72,9 @@ class SkyfallMCPDesktopHost:
         self._execute_lock = threading.Lock()
         self._pending: _PendingDesktopTask | None = None
         self._closed = False
+        self._stop_epoch = 0
+        self._cleanup_threads: set[threading.Thread] = set()
+
 
         from .mcp_server import SkyfallMCPService
         self.service = SkyfallMCPService(
@@ -123,8 +128,14 @@ class SkyfallMCPDesktopHost:
             raise MCPDesktopHostError("Task objective must contain 1–500 characters.")
         with self._lock:
             self._expire_pending_locked()
-            if self._pending is not None:
-                raise MCPDesktopHostError("Another desktop action is pending; finish or cancel it first.")
+            self._cleanup_threads = {
+                thread for thread in self._cleanup_threads if thread.is_alive()
+            }
+            if self._pending is not None or self._execute_lock.locked() or self._cleanup_threads:
+                raise MCPDesktopHostError(
+                    "Another desktop action is pending or Host cleanup is still in progress."
+                )
+            proposal_epoch = self._stop_epoch
 
         runtime = None
         stop_control = None
@@ -170,18 +181,17 @@ class SkyfallMCPDesktopHost:
                 raise MCPDesktopHostError("The proposed action is under-classified by the trusted policy.")
 
             runtime.approvals.register_proposal(proposal)
-            review = runtime.approvals.request_review(proposal.proposal_id)
+            # MCP execution is stricter than generic L1 automation: every
+            # tool-triggered dispatch requires a fresh visible human receipt.
+            runtime.approvals.request_review(proposal.proposal_id)
             decision = None
-            if not review["requires_human"]:
-                decision = runtime.approvals.auto_decision_if_allowed(proposal.proposal_id)
-            else:
-                runtime.controller.awaiting_approval(proposal.proposal_id)
+            runtime.controller.awaiting_approval(proposal.proposal_id)
 
             task = _PendingDesktopTask(runtime, stop_control, observation, proposal, decision)
             with self._lock:
                 self._expire_pending_locked()
-                if self._closed or self._pending is not None:
-                    raise MCPDesktopHostError("A concurrent desktop proposal already occupies the host.")
+                if self._closed or self._pending is not None or self._stop_epoch != proposal_epoch:
+                    raise MCPDesktopHostError("A concurrent Stop or desktop proposal interrupted proposal creation.")
                 self._pending = task
             return proposal
         except Exception:
@@ -189,7 +199,7 @@ class SkyfallMCPDesktopHost:
             raise
 
     def execute_authorized(self, proposal_id: str) -> dict:
-        """Require visible typed approval, re-observe the exact HWND, then dispatch once."""
+        """Require a fresh typed human receipt at every risk level, then dispatch once."""
         if not isinstance(proposal_id, str) or not proposal_id:
             raise MCPDesktopHostError("Proposal ID is required.")
         if not self._execute_lock.acquire(blocking=False):
@@ -215,51 +225,48 @@ class SkyfallMCPDesktopHost:
             if remaining <= 0:
                 raise MCPDesktopHostError("Proposal evidence expired; create a new proposal.")
 
-            decision = task.decision
-            if proposal.risk_level >= RiskLevel.L2_CONFIRM:
-                confirmation = "APPROVE" if proposal.risk_level == RiskLevel.L3_EXPLICIT else "YES"
-                preview_text = None
-                if proposal.action_type == "type_text":
-                    # Never reveal a sensitive value in the approval UI. The
-                    # user sees the destination and a redacted summary; the
-                    # one-time value remains available only to the local sink.
-                    preview_text = "[REDACTED: text will be entered into the selected field]"
-                answer = task.stop_control.request_approval(
-                    proposal,
-                    confirmation_word=confirmation,
-                    preview_text=preview_text,
-                    timeout=max(0.1, min(remaining, 120.0)),
-                )
-                runtime.controller.check()
-                if not isinstance(answer, str) or answer.strip().upper() != confirmation:
-                    current = self._observe_target(task)
-                    runtime.controller.observed(current)
-                    runtime.approvals.record_decision(
-                        proposal.proposal_id,
-                        approved=False,
-                        channel="typed",
-                        current_observation=current,
-                        reason="mcp_user_denied_or_cancelled",
-                    )
-                    return {
-                        "status": "denied",
-                        "executed": False,
-                        "verified": False,
-                        "error_code": "E_USER_DENIED",
-                    }
-
+            # Every MCP dispatch, including L1_AUTO, requires an explicit
+            # Host-visible human decision and a single-use ApprovalDecision.
+            confirmation = "APPROVE" if proposal.risk_level == RiskLevel.L3_EXPLICIT else "YES"
+            preview_text = None
+            if proposal.action_type == "type_text":
+                # Never reveal a sensitive value in the approval UI. The
+                # user sees the destination and a redacted summary; the
+                # one-time value remains available only to the local sink.
+                preview_text = "[REDACTED: text will be entered into the selected field]"
+            answer = task.stop_control.request_approval(
+                proposal,
+                confirmation_word=confirmation,
+                preview_text=preview_text,
+                timeout=max(0.1, min(remaining, 120.0)),
+            )
+            runtime.controller.check()
+            if not isinstance(answer, str) or answer.strip().upper() != confirmation:
                 current = self._observe_target(task)
                 runtime.controller.observed(current)
-                decision = runtime.approvals.record_decision(
+                runtime.approvals.record_decision(
                     proposal.proposal_id,
-                    approved=True,
+                    approved=False,
                     channel="typed",
                     current_observation=current,
-                    reason="mcp_visible_host_typed_approval",
+                    reason="mcp_user_denied_or_cancelled",
                 )
-            else:
-                current = self._observe_target(task)
-                runtime.controller.observed(current)
+                return {
+                    "status": "denied",
+                    "executed": False,
+                    "verified": False,
+                    "error_code": "E_USER_DENIED",
+                }
+
+            current = self._observe_target(task)
+            runtime.controller.observed(current)
+            decision = runtime.approvals.record_decision(
+                proposal.proposal_id,
+                approved=True,
+                channel="typed",
+                current_observation=current,
+                reason="mcp_visible_host_typed_approval",
+            )
 
             runtime.controller.check()
             result = runtime.dispatcher.dispatch(
@@ -296,6 +303,52 @@ class SkyfallMCPDesktopHost:
                 self._clear_pending(task, "mcp_action_finished")
             self._execute_lock.release()
 
+    def request_stop(self, reason: str = "mcp_stop_request") -> dict:
+        """Cancel the active desktop task without permanently closing the Host.
+
+        This method deliberately does not acquire the Central Host's ordinary
+        request lock. The controller cancellation is signalled before cleanup.
+        """
+        clean_reason = str(reason or "mcp_stop_request").strip()[:120]
+        with self._lock:
+            self._stop_epoch += 1
+            task, self._pending = self._pending, None
+        if task is not None:
+            try:
+                # Signal the controller synchronously; native UI cleanup is
+                # deferred so Stop never waits behind an ordinary request.
+                task.runtime.controller.cancel(clean_reason)
+            except Exception:
+                pass
+            self._schedule_cleanup(task, clean_reason)
+        return {
+            "stop_requested": True,
+            "active_task_cancelled": task is not None,
+            "cleanup_scheduled": task is not None,
+            "host_closed": self._closed,
+        }
+
+    def _schedule_cleanup(self, task: _PendingDesktopTask, reason: str) -> None:
+        with self._lock:
+            if task.cleanup_started:
+                return
+            task.cleanup_started = True
+
+            def cleanup_worker():
+                try:
+                    self._cleanup(task.runtime, task.stop_control, reason)
+                finally:
+                    with self._lock:
+                        self._cleanup_threads.discard(threading.current_thread())
+
+            thread = threading.Thread(
+                target=cleanup_worker,
+                name="SkyfallHostStopCleanup",
+                daemon=True,
+            )
+            self._cleanup_threads.add(thread)
+        thread.start()
+
     def _observe_target(self, task: _PendingDesktopTask):
         runtime, proposal = task.runtime, task.proposal
         if self.target_observer is not None:
@@ -323,13 +376,13 @@ class SkyfallMCPDesktopHost:
         if datetime.now(timezone.utc) < task.proposal.expires_at_utc:
             return
         self._pending = None
-        self._cleanup(task.runtime, task.stop_control, "mcp_proposal_expired")
+        self._schedule_cleanup(task, "mcp_proposal_expired")
 
     def _clear_pending(self, task: _PendingDesktopTask, reason: str) -> None:
         with self._lock:
             if self._pending is task:
                 self._pending = None
-        self._cleanup(task.runtime, task.stop_control, reason)
+        self._schedule_cleanup(task, reason)
 
     @staticmethod
     def _cleanup(runtime, stop_control, reason: str) -> None:
@@ -366,7 +419,16 @@ class SkyfallMCPDesktopHost:
             self._closed = True
             task, self._pending = self._pending, None
         if task is not None:
-            self._cleanup(task.runtime, task.stop_control, "mcp_host_shutdown")
+            try:
+                task.runtime.controller.cancel("mcp_host_shutdown")
+            except Exception:
+                pass
+            self._schedule_cleanup(task, "mcp_host_shutdown")
+        with self._lock:
+            cleanup_threads = tuple(self._cleanup_threads)
+        for thread in cleanup_threads:
+            if thread is not threading.current_thread():
+                thread.join(2.0)
 
 
 # Short public name for tests and integrations; both names refer to the same host class.
