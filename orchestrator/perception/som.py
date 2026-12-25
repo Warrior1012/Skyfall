@@ -186,7 +186,6 @@ class SomSnapshot:
         return {
             "observation_id": self.observation_id,
             "fingerprint": self.fingerprint,
-            "scope": self.scope,
             "candidates": tuple(
                 {
                     "candidate_id": item.candidate_id,
