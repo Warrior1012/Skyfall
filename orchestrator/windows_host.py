@@ -524,6 +524,7 @@ def build_windows_hybrid_runtime(
         )
 
     session_vault = SessionVault()
+    text_sink_capability = session_vault.issue_local_sink_capability("windows_host.text_entry")
     model_proposer = LocalHybridStepProposer(
         session.planner.generate_bounded_text, safety_gate,
         stop_check=controller.check,
@@ -663,7 +664,11 @@ def build_windows_hybrid_runtime(
         elif proposal.action_type == "type_text":
             stop_check()
             try:
-                text_value = session_vault.take(proposal.params.get("secret_ref", ""))
+                text_value = session_vault.take_for_local_sink(
+                    proposal.params.get("secret_ref", ""),
+                    caller_skill="windows_host.text_entry",
+                    capability=text_sink_capability,
+                )
             except Exception:
                 raise WindowsHostError("Approved text is unavailable in the active session vault.") from None
             try:
