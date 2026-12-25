@@ -14,7 +14,7 @@ from orchestrator.perception.coordinate_transform import CoordinateTransform, Co
 from orchestrator.perception.frame_gate import FrameGate
 from orchestrator.perception.som import GroundingError, build_som_snapshot, render_som_overlay
 
-from desktop_automation import DesktopAutomationError
+from desktop_automation import DesktopAutomationError, observe_active_window_for_hybrid
 from orchestrator.perception.capture import CaptureRequest, observe_desktop
 
 _OCR_ENGINE = None
