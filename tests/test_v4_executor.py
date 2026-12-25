@@ -488,3 +488,68 @@ def test_executor_redacts_legacy_output_that_becomes_sensitive_by_input_taint(tm
     assert "customer-notes.txt" not in repr(row)
     assert "customer-notes.txt" not in repr(executor._session_outputs)
     executor.clear_plan_secrets("plan-001")
+
+
+def test_paused_sensitive_paramref_retains_vault_only_for_same_process_resume(tmp_path):
+    registry = SkillRegistry([
+        SkillSpec(
+            "read_private", 1, "Read private local content.",
+            outputs=(OutputSpec("content", ValueType.STRING, sensitive=True),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        ),
+        SkillSpec(
+            "send_private", 1, "Send approved private content externally.",
+            params=(ParamSpec("body", ValueType.STRING, sensitive=True),),
+            outputs=(OutputSpec("sent", ValueType.BOOLEAN, taint_from_params=()),),
+            base_risk=RiskLevel.L2_CONFIRM, side_effect=SideEffect.NETWORK,
+            idempotent=False, uses_network=True,
+        ),
+    ])
+    raw = """{
+      "version":1,"objective":"Read and send approved private content","nodes":[
+        {"id":"read","skill":"read_private","params":{}},
+        {"id":"send","skill":"send_private","params":{
+          "body":{"$ref":{"node":"read","output":"content"}}
+        },"depends_on":["read"]}
+      ]
+    }"""
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    from orchestrator.secret_vault import SecretParamRef
+    seen = []
+    runtime.register(
+        "read_private", 1,
+        execute=lambda _ctx, _params: {"content": "PRIVATE-RESUME-PAYLOAD"},
+    )
+    def send(ctx, params):
+        assert isinstance(params["body"], SecretParamRef)
+        seen.append(ctx.read_sensitive_param("body"))
+        return {"sent": True}
+    runtime.register(
+        "send_private", 1, execute=send,
+        verify=lambda _ctx, _params, outputs: outputs.get("sent") is True,
+    )
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+
+    paused = executor.run(
+        validated, plan_id="plan-001", workspace=workspace,
+        approval_handler=lambda _decision: None,
+    )
+    assert paused.status == "paused"
+    assert "plan-001" in executor._session_outputs
+    assert "plan-001" in executor._plan_vaults
+    assert isinstance(
+        executor._session_outputs["plan-001"]["read"]["content"], SecretParamRef,
+    )
+
+    resumed = executor.run(
+        validated, plan_id="plan-001", workspace=workspace,
+        approval_handler=lambda decision: policy.record_human_approval(
+            decision, confirmation_channel="typed",
+        ),
+        resume=True,
+    )
+    assert resumed.status == "completed"
+    assert seen == ["PRIVATE-RESUME-PAYLOAD"]
+    assert "plan-001" not in executor._session_outputs
+    assert "plan-001" not in executor._plan_vaults
