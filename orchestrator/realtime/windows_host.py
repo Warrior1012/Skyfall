@@ -88,7 +88,7 @@ class WindowsRealtimeHost:
             resolved_result_sink = getattr(provider, "send_tool_result", None)
         if not callable(resolved_observer) or not callable(resolved_result_sink):
             raise WindowsRealtimeHostError(
-                "V4 runtime observer and bounded provider send_tool_result sink are required."
+                "V4 runtime observer and bounded provider result-sink callback are required."
             )
         if not isinstance(runtime.controller, TaskController):
             raise WindowsRealtimeHostError("Runtime must expose the existing V4 TaskController.")
