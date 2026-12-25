@@ -48,7 +48,7 @@ The legacy (bool, reason) verifier is not accepted by the LIVE dispatcher. It re
 The Windows host registers two exact, host-owned adapter IDs:
 
 - windows_host.uia_tree_change.v1: a click is considered matched only when a fresh post-action UIA observation for the same PID/HWND has a different UIA-backed fingerprint from the proposal's pre-action fingerprint. The visual screenshot difference returned by the click helper is ignored as verification evidence.
-- windows_host.edit_readback.v1: set_edit_text_exact performs the comparison inside the UIA adapter. Only the resulting boolean crosses into the evaluator; submitted or read-back text is never included in the evidence object, output summary, or audit record.
+- windows_host.edit_readback.v1: set_edit_text_exact performs the comparison inside the UIA adapter. Only the resulting boolean and the actual monotonic time of that comparison cross into the host evidence provider; submitted or read-back text is never included in the evidence object, output summary, or audit record. The evaluator allows this action-local readback to precede the final metadata observation, but still requires it to be after dispatch, fresh, and bound to the same proposal and PID/HWND.
 
 The Windows EvaluationPolicy allowlists only those two adapter IDs. The evaluator's default allowlists remain empty. OCR, geometry and VLM hints cannot establish VERIFIED or FAILED.
 
