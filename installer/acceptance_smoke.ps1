@@ -45,6 +45,9 @@ try {
     if (-not (Test-Path -LiteralPath $StartMenu -PathType Container)) {
         throw "The per-user Start Menu shortcut directory is missing."
     }
+    if (-not (Test-Path -LiteralPath (Join-Path $StartMenu "Skyfall.lnk") -PathType Leaf)) {
+        throw "The per-user Start Menu shortcut was not created."
+    }
 
     New-Item -ItemType Directory -Force -Path $UserDataRoot | Out-Null
     "preserve-this-user-data" | Set-Content -LiteralPath $Marker -Encoding UTF8
@@ -59,6 +62,9 @@ try {
     & $UninstallScript -Confirm:$false
     if (Test-Path -LiteralPath $InstallRoot) {
         throw "Uninstaller left application files behind."
+    }
+    if (Test-Path -LiteralPath $StartMenu) {
+        throw "Uninstaller left the Start Menu shortcut directory behind."
     }
     if (-not (Test-Path -LiteralPath $Marker -PathType Leaf)) {
         throw "Default uninstall deleted user data; this is a destructive regression."
