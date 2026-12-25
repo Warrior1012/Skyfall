@@ -1,14 +1,54 @@
+# Local environment and secrets
 .env
 .env.*
 !.env.example
-.venv/
-venv/
+
+# Python bytecode and virtual environments
 __pycache__/
 *.py[cod]
+*.pyd
+.venv/
+venv/
+env/
+ENV/
+
+# Python tooling and test output
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.prof
+
+# Packaging/build output
+build/
+dist/
+*.egg-info/
+
+# Local databases and SQLite journal files
 *.db
-*.sqlite
-*.sqlite3
 *.db-*
+*.sqlite
 *.sqlite-*
+*.sqlite3
 *.sqlite3-*
+
+# Local logs and temporary files
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE-local settings (keep shared project configuration out of this ignore)
+.idea/
