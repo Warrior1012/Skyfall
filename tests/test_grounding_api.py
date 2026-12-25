@@ -182,7 +182,7 @@ def test_locate_target_returns_read_only_observation_bound_metadata():
     assert match.desktop_bounds == (-90, 70, -30, 100)
     assert match.observation_id == snapshot.observation_id
     assert match.fingerprint == snapshot.fingerprint
-    assert match.actionable is True
+    assert not hasattr(match, "actionable")
     assert not hasattr(match, "action")
     assert not hasattr(match, "dispatch")
 
@@ -196,7 +196,7 @@ def test_locate_ocr_hint_never_grants_actionability():
     match = locate_target(snapshot, "Canvas title")
     assert match.source == "ocr"
     assert match.control_type is None
-    assert match.actionable is False
+    assert not hasattr(match, "actionable")
 
 
 def test_locate_rejects_ambiguous_exact_matches():
