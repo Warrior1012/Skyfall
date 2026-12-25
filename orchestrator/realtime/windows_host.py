@@ -1,4 +1,4 @@
-"""M33: supervised Windows host composition for the M30–M32 realtime stack.
+"""M33: supervised Windows host composition for the M30–M34 realtime stack.
 
 This module wires existing V4 authorities and M28's exact-HWND capture loop.
 It does not own screen capture, action policy, approvals, provider transport,
@@ -38,10 +38,10 @@ _TERMINAL_STATES = {
 class WindowsRealtimeHost:
     """Compose M30–M32 with one exact V4 runtime and injected Windows devices.
 
-    result_sink is deliberately mandatory. The M30 provider protocol does not
-    define tool-result continuation, and the current local Ollama adapter does
-    not pretend to support it. A provider/host adapter must explicitly supply
-    the bounded result transport before model tool calls can continue.
+    The provider's bounded send_tool_result method is used by default. A host
+    may inject an alternate result sink, but it is never silently discarded.
+    The M31 context pipeline is driven from the same M22 scoped frame that is
+    handed to M30; no second screen capture is introduced.
 
     Microphone capture starts only after RealtimeSession.start() has accepted
     typed session and microphone consent. Frames use M28's scoped capture and
