@@ -168,9 +168,16 @@ def test_windows_credential_store_refuses_non_windows_platform(monkeypatch):
 
 
 def test_dependency_inventory_marks_unknown_license_metadata_for_review():
-    from tools.generate_dependency_inventory import render_inventory
+    import importlib.util
 
-    rendered = render_inventory(
+    root = Path(__file__).resolve().parents[1]
+    script = root / "release_tools" / "generate_dependency_inventory.py"
+    spec = importlib.util.spec_from_file_location("skyfall_release_inventory", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    rendered = module.render_inventory(
         [{"name": "sample", "version": "1.2.3", "license": "UNKNOWN - verify upstream metadata", "url": ""}],
         1,
     )
@@ -188,7 +195,7 @@ def test_installer_preserves_user_data_unless_explicit_remove_and_confirmation()
     assert "$RemoveUserData" in uninstaller
     assert "DELETE SKYFALL DATA" in uninstaller
     assert "requirements-lock-win-py311.txt" in release
-    assert "generate_dependency_inventory.py" in release
+    assert "release_tools\\generate_dependency_inventory.py" in release
 
 
 def test_mcp_stdio_closes_host_and_session_on_shutdown():
@@ -221,7 +228,7 @@ def test_secure_store_uses_the_legacy_provider_credential_namespace():
 
 def test_credential_cli_never_accepts_secret_values_as_arguments():
     root = Path(__file__).resolve().parents[1]
-    source = (root / "tools" / "manage_credentials.py").read_text(encoding="utf-8")
+    source = (root / "release_tools" / "manage_credentials.py").read_text(encoding="utf-8")
     assert "getpass(" in source
     assert "set_secret(args.account, value)" in source
     assert 'add_argument("--account", choices=ACCOUNTS' in source
