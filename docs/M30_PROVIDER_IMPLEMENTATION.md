@@ -33,7 +33,7 @@ Conclusion: neither module is dead code. Their native Named Pipe runtime is Wind
 
 ## Provider adapter
 
-LocalOllamaProvider implements the shared async RealtimeProvider surface: connect, send_frame, send_audio, receive_events and close. It declares is_local=True and accepts only typed RealtimeSessionConfig with ProviderMode.LOCAL, provider_id=local and cloud_opt_in=False. It copies source packets into small bounded queues and returns promptly; one local frame worker and one local VAD/ASR worker publish typed events asynchronously. The frame queue replaces its oldest waiting frame with the newest observation, while audio queue overflow returns an explicit backpressure error. Both provider-owned queues enforce the core's configured item and byte budgets. Both provider-owned queues enforce configured item and byte ceilings (`frame_queue_items`/`frame_queue_bytes` and `audio_queue_items`/`audio_queue_bytes`).
+LocalOllamaProvider implements the shared async RealtimeProvider surface: connect, send_frame, send_audio, receive_events and close. It declares is_local=True and accepts only typed RealtimeSessionConfig with ProviderMode.LOCAL, provider_id=local and cloud_opt_in=False. It copies source packets into small bounded queues and returns promptly; one local frame worker and one local VAD/ASR worker publish typed events asynchronously. The frame queue replaces its oldest waiting frame with the newest observation, while audio queue overflow returns an explicit backpressure error. Both provider-owned queues enforce the core's configured item and byte budgets (`frame_queue_items`/`frame_queue_bytes` and `audio_queue_items`/`audio_queue_bytes`).
 
 It reuses the V4-owned LLMProvider. It does not create its own policy, credential store, cloud path or second capture authority. The vision model must come from the injected provider config's explicit ollama_vision_model setting or the constructor argument. It never falls back to the default text model; configure OLLAMA_VISION_MODEL with an installed vision-capable local model before enabling frame transport.
 
@@ -45,10 +45,10 @@ The shared core sends RealtimeFramePacket objects created only from a fresh M22 
 
 - Requires the exact shared RealtimeFramePacket type when the core contracts are installed.
 - Checks TTL and the pinned PID:HWND identity again.
-- Converts BGR24 to JPEG in memory with OpenCV, then calls the existing localhost-only LLMProvider.ollama_generate_vision method.
-- Does not capture the monitor, call DXcam, invoke OCR, retain a frame packet, or write an image to disk.
-- Copies only the frame payload into a provider-owned queue inside `send_frame`; the adapter retains no reference to the core packet. The core can wipe its packet immediately after the awaited method returns.
-- Copies the frame into a provider-owned bounded queue capped by both `frame_queue_items` and `frame_queue_bytes`; when full, it wipes the oldest waiting frame and keeps the newest observation. Inference runs on one worker so the core's send timeout is not held open.
+- Converts BGR24 to JPEG in memory with OpenCV, then calls the existing localhost-only LLMProvider.ollama_generate_vision method on a single background worker.
+- Does not capture the monitor, call DXcam, invoke OCR, retain the core frame packet, or write an image to disk.
+- Copies only the frame payload into a provider-owned bounded queue inside `send_frame`; the adapter retains no reference to the core packet. The core can wipe its packet immediately after the awaited method returns.
+- The provider queue is capped by both `frame_queue_items` and `frame_queue_bytes`; when full, it wipes the oldest waiting frame and keeps the newest observation. Inference runs on one worker so the core's short send timeout is not held open.
 
 M22 remains the screenshot authority. Browser full-window captures remain blocked at the capture boundary. The shared frame contract does not carry a browser flag because the core accepts only its scoped capture type; a frame cannot be manufactured by this provider. Browser viewport-only screenshots remain unavailable until M22 has a safe viewport-only capture source.
 
@@ -58,13 +58,13 @@ The shared RealtimeAudioPacket contains owned PCM16 little-endian audio. send_au
 
 A typed transcript event is emitted on success. Provider JSON may also yield typed text, transcript, audio-response or tool-call events. The current local audio-response convention is mono PCM16 at 24 kHz because the shared ProviderEvent does not carry audio format metadata. The playback adapter exposes the same format.
 
-The local provider can convert a tool_call_request into the shared RealtimeToolCall and ProviderEvent(TOOL_CALL). It does not execute it. The M30 RealtimeSession/RealtimePolicyBridge retains sole ownership of evidence checks, M21 credential screening, tool allowlisting, policy review, human approval, TaskController, dispatcher and postconditions.
+The local provider can convert a tool_call_request into the shared RealtimeToolCall and ProviderEvent(TOOL_CALL). It does not execute it. As the M31 follow-on integration seam, it also exposes bounded `send_tool_result(mapping)`: only the typed result fields (call/proposal IDs, allowlisted status, verification flag, error code, duration and optional bounded context) are accepted, retained in a four-entry in-memory queue, and included as explicitly untrusted context in the next fresh frame prompt. The provider never interprets a result as authority or as a new action. The M30 RealtimeSession/RealtimePolicyBridge and M31 coordinator retain sole ownership of evidence checks, M21 credential screening, tool allowlisting, policy review, human approval, TaskController, dispatcher and postconditions.
 
 ## Audio devices and M28 reuse
 
 WindowsMicrophoneCapture opens sounddevice.InputStream only after start(confirmed=True). The M30 core must pass that latch only after explicit microphone consent has been obtained through its typed startup flow. The device class does not mint consent. It captures 16 kHz mono PCM16 into a bounded in-memory queue, drops and overwrites the oldest queued chunk on overrun, and provides forward_to_session() to feed the core's consented submit_audio path. It also takes M28's shared microphone lock so it cannot collide with the existing M28 push-to-talk capture path. Each handed-off chunk is zeroed afterwards. No raw recording is written to disk.
 
-WindowsAudioPlayback streams PCM16 to a local sounddevice.OutputStream. It bounds in-flight chunks and aborts/closes the output stream on Stop or cancellation. It does not open the microphone. LocalSpeechOutput reuses M28's SAPI Speaker for short, already-screened text responses in non-blocking mode and preserves its Stop interruption path. SAPI text synthesis is not treated as an audio-chunk encoder.
+WindowsAudioPlayback streams PCM16 to a local sounddevice.OutputStream. It bounds in-flight chunks and aborts/closes the output stream on Stop or cancellation. It does not open the microphone. LocalSpeechOutput constructs M28's SAPI Speaker on a dedicated owner thread and queues short, already-screened text responses using Speaker.speak(wait=False). The worker serializes every SAPI call on that owner thread; Stop invalidates queued text and enqueues an owner-thread purge command, avoiding COM cross-thread access and a race where M28's blocking speak loop could clear a just-set cancellation flag. Its queue is bounded and close joins the worker. SAPI text synthesis is not treated as an audio-chunk encoder.
 
 Linux tests inject fake audio streams and a fake model. They do not prove Windows device enumeration, permissions, physical microphone/speaker timing, driver behavior, or hardware cleanup.
 
@@ -76,7 +76,7 @@ Linux tests inject fake audio streams and a fake model. They do not prove Window
 - No automated test makes an Ollama, cloud, or other real API request.
 - Hosted API cost introduced by this PR is $0. This is not a claim that future realtime hosted audio/video can meet the $1/month budget.
 - Frame and audio buffers are not logged or persisted. Mutable provider-owned arrays/buffers are overwritten best-effort. Python immutable bytes, NumPy/native model copies, OS buffers and audio-driver buffers cannot be promised cryptographically erased.
-- Provider media calls are bounded by packet dimensions/bytes, 15-second audio utterances, bounded frame/audio queues, bounded event wait and request timeout. Frame inference runs off the core's short send call; if the 5-second observation TTL expires before inference finishes, its result is discarded. Cancellation signals blocking work and returns promptly instead of waiting for a non-cancellable native thread; underlying local HTTP/Whisper work may finish in the background and can retain native/immutable copies until its own timeout. Provider errors become terminal shared ERROR events so the core can stop the session safely.
+- Provider media calls are bounded by packet dimensions/bytes, 15-second audio utterances, bounded frame/audio queues, bounded event wait and request timeout. Frame inference runs off the core's short send call; if the 5-second observation TTL expires before inference finishes, its result is discarded. Cancellation signals blocking work and returns promptly instead of waiting for a non-cancellable native thread. Worker-owned frame, VAD and Whisper input copies are wiped in the worker's finally block only after the blocking call actually returns; native/immutable copies held inside HTTP, NumPy, Whisper, the OS or driver may remain until their own timeout/cleanup. Provider errors become terminal shared ERROR events so the core can stop the session safely.
 
 ## Known limitations and acceptance gates
 
