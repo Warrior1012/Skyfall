@@ -22,6 +22,9 @@ def main() -> int:
 
     try:
         if args.command == "store":
+            if not sys.stdin.isatty() or not sys.stdout.isatty():
+                print("Credential input requires an interactive terminal; refusing redirected or echoed input.", file=sys.stderr)
+                return 2
             value = getpass("Provider API key (input hidden): ").strip()
             if not value:
                 print("No credential stored: the supplied value was empty.", file=sys.stderr)
@@ -31,6 +34,8 @@ def main() -> int:
                 print("No credential stored: values did not match.", file=sys.stderr)
                 return 2
             set_secret(args.account, value)
+            value = ""
+            confirmation = ""
             print(f"Credential stored in this Windows user's Credential Manager slot: {args.account}.")
             return 0
 
