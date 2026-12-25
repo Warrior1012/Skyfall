@@ -19,8 +19,8 @@ def bind_sensitive_values(context, skill_name: str, **values):
         ))
         for name, value in values.items()
     }
-    context.secret_vault = vault
-    context.secret_inputs = references
-    context.secret_sink = sink
-    context.secret_capability = capability
+    object.__setattr__(context, "secret_vault", vault)
+    object.__setattr__(context, "secret_inputs", references)
+    object.__setattr__(context, "secret_sink", sink)
+    object.__setattr__(context, "secret_capability", capability)
     return references

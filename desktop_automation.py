@@ -680,8 +680,10 @@ def _crop_to_window(frame, window_bounds, monitor_bounds):
     return np.ascontiguousarray(frame[top:bottom, left:right])
 
 
-def capture_screen(safety_gate, *, target=None, stop_check=None):
-    """Capture and crop the selected window from its containing monitor; frame remains in memory."""
+def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target: bool = True):
+    """Capture a selected window; scoped read-only callers may require it already foreground."""
+    if type(activate_target) is not bool:
+        raise DesktopAutomationError("activate_target must be a boolean.")
     _stop(stop_check)
     # Resolve and privacy-check the target before changing foreground focus.
     # Password inspection also happens before activation so sensitive windows
@@ -690,7 +692,7 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
     _stop(stop_check)
     _assert_no_password_fields(window, stop_check=stop_check)
 
-    if target:
+    if target and activate_target:
         focus_target_window(
             target, safety_gate, stop_check=stop_check,
             _prevalidated=(window, context),

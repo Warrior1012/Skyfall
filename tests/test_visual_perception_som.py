@@ -1,3 +1,5 @@
+import hashlib
+
 import numpy as np
 import pytest
 
@@ -12,7 +14,10 @@ class _Gate:
 
 def _grounding_capture():
     return {
-        "window": {"process_id": 123, "hwnd": 456},
+        "window": {
+            "process_id": 123, "hwnd": 456,
+            "process_name": "notepad.exe", "title": "Untitled - Notepad",
+        },
         "width": 160,
         "height": 120,
         "stored": False,
@@ -24,12 +29,30 @@ def _grounding_capture():
     }
 
 
+def _install_capture(monkeypatch, frame):
+    capture = _grounding_capture()
+    title_hash = hashlib.sha256(capture["window"]["title"].casefold().encode("utf-8")).hexdigest()
+    raw_window = {
+        "process_id": 123, "hwnd": 456, "process_name": "notepad.exe",
+        "title_sha256": title_hash,
+    }
+    monkeypatch.setattr(
+        visual_perception, "_observe_raw",
+        lambda *_a, **_k: {
+            "window": raw_window, "elements": [], "uia_fingerprint": "a" * 64,
+            "source": "uia",
+        },
+    )
+    monkeypatch.setattr(
+        visual_perception, "_capture_raw",
+        lambda *_a, **_k: (frame.copy(), capture),
+    )
+    return raw_window
+
+
 def test_analyze_screen_can_return_som_prompt_payload_and_overlay(monkeypatch):
     frame = np.zeros((120, 160, 3), dtype=np.uint8)
-    monkeypatch.setattr(
-        visual_perception, "capture_screen",
-        lambda *args, **kwargs: (frame.copy(), _grounding_capture()),
-    )
+    raw_window = _install_capture(monkeypatch, frame)
     monkeypatch.setattr(
         visual_perception, "recognize_text",
         lambda *args, **kwargs: {
@@ -48,6 +71,7 @@ def test_analyze_screen_can_return_som_prompt_payload_and_overlay(monkeypatch):
     monkeypatch.setattr(
         visual_perception, "observe_active_window_for_hybrid",
         lambda *args, **kwargs: {
+            "window": raw_window,
             "elements": [{
                 "name": "Save", "control_type": "Button", "automation_id": "save",
                 "visible": True, "enabled": True, "sensitive": False,
@@ -73,14 +97,7 @@ def test_analyze_screen_can_return_som_prompt_payload_and_overlay(monkeypatch):
 
 def test_analyze_screen_grounding_requires_explicit_coordinate_metadata(monkeypatch):
     frame = np.zeros((10, 10, 3), dtype=np.uint8)
-    capture = {
-        "window": {"process_id": 123, "hwnd": 456},
-        "width": 10, "height": 10, "frame_origin": [0, 0],
-    }
-    monkeypatch.setattr(
-        visual_perception, "capture_screen",
-        lambda *args, **kwargs: (frame.copy(), capture),
-    )
+    raw_window = _install_capture(monkeypatch, frame)
     monkeypatch.setattr(
         visual_perception, "recognize_text",
         lambda *args, **kwargs: {"texts": [], "text_count": 0},
@@ -91,7 +108,9 @@ def test_analyze_screen_grounding_requires_explicit_coordinate_metadata(monkeypa
     )
     monkeypatch.setattr(
         visual_perception, "observe_active_window_for_hybrid",
-        lambda *args, **kwargs: {"elements": [], "uia_fingerprint": "a" * 64},
+        lambda *args, **kwargs: {
+            "window": raw_window, "elements": [], "uia_fingerprint": "a" * 64,
+        },
     )
 
     with pytest.raises(DesktopAutomationError, match="Visual grounding failed closed"):
