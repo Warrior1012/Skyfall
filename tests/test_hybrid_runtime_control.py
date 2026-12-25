@@ -1,7 +1,7 @@
 import pytest
 from orchestrator.action_contract import TaskState
 from orchestrator.runtime_control import *
-from tests.hybrid_helpers import observation, make_policy_gate
+from tests.hybrid_helpers import observation, make_policy_gate, typed_postcondition_hooks
 
 
 def test_takeover_and_double_escape_cancels():
@@ -62,9 +62,9 @@ def test_live_dispatch_refuses_to_run_without_ready_windows_hooks(monkeypatch):
     policy = make_policy_gate(gate)
     dispatcher = HybridActionDispatcher(
         mode=ExecutionMode.LIVE, controller=ctrl, backend=lambda *args: {"ok": True},
-        verifier=lambda proposal, output: (True, "postcondition_ok"),
         approval_manager=ApprovalReviewManager(safety_gate=gate, policy_gate=policy), input_monitor=monitor, safety_gate=gate, policy_gate=policy,
         release_key=lambda key: None, release_mouse=lambda button, point: None,
+        **typed_postcondition_hooks(),
     )
     result = dispatcher.dispatch(proposal, current_observation=obs)
     assert result.error_code == "E_INPUT_MONITOR_NOT_READY"
@@ -139,17 +139,200 @@ def test_live_dispatch_consumes_l1_auto_decision_once(monkeypatch):
         mode=ExecutionMode.LIVE,
         controller=ctrl,
         backend=lambda *args: {"ok": True},
-        verifier=lambda _proposal, _output: (True, "verified"),
         approval_manager=approvals,
         input_monitor=UserInputMonitor(ctrl),
         safety_gate=gate,
         policy_gate=policy,
         release_key=lambda _key: None,
         release_mouse=lambda _button, _point: None,
+        **typed_postcondition_hooks(),
     )
     result = dispatcher.dispatch(
         proposal, approval=decision, current_observation=obs,
     )
-    assert result.error_code == "E_POLICY_DENIED" or result.status == "executed"
+    # This test is about single-use approval consumption. The action may be
+    # verified or conservatively left uncertain by the typed postcondition path.
+    assert result.status in {"executed", "outcome_unknown"}
+    assert result.executed is True
     with pytest.raises(ApprovalReviewError, match="already been consumed"):
         approvals.consume_decision(proposal.proposal_id)
+
+
+def test_live_dispatch_requires_typed_postcondition_contract():
+    from orchestrator.action_contract import ExecutionMode
+
+    with pytest.raises(RuntimeControlError, match="typed postcondition"):
+        HybridActionDispatcher(
+            mode=ExecutionMode.LIVE,
+            controller=TaskController("Test typed verification"),
+            backend=lambda *args: None,
+        )
+
+
+@pytest.mark.parametrize("interrupted_state", [TaskState.CANCELLED, TaskState.TAKEN_OVER, TaskState.PAUSED])
+def test_uncertain_action_does_not_overwrite_stop_takeover_or_pause(interrupted_state):
+    ctrl = TaskController("Click Save")
+    ctrl.begin_dispatch()
+    if interrupted_state == TaskState.CANCELLED:
+        ctrl.cancel("user_stop_during_verification")
+    elif interrupted_state == TaskState.TAKEN_OVER:
+        ctrl.user_takeover("physical_input_during_verification")
+    else:
+        ctrl.pause("user_pause_during_verification")
+
+    ctrl.mark_outcome_unknown("proposal-42", "postcondition_observation_failed")
+
+    assert ctrl.state == interrupted_state
+    assert ctrl.uncertain_proposal_id == "proposal-42"
+    with pytest.raises(RuntimeControlError, match="reconciled"):
+        ctrl.revise("Continue with another action")
+    if interrupted_state in {TaskState.TAKEN_OVER, TaskState.PAUSED}:
+        with pytest.raises(RuntimeControlError, match="reconciled"):
+            ctrl.resume(
+                fresh_observation=observation("fresh-after-interrupt"),
+                explicit_continuation=True,
+            )
+
+    ctrl.reconcile_uncertain("proposal-42", resolution="safe_to_replan")
+    assert ctrl.state == TaskState.PENDING
+    assert ctrl.uncertain_proposal_id is None
+    assert ctrl.can_dispatch()
+
+
+def test_stop_during_typed_postcondition_verification_remains_authoritative(monkeypatch):
+    import orchestrator.runtime_control as runtime_control
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.approval_review import ApprovalReviewManager, build_evidence_proposal
+    from safety import SafetyGate
+
+    monkeypatch.setattr(runtime_control.sys, "platform", "linux")
+    gate = SafetyGate(None, "PRIVATE")
+    policy = make_policy_gate(gate)
+    ctrl = TaskController("Inspect current window")
+    obs = observation()
+    proposal = build_evidence_proposal(
+        obs, action_type="inspect_window", target_label="Current window",
+        intended_result="Inspect current window",
+        postcondition="Current window metadata was inspected",
+        safety_gate=gate,
+    )
+    approvals = ApprovalReviewManager(safety_gate=gate, policy_gate=policy)
+    approvals.register_proposal(proposal)
+    approvals.request_review(proposal.proposal_id)
+    decision = approvals.auto_decision_if_allowed(proposal.proposal_id)
+
+    hooks = typed_postcondition_hooks()
+
+    def stop_during_evidence(_proposal, spec, post_observation, _output):
+        ctrl.cancel("stop_during_postcondition")
+        return hooks["postcondition_evidence_provider"](
+            proposal, spec, post_observation, _output,
+        )
+
+    hooks["postcondition_evidence_provider"] = stop_during_evidence
+    dispatcher = HybridActionDispatcher(
+        mode=ExecutionMode.LIVE, controller=ctrl,
+        backend=lambda *_args: {"ok": True},
+        approval_manager=approvals,
+        input_monitor=UserInputMonitor(ctrl), safety_gate=gate, policy_gate=policy,
+        release_key=lambda _key: None, release_mouse=lambda _button, _point: None,
+        **hooks,
+    )
+
+    result = dispatcher.dispatch(proposal, approval=decision, current_observation=obs)
+
+    assert result.status == "outcome_unknown"
+    assert result.verified is False
+    assert ctrl.state == TaskState.CANCELLED
+    assert ctrl.uncertain_proposal_id == proposal.proposal_id
+    with pytest.raises(RuntimeControlError, match="No matching uncertain proposal"):
+        ctrl.reconcile_uncertain("another-proposal", resolution="safe_to_replan")
+
+
+
+def test_postcondition_adapter_failure_blocks_retry_until_reconciliation(monkeypatch):
+    import orchestrator.runtime_control as runtime_control
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.approval_review import ApprovalReviewManager, build_evidence_proposal
+    from safety import SafetyGate
+
+    monkeypatch.setattr(runtime_control.sys, "platform", "linux")
+    gate = SafetyGate(None, "PRIVATE")
+    policy = make_policy_gate(gate)
+    controller = TaskController("Inspect current window")
+    before = observation("before-adapter-failure")
+    proposal = build_evidence_proposal(
+        before,
+        action_type="inspect_window",
+        target_label="Current window",
+        intended_result="Inspect current window",
+        postcondition="Current window metadata was inspected",
+        safety_gate=gate,
+    )
+    approvals = ApprovalReviewManager(safety_gate=gate, policy_gate=policy)
+    approvals.register_proposal(proposal)
+    approvals.request_review(proposal.proposal_id)
+    approval = approvals.auto_decision_if_allowed(proposal.proposal_id)
+    backend_calls = []
+
+    hooks = typed_postcondition_hooks()
+    def unavailable_evidence(*_args, **_kwargs):
+        raise RuntimeError("host UIA provider unavailable")
+    hooks["postcondition_evidence_provider"] = unavailable_evidence
+
+    dispatcher = HybridActionDispatcher(
+        mode=ExecutionMode.LIVE,
+        controller=controller,
+        backend=lambda *_args: backend_calls.append("dispatched") or {"ok": True},
+        approval_manager=approvals,
+        input_monitor=UserInputMonitor(controller),
+        safety_gate=gate,
+        policy_gate=policy,
+        release_key=lambda _key: None,
+        release_mouse=lambda _button, _point: None,
+        **hooks,
+    )
+    result = dispatcher.dispatch(proposal, approval=approval, current_observation=before)
+
+    assert result.status == "outcome_unknown"
+    assert result.error_code == "E_POSTCONDITION_UNKNOWN"
+    assert backend_calls == ["dispatched"]
+    assert controller.uncertain_proposal_id == proposal.proposal_id
+    with pytest.raises(RuntimeControlError, match="reconciled"):
+        controller.revise("Continue with another action")
+
+    controller.reconcile_uncertain(proposal.proposal_id, resolution="safe_to_replan")
+    assert controller.uncertain_proposal_id is None
+    assert controller.can_dispatch()
+
+
+def test_held_mouse_release_failure_retains_only_the_exact_failed_item():
+    tracker = HeldInputTracker()
+    tracker.mouse_down("left", (10, 10))
+    tracker.mouse_down("left", (20, 20))
+
+    first_attempts = []
+
+    def first_release(button, point):
+        first_attempts.append(point)
+        if point == (20, 20):
+            raise OSError("release failed for the second point")
+
+    released = tracker.release_all(
+        release_key=lambda key: None,
+        release_mouse=first_release,
+    )
+
+    # Reverse release order: (20, 20) fails, while (10, 10) succeeds.
+    assert first_attempts == [(20, 20), (10, 10)]
+    assert released == ("mouse:left",)
+    assert tracker.last_release_errors == ("mouse:OSError",)
+
+    retry_attempts = []
+    retried = tracker.release_all(
+        release_key=lambda key: None,
+        release_mouse=lambda button, point: retry_attempts.append(point),
+    )
+    assert retry_attempts == [(20, 20)]
+    assert retried == ("mouse:left",)
+    assert tracker.last_release_errors == ()

@@ -4,7 +4,7 @@ from orchestrator.action_contract import ExecutionMode
 from orchestrator.approval_review import ApprovalReviewManager, build_evidence_proposal
 from orchestrator.runtime_control import HybridActionDispatcher, TaskController, UserInputMonitor
 from safety import SafetyGate
-from tests.hybrid_helpers import observation, make_policy_gate
+from tests.hybrid_helpers import observation, make_policy_gate, typed_postcondition_hooks
 
 
 def test_live_dispatch_enforces_v4_block_all_process_privacy_rule(monkeypatch):
@@ -37,10 +37,10 @@ def test_live_dispatch_enforces_v4_block_all_process_privacy_rule(monkeypatch):
     dispatcher = HybridActionDispatcher(
         mode=ExecutionMode.LIVE, controller=controller,
         backend=lambda *args: backend_calls.append(True),
-        verifier=lambda _proposal, _output: (True, "postcondition_ok"),
         approval_manager=approvals, input_monitor=UserInputMonitor(controller),
         safety_gate=gate, policy_gate=policy, release_key=lambda _key: None,
         release_mouse=lambda _button, _point: None,
+        **typed_postcondition_hooks(),
     )
     result = dispatcher.dispatch(proposal, approval=decision, current_observation=obs)
     assert result.status == "rejected"

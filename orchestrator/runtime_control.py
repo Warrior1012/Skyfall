@@ -9,6 +9,11 @@ import threading
 import time
 from typing import Callable
 
+from .postconditions import (
+    ActionBinding, EvaluationPolicy, PostActionObservation, PostconditionResult,
+    PostconditionSpec, PostconditionStatus, evaluate_postcondition,
+)
+
 from .action_contract import (
     ActionProposal, ActionResult, ApprovalDecision, DesktopObservation,
     ExecutionMode, TaskState, validate_action_proposal,
@@ -142,6 +147,8 @@ class TaskController:
 
     def resume(self, *, fresh_observation: DesktopObservation, explicit_continuation: bool) -> None:
         with self._lock:
+            if self.uncertain_proposal_id is not None:
+                raise RuntimeControlError("An uncertain action must be reconciled before resuming.")
             if self.state not in {TaskState.PAUSED, TaskState.TAKEN_OVER}:
                 raise RuntimeControlError("Only a paused or taken-over task can resume.")
             if explicit_continuation is not True:
@@ -168,11 +175,22 @@ class TaskController:
     def mark_outcome_unknown(self, proposal_id: str, reason: str = "verification_failed") -> None:
         with self._lock:
             self.uncertain_proposal_id = proposal_id
-            self._record(TaskState.OUTCOME_UNKNOWN, "outcome_unknown", reason)
+            # Stop and physical takeover are authoritative. Preserve those states
+            # while still recording that the already-dispatched action is uncertain.
+            if self.state in {TaskState.CANCELLED, TaskState.TAKEN_OVER, TaskState.PAUSED}:
+                self._record(self.state, "outcome_unknown_after_interruption", reason)
+            else:
+                self._record(TaskState.OUTCOME_UNKNOWN, "outcome_unknown", reason)
 
     def reconcile_uncertain(self, proposal_id: str, *, resolution: str) -> None:
         with self._lock:
-            if self.state != TaskState.OUTCOME_UNKNOWN or proposal_id != self.uncertain_proposal_id:
+            if (
+                proposal_id != self.uncertain_proposal_id
+                or self.state not in {
+                    TaskState.OUTCOME_UNKNOWN, TaskState.CANCELLED,
+                    TaskState.TAKEN_OVER, TaskState.PAUSED,
+                }
+            ):
                 raise RuntimeControlError("No matching uncertain proposal exists.")
             if resolution not in {"completed", "not_executed", "safe_to_replan"}:
                 raise RuntimeControlError("Resolution must be an explicit human reconciliation.")
@@ -183,7 +201,7 @@ class TaskController:
 
     def revise(self, objective: str) -> None:
         with self._lock:
-            if self.state == TaskState.OUTCOME_UNKNOWN:
+            if self.uncertain_proposal_id is not None or self.state == TaskState.OUTCOME_UNKNOWN:
                 raise RuntimeControlError("An uncertain action must be reconciled before revising the task.")
             if not isinstance(objective, str) or not objective.strip() or len(objective) > 500:
                 raise RuntimeControlError("Revised objective must contain 1–500 characters.")
@@ -231,6 +249,7 @@ class HeldInputTracker:
             original = list(self._held)
             held = list(reversed(original))
         released = []
+        released_items = set()
         failed = []
         for item in held:
             kind, name, point = item
@@ -241,17 +260,17 @@ class HeldInputTracker:
                 else:
                     release_key(name)
                     released.append(f"key:{name}")
+                # Keep the exact identity (including the mouse point) separate
+                # from the human-readable event label. Two held records can have
+                # the same label while representing different cleanup attempts.
+                released_items.add(item)
             except Exception as exc:
                 # Continue releasing remaining inputs, and retain failed entries
                 # so an explicit host cleanup can make another release attempt.
                 failed.append(f"{kind}:{type(exc).__name__}")
                 continue
         with self._lock:
-            failed_items = {item for item in held if (
-                (item[0] == "mouse" and f"mouse:{item[1]}" in released) or
-                (item[0] == "key" and f"key:{item[1]}" in released)
-            )}
-            self._held = [item for item in self._held if item not in failed_items]
+            self._held = [item for item in self._held if item not in released_items]
             self.last_release_errors = tuple(failed)
         return tuple(released)
 
@@ -461,11 +480,33 @@ class HybridActionDispatcher:
         input_monitor: UserInputMonitor | None = None,
         safety_gate: SafetyGate | None = None,
         policy_gate: PolicyGate | None = None,
+        post_action_observer: Callable[[], DesktopObservation] | None = None,
+        postcondition_spec_resolver: Callable[[ActionProposal], PostconditionSpec] | None = None,
+        postcondition_evidence_provider: Callable[[ActionProposal, PostconditionSpec, DesktopObservation, object], object] | None = None,
+        postcondition_policy: EvaluationPolicy | None = None,
     ):
         if not isinstance(mode, ExecutionMode):
             raise RuntimeControlError("Execution mode must be ExecutionMode.")
-        if mode == ExecutionMode.LIVE and (not callable(backend) or not callable(verifier)):
-            raise RuntimeControlError("LIVE mode requires an action backend and a postcondition verifier.")
+        if mode == ExecutionMode.LIVE and not callable(backend):
+            raise RuntimeControlError("LIVE mode requires an action backend.")
+        if mode == ExecutionMode.LIVE and (
+            not callable(post_action_observer)
+            or not callable(postcondition_spec_resolver)
+            or not callable(postcondition_evidence_provider)
+            or not isinstance(postcondition_policy, EvaluationPolicy)
+        ):
+            raise RuntimeControlError(
+                "LIVE mode requires a typed postcondition resolver, fresh observer, "
+                "trusted evidence provider, and EvaluationPolicy."
+            )
+        if mode == ExecutionMode.LIVE and verifier is not None:
+            raise RuntimeControlError(
+                "The legacy boolean verifier is not accepted in LIVE mode; use typed postcondition evidence."
+            )
+        if mode == ExecutionMode.LIVE and not (
+            postcondition_policy.trusted_uia_adapters or postcondition_policy.trusted_readback_adapters
+        ):
+            raise RuntimeControlError("LIVE postcondition policy must trust at least one audited host adapter.")
         if mode == ExecutionMode.LIVE and (not callable(release_key) or not callable(release_mouse)):
             raise RuntimeControlError("LIVE mode requires input-release callbacks for keys and mouse buttons.")
         if mode == ExecutionMode.LIVE and not isinstance(input_monitor, UserInputMonitor):
@@ -482,6 +523,10 @@ class HybridActionDispatcher:
             raise RuntimeControlError("LIVE approval manager and dispatcher must share the same V4 SafetyGate instance.")
         self.mode, self.controller = mode, controller
         self.backend, self.verifier = backend, verifier
+        self.post_action_observer = post_action_observer
+        self.postcondition_spec_resolver = postcondition_spec_resolver
+        self.postcondition_evidence_provider = postcondition_evidence_provider
+        self.postcondition_policy = postcondition_policy
         self.approval_manager = approval_manager
         self.policy_gate = policy_gate
         self.safety_gate = safety_gate if safety_gate is not None else SafetyGate(None, "PRIVATE")
@@ -554,6 +599,21 @@ class HybridActionDispatcher:
                                   duration_ms=int((time.monotonic() - started) * 1000))
             self._emit_audit(proposal, result)
             return result
+        postcondition_spec = None
+        if self.mode == ExecutionMode.LIVE:
+            try:
+                postcondition_spec = self.postcondition_spec_resolver(proposal)
+                if not isinstance(postcondition_spec, PostconditionSpec):
+                    raise RuntimeControlError("Postcondition resolver returned an invalid typed specification.")
+            except Exception:
+                result = ActionResult(
+                    proposal.proposal_id, self.mode, "rejected", False, False,
+                    "postcondition_spec_invalid", error_code="E_POSTCONDITION_SPEC_INVALID",
+                    summary="The host could not map this action to a trusted postcondition.",
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                )
+                self._emit_audit(proposal, result)
+                return result
         if self.approval_manager is None:
             return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
                                 "approval_manager_missing", error_code="E_APPROVAL_MANAGER_MISSING")
@@ -570,34 +630,26 @@ class HybridActionDispatcher:
         # not a second action-risk or approval authority in the dispatcher.
 
         entered_backend = False
+        action_binding = None
+        result = None
         try:
             self.controller.begin_dispatch()
             self.controller.check()
             if self.input_monitor is not None:
                 self.input_monitor.arm()
+            action_binding = ActionBinding.from_proposal(
+                proposal, dispatched_monotonic=time.monotonic(),
+            )
             entered_backend = True
             output = self.backend(proposal, self.tracker, self.controller.check)
             self.controller.check()
-            verified_raw, reason_raw = self.verifier(proposal, output)
-            if type(verified_raw) is not bool:
-                raise RuntimeControlError("Verifier must return a boolean result.")
-            verified = verified_raw
-            reason = _safe_verification_reason(reason_raw, verified=verified)
-            if not verified:
-                self.controller.mark_outcome_unknown(proposal.proposal_id, reason)
-                status, code = "outcome_unknown", "E_VERIFICATION_FAILED"
-            else:
-                status, code = "executed", None
-                self.controller.verified_step("verified")
-            result = ActionResult(
-                proposal.proposal_id, self.mode, status, True, verified, reason,
-                error_code=code, summary="Action executed and verified." if verified else "Action dispatched; outcome is uncertain.",
-                duration_ms=int((time.monotonic() - started) * 1000),
-            )
         except Exception as exc:
             # Once the backend has been entered, an exception may follow a partial OS action.
             if entered_backend:
-                self.controller.mark_outcome_unknown(proposal.proposal_id, type(exc).__name__)
+                try:
+                    self.controller.mark_outcome_unknown(proposal.proposal_id, type(exc).__name__)
+                except Exception:
+                    pass
                 result = ActionResult(proposal.proposal_id, self.mode, "outcome_unknown", True, False,
                                       "backend_error; inspect desktop before continuing",
                                       error_code="E_ACTION_OUTCOME_UNKNOWN",
@@ -609,9 +661,8 @@ class HybridActionDispatcher:
                                       summary="No desktop action was dispatched.",
                                       duration_ms=int((time.monotonic() - started) * 1000))
         finally:
-            if self.input_monitor is not None:
-                self.input_monitor.disarm()
             released = self.tracker.release_all(release_key=self.release_key, release_mouse=self.release_mouse)
+
         if self.tracker.last_release_errors:
             try:
                 self.controller.mark_outcome_unknown(proposal.proposal_id, "input_release_failed")
@@ -621,13 +672,81 @@ class HybridActionDispatcher:
                 proposal.proposal_id, self.mode, "outcome_unknown", entered_backend, False,
                 "input_release_failed", released, "E_INPUT_RELEASE_FAILED",
                 "Input release could not be verified; inspect the desktop before continuing.",
-                result.duration_ms,
+                int((time.monotonic() - started) * 1000),
             )
-        else:
+        elif entered_backend and result is None:
+            # Verification deliberately happens only after all injected inputs have
+            # been released. It is bound to a new observation of the same PID/HWND.
+            try:
+                self.controller.check()
+                post_observed = self.post_action_observer()
+                if not isinstance(post_observed, DesktopObservation) or not post_observed.is_fresh():
+                    raise RuntimeControlError("The host returned an invalid or stale post-action observation.")
+                post_observation = PostActionObservation.from_desktop_observation(post_observed)
+                evidence = self.postcondition_evidence_provider(
+                    proposal, postcondition_spec, post_observed, output,
+                )
+                evaluated = evaluate_postcondition(
+                    postcondition_spec, action_binding, post_observation, evidence,
+                    policy=self.postcondition_policy,
+                )
+                if not isinstance(evaluated, PostconditionResult):
+                    raise RuntimeControlError("Postcondition evaluator returned an invalid result.")
+                if (
+                    evaluated.proposal_id != proposal.proposal_id
+                    or evaluated.condition_id != postcondition_spec.condition_id
+                    or evaluated.observation_id != post_observation.observation_id
+                ):
+                    raise RuntimeControlError("Postcondition result identity did not match the dispatched action.")
+                if evaluated.status == PostconditionStatus.VERIFIED and evaluated.verified:
+                    self.controller.verified_step("verified")
+                    result = ActionResult(
+                        proposal.proposal_id, self.mode, "executed", True, True,
+                        evaluated.reason_code.value, released_inputs=released,
+                        summary="Action executed and its typed postcondition was verified.",
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                    )
+                else:
+                    reason_code = evaluated.reason_code.value
+                    try:
+                        self.controller.mark_outcome_unknown(proposal.proposal_id, reason_code)
+                    except Exception:
+                        pass
+                    failed = evaluated.status == PostconditionStatus.FAILED
+                    result = ActionResult(
+                        proposal.proposal_id, self.mode, "outcome_unknown", True, False,
+                        reason_code,
+                        released_inputs=released,
+                        error_code="E_POSTCONDITION_FAILED" if failed else "E_POSTCONDITION_UNKNOWN",
+                        summary=(
+                            "The action was dispatched, but trusted evidence shows its postcondition was not met."
+                            if failed else
+                            "The action was dispatched, but its postcondition could not be safely verified."
+                        ),
+                        duration_ms=int((time.monotonic() - started) * 1000),
+                    )
+            except Exception as exc:
+                try:
+                    self.controller.mark_outcome_unknown(proposal.proposal_id, type(exc).__name__)
+                except Exception:
+                    pass
+                result = ActionResult(
+                    proposal.proposal_id, self.mode, "outcome_unknown", True, False,
+                    "postcondition_evaluation_unavailable",
+                    released_inputs=released, error_code="E_POSTCONDITION_UNKNOWN",
+                    summary="The action may have executed; fresh trusted verification failed. Automatic retry is blocked.",
+                    duration_ms=int((time.monotonic() - started) * 1000),
+                )
+
+        if result is None:
             result = ActionResult(
-                result.proposal_id, result.mode, result.status, result.executed, result.verified,
-                result.verification_reason, released, result.error_code, result.summary, result.duration_ms,
+                proposal.proposal_id, self.mode, "cancelled", False, False,
+                "dispatch_blocked_before_backend", error_code="E_DISPATCH_BLOCKED",
+                summary="No desktop action was dispatched.",
+                duration_ms=int((time.monotonic() - started) * 1000),
             )
+        if self.input_monitor is not None:
+            self.input_monitor.disarm()
         self._emit_audit(proposal, result)
         return result
 

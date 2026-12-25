@@ -3,7 +3,7 @@ import pytest
 
 from orchestrator.action_contract import ExecutionMode
 from orchestrator.hybrid_runtime import HybridRuntimeError, build_v4_hybrid_runtime
-from tests.hybrid_helpers import observation
+from tests.hybrid_helpers import observation, typed_postcondition_hooks
 
 
 def _session():
@@ -22,9 +22,9 @@ def test_v4_composition_defaults_to_dry_run_and_private():
     assert runtime.controller.objective == "Click Save"
 
 
-def test_live_composition_requires_real_backend_verifier_and_release_callbacks():
+def test_live_composition_requires_typed_postconditions_and_release_callbacks():
     obs = observation()
-    with pytest.raises(HybridRuntimeError, match="backend and verifier"):
+    with pytest.raises(HybridRuntimeError, match="action backend"):
         build_v4_hybrid_runtime(
             _session(), objective="Click Save", observer=lambda: obs,
             proposer=lambda objective, current, prior: None, mode=ExecutionMode.LIVE,
@@ -33,5 +33,12 @@ def test_live_composition_requires_real_backend_verifier_and_release_callbacks()
         build_v4_hybrid_runtime(
             _session(), objective="Click Save", observer=lambda: obs,
             proposer=lambda objective, current, prior: None, mode=ExecutionMode.LIVE,
-            backend=lambda *args: None, verifier=lambda *args: (True, "ok"),
+            backend=lambda *args: None, **typed_postcondition_hooks(include_observer=False),
+        )
+    with pytest.raises(HybridRuntimeError, match="typed postcondition"):
+        build_v4_hybrid_runtime(
+            _session(), objective="Click Save", observer=lambda: obs,
+            proposer=lambda objective, current, prior: None, mode=ExecutionMode.LIVE,
+            backend=lambda *args: None,
+            release_key=lambda _key: None, release_mouse=lambda _button, _point: None,
         )

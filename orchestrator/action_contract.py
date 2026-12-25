@@ -147,6 +147,7 @@ class ObservedElement:
     enabled: bool = True
     bounds: tuple[int, int, int, int] | None = None
     sensitive: bool = False
+    selected: bool | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.label, str) or not self.label or len(self.label) > 256:
@@ -157,6 +158,8 @@ class ObservedElement:
             raise ActionContractError("Automation ID is invalid.")
         if type(self.visible) is not bool or type(self.enabled) is not bool or type(self.sensitive) is not bool:
             raise ActionContractError("Element visibility/enabled/sensitive flags must be boolean.")
+        if self.selected is not None and type(self.selected) is not bool:
+            raise ActionContractError("Element selected state must be boolean or None.")
         validate_bounds_rect(self.bounds)
 
     @property
@@ -174,6 +177,7 @@ class DesktopObservation:
     ttl_seconds: float
     fingerprint: str = ""
     host_fingerprint: str = ""
+    tree_complete: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.observation_id, str) or not self.observation_id or len(self.observation_id) > 128:
@@ -192,6 +196,8 @@ class DesktopObservation:
             raise ActionContractError("Observation TTL must be between 0.1 and 60 seconds.")
         if self.host_fingerprint and not _SHA256_RE.fullmatch(self.host_fingerprint):
             raise ActionContractError("Host fingerprint must be a SHA-256 hash.")
+        if type(self.tree_complete) is not bool:
+            raise ActionContractError("Observation tree_complete must be boolean.")
         expected = self.calculate_fingerprint()
         if self.fingerprint and not hmac.compare_digest(self.fingerprint, expected):
             raise ActionContractError("Observation fingerprint does not match its contents.")
@@ -202,8 +208,9 @@ class DesktopObservation:
             "window": [self.window.window_id, self.window.process_name, self.window.title_sha256, self.window.bounds],
             "source": self.source.value,
             "host_fingerprint": self.host_fingerprint,
+            "tree_complete": self.tree_complete,
             "elements": [
-                [e.label_sha256, e.control_type, e.automation_id, e.visible, e.enabled, e.bounds, e.sensitive]
+                [e.label_sha256, e.control_type, e.automation_id, e.visible, e.enabled, e.bounds, e.sensitive, e.selected]
                 for e in self.elements
             ],
         })
@@ -422,7 +429,7 @@ def validate_action_proposal(
         errors.append("E_EVIDENCE_FINGERPRINT_MISMATCH")
     allowed_params = {
         "inspect_window": {"target"},
-        "click_control": {"control_type", "automation_id"},
+        "click_control": {"control_type", "automation_id", "selected_before"},
         "type_text": {"text", "secret_ref", "automation_id"},
         "press_key": {"key"},
         "scroll": {"direction", "amount"},
@@ -448,6 +455,9 @@ def validate_action_proposal(
         control_type = proposal.params.get("control_type")
         if control_type is not None and control_type not in _CLICKABLE_TYPES:
             errors.append("E_CONTROL_TYPE_NOT_ALLOWED")
+        selected_before = proposal.params.get("selected_before")
+        if selected_before is not None and type(selected_before) is not bool:
+            errors.append("E_CONTROL_SELECTION_INVALID")
     if proposal.action_type == "press_key":
         key = proposal.params.get("key")
         if not isinstance(key, str) or key.upper() not in _SAFE_KEYS:
@@ -479,6 +489,9 @@ def validate_action_proposal(
                     errors.append("E_TARGET_EVIDENCE_MISMATCH")
                 if proposal.action_type == "click_control" and target.control_type not in _CLICKABLE_TYPES:
                     errors.append("E_TARGET_TYPE_NOT_CLICKABLE")
+                selected_before = proposal.params.get("selected_before")
+                if selected_before is not None and target.selected != selected_before:
+                    errors.append("E_CONTROL_SELECTION_CHANGED")
                 if proposal.action_type == "type_text" and target.control_type.casefold() != "edit":
                     errors.append("E_TARGET_TYPE_NOT_EDIT")
                 expected_control = proposal.params.get("control_type")

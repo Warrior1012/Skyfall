@@ -291,8 +291,59 @@ def _assert_no_password_fields(window, stop_check=None):
                 "Screen capture blocked because a password field is present.",
             )
 
+def _selected_state(control, control_type):
+    """Return a trusted UIA Toggle/SelectionItem state, or None when unavailable."""
+    kind = str(control_type or "").casefold()
+
+    def as_bool(value):
+        if type(value) is bool:
+            return value
+        if type(value) is int and value in (0, 1):
+            return bool(value)
+        return None
+
+    if kind == "checkbox":
+        probe = getattr(control, "get_toggle_state", None)
+        if callable(probe):
+            try:
+                state = as_bool(probe())
+                if state is not None:
+                    return state
+            except Exception:
+                pass
+        pattern = getattr(control, "iface_toggle", None)
+        if pattern is not None:
+            try:
+                state = as_bool(getattr(pattern, "CurrentToggleState", None))
+                if state is not None:
+                    return state
+            except Exception:
+                pass
+        return None
+
+    if kind in {"radiobutton", "tabitem"}:
+        probe = getattr(control, "is_selected", None)
+        if callable(probe):
+            try:
+                state = as_bool(probe())
+                if state is not None:
+                    return state
+            except Exception:
+                pass
+        pattern = getattr(control, "iface_selection_item", None)
+        if pattern is not None:
+            try:
+                state = as_bool(getattr(pattern, "CurrentIsSelected", None))
+                if state is not None:
+                    return state
+            except Exception:
+                pass
+    return None
+
+
 def _element_record(control):
     info = control.element_info
+    control_type = (getattr(info, "control_type", "") or "").strip()
     try:
         rect = control.rectangle()
         bounds = [int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)]
@@ -308,13 +359,20 @@ def _element_record(control):
         visible = False
     return {
         "name": (getattr(info, "name", "") or "").strip(),
-        "control_type": (getattr(info, "control_type", "") or "").strip(),
+        "control_type": control_type,
         "automation_id": (getattr(info, "automation_id", "") or "").strip(),
-        "enabled": enabled, "visible": visible, "bounds": bounds,
+        "enabled": enabled,
+        "visible": visible,
+        "selected": _selected_state(control, control_type),
+        "bounds": bounds,
     }
 
 def _fingerprint(records):
-    stable = [(r["name"], r["control_type"], r["automation_id"], r["enabled"], r["visible"]) for r in records]
+    stable = [
+        (r["name"], r["control_type"], r["automation_id"], r["enabled"],
+         r["visible"], r.get("selected"))
+        for r in records
+    ]
     return hashlib.sha256(repr(stable).encode("utf-8")).hexdigest()
 
 def _observe_window(window, context, *, max_elements: int = 80, stop_check=None):
@@ -354,11 +412,15 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
         raise DesktopAutomationError("Hybrid UIA observation is limited to 1–80 controls.")
     window, context = _context(safety_gate, target=target)
     records = []
+    tree_complete = True
     try:
-        for control in _iter_controls(
-            window, max_nodes=max_elements, timeout_seconds=1.5,
-            stop_check=stop_check, raise_on_limit=False,
-        ):
+        for control_index, control in enumerate(_iter_controls(
+            window, max_nodes=max_elements + 1, timeout_seconds=1.5,
+            stop_check=stop_check, raise_on_limit=True,
+        )):
+            if control_index >= max_elements:
+                tree_complete = False
+                break
             _stop(stop_check)
             try:
                 record = _element_record(control)
@@ -379,6 +441,7 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
                         "enabled": record["enabled"],
                         "visible": record["visible"],
                         "sensitive": sensitive,
+                        "selected": record.get("selected"),
                         "bounds": record.get("bounds"),
                     })
             except SafetyError:
@@ -400,6 +463,7 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
         },
         "elements": records,
         "element_count": len(records),
+        "tree_complete": tree_complete,
         "uia_fingerprint": _fingerprint(records),
         "source": "uia",
     }
@@ -608,8 +672,12 @@ def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None
         ) from exc
     if verified_value != text:
         raise DesktopAutomationError("UIA text entry was dispatched but exact value verification failed.")
+    # Capture the verification time inside the trusted adapter, immediately
+    # after the in-memory exact comparison, rather than after returning to host code.
+    readback_observed_monotonic = time.monotonic()
     return {
         "verified": True,
+        "readback_observed_monotonic": readback_observed_monotonic,
         "control_name": wanted,
         "control_type": "Edit",
         "summary": "The exact UIA Edit value was read back and matched in memory.",

@@ -6,7 +6,7 @@ from orchestrator.approval_review import ApprovalReviewManager, build_evidence_p
 from orchestrator.bounded_loop import BoundedTaskLoop
 from orchestrator.runtime_control import HybridActionDispatcher, TaskController, UserInputMonitor
 from safety import SafetyGate
-from tests.hybrid_helpers import observation, make_policy_gate
+from tests.hybrid_helpers import observation, make_policy_gate, typed_postcondition_hooks
 
 
 @pytest.fixture(autouse=True)
@@ -54,8 +54,9 @@ def test_live_loop_requires_typed_approval_and_verifies_each_step():
         return mgr.record_decision(p.proposal_id,approved=True,channel="typed",current_observation=obs)
     def backend(p,tracker,stop_check): calls["backend"]+=1; return {"ok":True}
     disp=HybridActionDispatcher(mode=ExecutionMode.LIVE,controller=ctrl,backend=backend,
-        verifier=lambda p,out:(True,"postcondition_ok"),approval_manager=mgr, input_monitor=UserInputMonitor(ctrl), safety_gate=mgr.safety_gate, policy_gate=policy,
-        release_key=lambda key: None, release_mouse=lambda button, point: None)
+        approval_manager=mgr, input_monitor=UserInputMonitor(ctrl), safety_gate=mgr.safety_gate, policy_gate=policy,
+        release_key=lambda key: None, release_mouse=lambda button, point: None,
+        **typed_postcondition_hooks())
     loop=BoundedTaskLoop(controller=ctrl,dispatcher=disp,approvals=mgr,
         observer=observe,proposer=propose,approval_prompter=approve,
         completion_verifier=lambda objective, current, prior: True)
@@ -69,8 +70,9 @@ def test_live_loop_pauses_when_no_human_approval_handler():
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
         intended_result="Click Save",postcondition="Saved",params={"control_type":"Button","automation_id":"saveButton"})
     disp=HybridActionDispatcher(mode=ExecutionMode.LIVE,controller=ctrl,
-        backend=lambda p,t,s:{"ok":True},verifier=lambda p,o:(True,"ok"),approval_manager=mgr, input_monitor=UserInputMonitor(ctrl), safety_gate=mgr.safety_gate, policy_gate=policy,
-        release_key=lambda key: None, release_mouse=lambda button, point: None)
+        backend=lambda p,t,s:{"ok":True},approval_manager=mgr, input_monitor=UserInputMonitor(ctrl), safety_gate=mgr.safety_gate, policy_gate=policy,
+        release_key=lambda key: None, release_mouse=lambda button, point: None,
+        **typed_postcondition_hooks())
     out=BoundedTaskLoop(controller=ctrl,dispatcher=disp,approvals=mgr,
         observer=lambda:obs,proposer=lambda *args:p,approval_prompter=None).run()
     assert out.status == "awaiting_approval" and out.pending_proposal_id == p.proposal_id
@@ -86,8 +88,9 @@ def test_uncertain_backend_outcome_is_never_retried():
     def approve(prop,current):
         return mgr.record_decision(prop.proposal_id,approved=True,channel="typed",current_observation=current)
     disp=HybridActionDispatcher(mode=ExecutionMode.LIVE,controller=ctrl,backend=backend,
-        verifier=lambda p,o:(False,"postcondition_not_observed"),approval_manager=mgr, input_monitor=UserInputMonitor(ctrl), safety_gate=mgr.safety_gate, policy_gate=policy,
-        release_key=lambda key: None, release_mouse=lambda button, point: None)
+        approval_manager=mgr, input_monitor=UserInputMonitor(ctrl), safety_gate=mgr.safety_gate, policy_gate=policy,
+        release_key=lambda key: None, release_mouse=lambda button, point: None,
+        **typed_postcondition_hooks(matched=False))
     out=BoundedTaskLoop(controller=ctrl,dispatcher=disp,approvals=mgr,
         observer=lambda:obs,proposer=lambda *args:p,approval_prompter=approve).run()
     assert out.status == "outcome_unknown" and len(calls) == 1
@@ -97,10 +100,10 @@ def test_verifier_output_does_not_echo_untrusted_text():
     ctrl=TaskController("Click Save"); gate=_test_safety_gate(); policy=make_policy_gate(gate); mgr=ApprovalReviewManager(safety_gate=gate, policy_gate=policy)
     disp=HybridActionDispatcher(
         mode=ExecutionMode.LIVE, controller=ctrl,
-        backend=lambda p,t,s: {"ok": True},
-        verifier=lambda p,out: (False, "password=DoNotLeak123"),
+        backend=lambda p,t,s: {"diagnostic": "password=DoNotLeak123"},
         approval_manager=mgr, input_monitor=UserInputMonitor(ctrl), safety_gate=gate, policy_gate=policy,
         release_key=lambda key: None, release_mouse=lambda button, point: None,
+        **typed_postcondition_hooks(matched=False),
     )
     obs=observation()
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
@@ -110,7 +113,7 @@ def test_verifier_output_does_not_echo_untrusted_text():
     result=disp.dispatch(p,approval=decision,current_observation=obs)
     assert result.status == "outcome_unknown"
     assert "DoNotLeak" not in repr(result)
-    assert result.verification_reason == "verifier_reported_failure"
+    assert result.verification_reason == "failed_readback_match"
 
 
 def test_dispatcher_recomputes_risk_and_rejects_underclassified_proposal():
@@ -151,8 +154,9 @@ def test_input_release_failure_overrides_success_with_uncertain_outcome():
         intended_result="Click Save",postcondition="Saved",params={"control_type":"Button","automation_id":"saveButton"})
     disp=HybridActionDispatcher(
         mode=ExecutionMode.LIVE, controller=ctrl, backend=lambda p,t,s: {"ok": True},
-        verifier=lambda p,o: (True,"postcondition_ok"), approval_manager=mgr,
+        approval_manager=mgr,
         input_monitor=UserInputMonitor(ctrl), safety_gate=gate, policy_gate=policy,
+        **typed_postcondition_hooks(),
         release_key=lambda key: (_ for _ in ()).throw(OSError("release failed")),
         release_mouse=lambda button, point: None,
     )

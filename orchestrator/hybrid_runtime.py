@@ -18,6 +18,7 @@ from .bounded_loop import BoundedTaskLoop
 from .mcp_server import SkyfallMCPService
 from .runtime_control import HybridActionDispatcher, TaskController, UserInputMonitor
 from .secret_vault import SessionVault
+from .postconditions import EvaluationPolicy
 
 
 class HybridRuntimeError(RuntimeError):
@@ -86,6 +87,9 @@ def build_v4_hybrid_runtime(
     safety_gate: SafetyGate | None = None,
     controller: TaskController | None = None,
     secret_vault: SessionVault | None = None,
+    postcondition_spec_resolver: Callable | None = None,
+    postcondition_evidence_provider: Callable | None = None,
+    postcondition_policy: EvaluationPolicy | None = None,
 ) -> HybridRuntime:
     """Compose the runtime around an existing V4Session without enabling LIVE by default.
 
@@ -101,10 +105,18 @@ def build_v4_hybrid_runtime(
         raise HybridRuntimeError("Execution mode must be ExecutionMode.DRY_RUN or ExecutionMode.LIVE.")
     if not hasattr(session, "database") or not hasattr(session, "config"):
         raise HybridRuntimeError("Session does not expose the expected V4 database/config interfaces.")
-    if mode == ExecutionMode.LIVE and (not callable(backend) or not callable(verifier)):
-        raise HybridRuntimeError("LIVE mode requires an explicit backend and verifier.")
+    if mode == ExecutionMode.LIVE and not callable(backend):
+        raise HybridRuntimeError("LIVE mode requires an explicit action backend.")
     if mode == ExecutionMode.LIVE and (not callable(release_key) or not callable(release_mouse)):
         raise HybridRuntimeError("LIVE mode requires real key and mouse emergency-release callbacks.")
+    if mode == ExecutionMode.LIVE and (
+        not callable(postcondition_spec_resolver)
+        or not callable(postcondition_evidence_provider)
+        or not isinstance(postcondition_policy, EvaluationPolicy)
+    ):
+        raise HybridRuntimeError("LIVE mode requires typed postcondition resolver, evidence provider, and policy.")
+    if mode == ExecutionMode.LIVE and verifier is not None:
+        raise HybridRuntimeError("Legacy boolean verification is not accepted in LIVE mode; typed postconditions are required.")
     if safety_gate is None:
         safety_gate = SafetyGate(session.database, session.config.privacy_mode)
     elif not isinstance(safety_gate, SafetyGate):
@@ -125,6 +137,10 @@ def build_v4_hybrid_runtime(
     monitor = UserInputMonitor(controller)
     dispatcher = HybridActionDispatcher(
         mode=mode, controller=controller, backend=backend, verifier=verifier,
+        post_action_observer=observer,
+        postcondition_spec_resolver=postcondition_spec_resolver,
+        postcondition_evidence_provider=postcondition_evidence_provider,
+        postcondition_policy=postcondition_policy,
         approval_manager=approvals, audit=audit,
         input_monitor=monitor if mode == ExecutionMode.LIVE else None,
         safety_gate=safety_gate,
