@@ -55,6 +55,6 @@ A process lock is released by the operating system when its owning process exits
 - The current deliverable is a per-user PowerShell installer and a ZIP release archive, not a signed MSI/MSIX package.
 - The dependency lock records versions but not hashes; release publication should use a reviewed build environment and trusted package sources.
 - Third-party licence metadata needs manual review when the generator reports UNKNOWN.
-- The Windows CI installer smoke test runs a clean install, in-place upgrade and default uninstall with a disposable user-data marker. A target-laptop acceptance run and a forced mid-switch rollback/failure-injection test are still outstanding.
+- The Windows CI installer smoke test runs a clean install, injects a failure after the application directory swap and verifies the previous app is restored, then completes an in-place upgrade and default uninstall with a disposable user-data marker. A target-laptop acceptance run is still outstanding.
 - Application compatibility is workflow-specific. Consult SUPPORTED_APPS.md; no universal UI automation compatibility is implied.
 - Hosted CI does not prove target-laptop GPU, microphone, multi-monitor, DPI, UIA or application acceptance.
