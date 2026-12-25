@@ -397,6 +397,7 @@ def _element_record(control, *, suppress_browser_tab_metadata: bool = False):
     info = control.element_info
     control_type = (getattr(info, "control_type", "") or "").strip()
     sensitive = False
+    automation_id = (getattr(info, "automation_id", "") or "").strip()
     if control_type.casefold() == "edit":
         try:
             sensitive = _is_password_edit_control(control, info)
@@ -405,6 +406,14 @@ def _element_record(control, *, suppress_browser_tab_metadata: bool = False):
                 "E_PRIV_02",
                 "UIA observation blocked because Edit sensitivity could not be verified.",
             ) from None
+    is_browser_address = (
+        suppress_browser_tab_metadata
+        and control_type.casefold() == "edit"
+        and automation_id in BROWSER_ADDRESS_IDS
+    )
+    # The browser address Edit can expose the current URL as its UIA name.
+    # Treat it as protected metadata, not an actionable field, in all snapshots.
+    sensitive = sensitive or is_browser_address
     is_browser_tab = (
         suppress_browser_tab_metadata
         and control_type.casefold() in {"tab", "tabitem"}
@@ -432,7 +441,7 @@ def _element_record(control, *, suppress_browser_tab_metadata: bool = False):
             (getattr(info, "name", "") or "").strip()
         ),
         "control_type": control_type,
-        "automation_id": "" if sensitive or is_browser_tab else (getattr(info, "automation_id", "") or "").strip(),
+        "automation_id": "" if sensitive or is_browser_tab else automation_id,
         "enabled": enabled,
         "visible": visible,
         "sensitive": sensitive,

@@ -222,6 +222,53 @@ def test_browser_screenshot_is_rejected_before_any_camera_or_pixel_acquisition(m
     assert calls == []
 
 
+class _BrowserAddressControl:
+    def __init__(self):
+        self.element_info = SimpleNamespace(
+            control_type="Edit",
+            name=SECRET_URL,
+            automation_id="omnibox",
+        )
+
+    def rectangle(self):
+        return SimpleNamespace(left=10, top=10, right=310, bottom=40)
+
+    def is_enabled(self):
+        return True
+
+    def is_visible(self):
+        return True
+
+
+def test_browser_address_bar_url_is_redacted_from_ordinary_and_hybrid_uia(monkeypatch):
+    address = _BrowserAddressControl()
+    monkeypatch.setattr(desktop_automation, "_is_password_edit_control", lambda *_: False)
+    monkeypatch.setattr(desktop_automation, "_context", lambda *_args, **_kwargs: (
+        object(), {
+            "title": "",
+            "title_sha256": hashlib.sha256(SECRET_TITLE.casefold().encode()).hexdigest(),
+            "process_name": "chrome.exe",
+            "process_id": 101,
+            "process_created_at": 1000.0,
+            "hwnd": 202,
+        },
+    ))
+    monkeypatch.setattr(
+        desktop_automation, "_iter_controls",
+        lambda *_args, **_kwargs: iter([address]),
+    )
+
+    ordinary = desktop_automation.observe_active_window(object())
+    hybrid = desktop_automation.observe_active_window_for_hybrid(object())
+
+    for result in (ordinary, hybrid):
+        assert SECRET_URL not in repr(result)
+        assert "access_token" not in repr(result)
+        assert result["elements"][0]["name"] == "[protected]"
+        assert result["elements"][0]["automation_id"] == ""
+        assert result["elements"][0]["sensitive"] is True
+
+
 class _TabControl:
     def __init__(self):
         self.element_info = SimpleNamespace(
