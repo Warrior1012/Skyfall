@@ -110,6 +110,17 @@ class ScopedDesktopObservation:
     def is_fresh(self, *, now_monotonic: float | None = None) -> bool:
         return self.observation.is_fresh(now_monotonic)
 
+    def release(self) -> None:
+        """Best-effort overwrite of the owned in-memory frame and drop its pixels."""
+        if self.frame is None:
+            return
+        try:
+            self.frame.setflags(write=True)
+            self.frame.fill(0)
+        except Exception:
+            # The frame remains short-lived and is never persisted by this API.
+            pass
+
 
 def _observe_raw(safety_gate, *, target, max_elements, stop_check):
     from desktop_automation import observe_active_window_for_hybrid
