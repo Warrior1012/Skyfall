@@ -1,0 +1,39 @@
+name: M31 M32 realtime operator
+
+on:
+  pull_request:
+    branches: [integration/v4-release, agent/m30-realtime-core]
+    paths:
+      - "orchestrator/realtime/**"
+      - "tests/test_m31_m32_realtime_operator.py"
+      - ".github/workflows/m31-m32-realtime-operator.yml"
+  push:
+    branches: [agent/m31-m32-realtime-operator]
+
+permissions:
+  contents: read
+
+jobs:
+  operator-tests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install development dependencies
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Run M31 and M32 focused tests
+        run: python -m pytest -q tests/test_m31_m32_realtime_operator.py
+
+      - name: Run M30 core regression tests
+        run: python -m pytest -q tests/test_m30_realtime_core.py
+
+      - name: Verify dependency consistency
+        run: python -m pip check
