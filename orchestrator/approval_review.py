@@ -135,7 +135,12 @@ class ApprovalReviewManager:
         self._pending_review: set[str] = set()
         self._receipt_ids: dict[str, str] = {}
 
-    def _trusted_risk(self, proposal: ActionProposal) -> RiskLevel:
+    @property
+    def policy_gate(self) -> PolicyGate | None:
+        """The exact authority instance used to assess and approve proposals."""
+        return self._policy_gate
+
+    def trusted_risk(self, proposal: ActionProposal) -> RiskLevel:
         """Re-evaluate risk from V4 policy; proposal risk may only raise the floor."""
         try:
             if self._policy_gate is not None:
@@ -191,7 +196,7 @@ class ApprovalReviewManager:
             proposal = self._proposals.get(proposal_id)
             if proposal is None:
                 raise ApprovalReviewError("Unknown proposal ID.")
-            trusted_risk = self._trusted_risk(proposal)
+            trusted_risk = self.trusted_risk(proposal)
             if trusted_risk == RiskLevel.L4_NEVER:
                 raise ApprovalReviewError("L4_NEVER actions cannot be approved.")
             requires_human = trusted_risk >= RiskLevel.L2_CONFIRM
@@ -217,7 +222,7 @@ class ApprovalReviewManager:
                 raise ApprovalReviewError("Approval has already been consumed.")
             if type(approved) is not bool:
                 raise ApprovalReviewError("Approval decision must be a boolean.")
-            trusted_risk = self._trusted_risk(proposal)
+            trusted_risk = self.trusted_risk(proposal)
             if trusted_risk == RiskLevel.L4_NEVER:
                 raise ApprovalReviewError("L4_NEVER actions cannot be approved.")
             if trusted_risk >= RiskLevel.L2_CONFIRM and proposal_id not in self._pending_review:
@@ -268,7 +273,7 @@ class ApprovalReviewManager:
                 raise ApprovalReviewError("Approval proposal digest mismatch.")
             if not hmac.compare_digest(decision.evidence_sha256, proposal.evidence.sha256):
                 raise ApprovalReviewError("Approval evidence mismatch.")
-            if decision.risk_level != self._trusted_risk(proposal):
+            if decision.risk_level != self.trusted_risk(proposal):
                 raise ApprovalReviewError("Approval risk level no longer matches V4 PolicyGate.")
             if self._state_store is not None:
                 receipt_id = self._receipt_ids.get(proposal_id)
@@ -301,7 +306,7 @@ class ApprovalReviewManager:
             proposal = self._proposals.get(proposal_id)
             if proposal is None:
                 raise ApprovalReviewError("Unknown proposal ID.")
-            trusted_risk = self._trusted_risk(proposal)
+            trusted_risk = self.trusted_risk(proposal)
             if trusted_risk != RiskLevel.L1_AUTO:
                 raise ApprovalReviewError("Automatic approval is permitted only for L1_AUTO proposals.")
             errors = validate_action_proposal(proposal, require_approval=False, now_utc=now)

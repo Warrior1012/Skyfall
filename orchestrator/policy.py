@@ -246,21 +246,31 @@ class PolicyGate:
             or not isinstance(window.process_name, str) or not window.process_name
         ):
             raise PolicyError("Hybrid target window identity is incomplete; action blocked.")
+        if any(not isinstance(key, str) for key in proposal.params):
+            return HybridPolicyDecision(
+                proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                ("Desktop action parameter keys must be strings.",),
+                window.pid, window.handle,
+            )
+        parameter_keys = set(proposal.params)
         if proposal.action_type == "click_control":
             control_type = proposal.params.get("control_type")
-            if control_type is not None and control_type not in {
-                "Button", "Hyperlink", "TabItem", "MenuItem", "CheckBox", "RadioButton"
-            }:
+            if (
+                parameter_keys - {"control_type", "automation_id"}
+                or control_type not in {
+                    "Button", "Hyperlink", "TabItem", "MenuItem", "CheckBox", "RadioButton"
+                }
+            ):
                 return HybridPolicyDecision(
                     proposal.action_type, RiskLevel.L4_NEVER, False, True,
-                    ("Desktop click target is not an allowlisted UIA control.",),
+                    ("Desktop click requires an allowlisted UIA control type and bounded parameters.",),
                     window.pid, window.handle,
                 )
         if proposal.action_type == "type_text":
-            if any(key.casefold() in {"text", "value", "password", "secret"} for key in proposal.params):
+            if parameter_keys - {"secret_ref", "automation_id"}:
                 return HybridPolicyDecision(
                     proposal.action_type, RiskLevel.L4_NEVER, False, True,
-                    ("Plaintext text-entry values are forbidden in action parameters.",),
+                    ("Only a SecretParamRef and AutomationId are allowed for text entry.",),
                     window.pid, window.handle,
                 )
             secret_ref = proposal.params.get("secret_ref")
@@ -268,6 +278,33 @@ class PolicyGate:
                 return HybridPolicyDecision(
                     proposal.action_type, RiskLevel.L4_NEVER, False, True,
                     ("Text entry requires an ephemeral SecretParamRef.",),
+                    window.pid, window.handle,
+                )
+        if proposal.action_type == "inspect_window" and parameter_keys:
+            return HybridPolicyDecision(
+                proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                ("Window inspection does not accept action parameters.",),
+                window.pid, window.handle,
+            )
+        if proposal.action_type == "press_key" and parameter_keys - {"key"}:
+            return HybridPolicyDecision(
+                proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                ("Key actions accept only an allowlisted key name.",),
+                window.pid, window.handle,
+            )
+        if proposal.action_type == "scroll":
+            if parameter_keys - {"direction", "steps"}:
+                return HybridPolicyDecision(
+                    proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                    ("Scroll actions accept only direction and bounded steps.",),
+                    window.pid, window.handle,
+                )
+            direction = proposal.params.get("direction")
+            steps = proposal.params.get("steps", 1)
+            if direction not in {"up", "down"} or type(steps) is not int or not 1 <= steps <= 5:
+                return HybridPolicyDecision(
+                    proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                    ("Scroll direction or step count is outside the bounded policy.",),
                     window.pid, window.handle,
                 )
         risk = self.classify_hybrid_action(proposal.action_type, proposal.params)

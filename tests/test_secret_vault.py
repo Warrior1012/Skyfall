@@ -12,9 +12,14 @@ def test_secret_is_retrievable_once_and_not_in_reference_repr():
     assert value not in repr(reference)
     assert value not in repr(vault)
     assert len(vault) == 1
-    assert vault.peek(reference) == value
+    capability = vault.issue_local_sink_capability("windows_host.text_entry")
+    assert vault.peek_for_local_sink(
+        reference, caller_skill="windows_host.text_entry", capability=capability,
+    ) == value
     assert len(vault) == 1
-    assert vault.take(reference) == value
+    assert vault.take_for_local_sink(
+        reference, caller_skill="windows_host.text_entry", capability=capability,
+    ) == value
     assert len(vault) == 0
     with pytest.raises(SecretVaultError, match="missing, expired, or already consumed"):
         vault.take(reference)
@@ -27,7 +32,10 @@ def test_string_handle_can_be_used_without_persisting_value():
 
     assert "sensitive value" not in repr(serialized)
     assert serialized["secret_ref"].startswith("sv1:")
-    assert vault.take(serialized["secret_ref"]) == "sensitive value"
+    capability = vault.issue_local_sink_capability("windows_host.text_entry")
+    assert vault.take_for_local_sink(
+        serialized["secret_ref"], caller_skill="windows_host.text_entry", capability=capability,
+    ) == "sensitive value"
 
 
 def test_expired_secret_is_rejected_and_removed():
@@ -36,8 +44,11 @@ def test_expired_secret_is_rejected_and_removed():
     reference = vault.put("short-lived")
     now[0] = 111.0
 
+    capability = vault.issue_local_sink_capability("windows_host.text_entry")
     with pytest.raises(SecretVaultError, match="expired"):
-        vault.take(reference)
+        vault.take_for_local_sink(
+            reference, caller_skill="windows_host.text_entry", capability=capability,
+        )
     assert len(vault) == 0
 
 
@@ -48,10 +59,11 @@ def test_clear_discards_all_session_values():
     vault.clear()
 
     assert len(vault) == 0
+    capability = vault.issue_local_sink_capability("windows_host.text_entry")
     with pytest.raises(SecretVaultError):
-        vault.take(first)
+        vault.take_for_local_sink(first, caller_skill="windows_host.text_entry", capability=capability)
     with pytest.raises(SecretVaultError):
-        vault.take(second)
+        vault.take_for_local_sink(second, caller_skill="windows_host.text_entry", capability=capability)
 
 
 @pytest.mark.parametrize("value", ["", "x" * 2001, "bad\x00value"])
@@ -69,7 +81,10 @@ def test_vault_owned_bytearray_is_overwritten_on_take_and_clear():
     first = vault.put("private-value")
     first_buffer = vault._values[first.token][0]
     assert bytes(first_buffer) == b"private-value"
-    assert vault.take(first) == "private-value"
+    capability = vault.issue_local_sink_capability("windows_host.text_entry")
+    assert vault.take_for_local_sink(
+        first, caller_skill="windows_host.text_entry", capability=capability,
+    ) == "private-value"
     assert first_buffer == bytearray(len(first_buffer))
 
     second = vault.put("another-private-value")
@@ -87,3 +102,23 @@ def test_expiration_overwrites_vault_owned_buffer():
 
     assert len(vault) == 0
     assert buffer == bytearray(len(buffer))
+
+
+def test_direct_secret_reads_and_wrong_sink_capabilities_are_rejected():
+    vault = SessionVault()
+    reference = vault.put("do-not-expose")
+    capability = vault.issue_local_sink_capability("windows_host.text_entry")
+
+    with pytest.raises(SecretVaultError, match="Direct secret reads"):
+        vault.take(reference)
+    with pytest.raises(SecretVaultError, match="Direct secret previews"):
+        vault.peek(reference)
+    with pytest.raises(SecretVaultError, match="not an approved local secret sink"):
+        vault.issue_local_sink_capability("mcp.serializer")
+    with pytest.raises(SecretVaultError, match="matching local secret-sink capability"):
+        vault.take_for_local_sink(
+            reference, caller_skill="mcp.serializer", capability=capability,
+        )
+    assert vault.take_for_local_sink(
+        reference, caller_skill="windows_host.text_entry", capability=capability,
+    ) == "do-not-expose"

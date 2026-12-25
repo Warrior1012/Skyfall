@@ -8,7 +8,7 @@ from typing import Callable
 from safety import SafetyGate
 
 from .action_contract import ActionProposal, ActionResult, DesktopObservation, ExecutionMode, RiskLevel, TaskState
-from .approval_review import ApprovalReviewManager, classify_proposal_risk
+from .approval_review import ApprovalReviewManager
 from .runtime_control import HybridActionDispatcher, RuntimeControlError, TaskController
 
 
@@ -129,7 +129,10 @@ class BoundedTaskLoop:
                     return done("failed", code="E_PROPOSAL_INVALID", reason="proposer did not return an ActionProposal")
                 proposals += 1
                 # The planner cannot lower risk. Recompute from trusted policy and target text.
-                trusted_risk = classify_proposal_risk(proposal, safety_gate=self.safety_gate)
+                try:
+                    trusted_risk = self.approvals.trusted_risk(proposal)
+                except Exception:
+                    return done("blocked", code="E_POLICY_EVALUATION_FAILED", reason="V4 PolicyGate could not authorize the proposed action")
                 if proposal.risk_level < trusted_risk:
                     return done("failed", code="E_RISK_UNDERCLASSIFIED", reason="proposal risk is lower than trusted policy risk")
                 if trusted_risk == RiskLevel.L4_NEVER or proposal.risk_level == RiskLevel.L4_NEVER:

@@ -31,7 +31,7 @@ def _test_safety_gate():
 def test_dry_run_stops_after_one_simulation_without_dispatch():
     obs=observation(); ctrl=TaskController("Click Save")
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
-        intended_result="Click Save",postcondition="Saved")
+        intended_result="Click Save",postcondition="Saved",params={"control_type":"Button","automation_id":"saveButton"})
     mgr=ApprovalReviewManager()
     disp=HybridActionDispatcher(mode=ExecutionMode.DRY_RUN,controller=ctrl)
     loop=BoundedTaskLoop(controller=ctrl,dispatcher=disp,approvals=mgr,
@@ -49,7 +49,7 @@ def test_live_loop_requires_typed_approval_and_verifies_each_step():
     def propose(objective,obs,prior):
         if prior: return None
         return build_evidence_proposal(obs,action_type="click_control",target_label="Save",
-            intended_result="Click Save",postcondition="Saved")
+            intended_result="Click Save",postcondition="Saved",params={"control_type":"Button","automation_id":"saveButton"})
     def approve(p,obs):
         return mgr.record_decision(p.proposal_id,approved=True,channel="typed",current_observation=obs)
     def backend(p,tracker,stop_check): calls["backend"]+=1; return {"ok":True}
@@ -67,7 +67,7 @@ def test_live_loop_requires_typed_approval_and_verifies_each_step():
 def test_live_loop_pauses_when_no_human_approval_handler():
     obs=observation(); ctrl=TaskController("Click Save"); gate=_test_safety_gate(); policy=make_policy_gate(gate); mgr=ApprovalReviewManager(safety_gate=gate, policy_gate=policy)
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
-        intended_result="Click Save",postcondition="Saved")
+        intended_result="Click Save",postcondition="Saved",params={"control_type":"Button","automation_id":"saveButton"})
     disp=HybridActionDispatcher(mode=ExecutionMode.LIVE,controller=ctrl,
         backend=lambda p,t,s:{"ok":True},verifier=lambda p,o:(True,"ok"),approval_manager=mgr, input_monitor=UserInputMonitor(ctrl), safety_gate=mgr.safety_gate, policy_gate=policy,
         release_key=lambda key: None, release_mouse=lambda button, point: None)
@@ -80,7 +80,7 @@ def test_live_loop_pauses_when_no_human_approval_handler():
 def test_uncertain_backend_outcome_is_never_retried():
     obs=observation(); ctrl=TaskController("Click Save"); gate=_test_safety_gate(); policy=make_policy_gate(gate); mgr=ApprovalReviewManager(safety_gate=gate, policy_gate=policy)
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
-        intended_result="Click Save",postcondition="Saved")
+        intended_result="Click Save",postcondition="Saved",params={"control_type":"Button","automation_id":"saveButton"})
     calls=[]
     def backend(p,t,s): calls.append(1); return {"ok":False}
     def approve(prop,current):
@@ -104,7 +104,7 @@ def test_verifier_output_does_not_echo_untrusted_text():
     )
     obs=observation()
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
-        intended_result="Click Save",postcondition="Saved")
+        intended_result="Click Save",postcondition="Saved",params={"control_type":"Button","automation_id":"saveButton"})
     mgr=disp.approval_manager; mgr.register_proposal(p); mgr.request_review(p.proposal_id)
     decision=mgr.record_decision(p.proposal_id,approved=True,channel="typed",current_observation=obs)
     result=disp.dispatch(p,approval=decision,current_observation=obs)
@@ -118,6 +118,7 @@ def test_dispatcher_recomputes_risk_and_rejects_underclassified_proposal():
     proposal = build_evidence_proposal(
         obs, action_type="click_control", target_label="Save",
         intended_result="Click Save", postcondition="Saved",
+        params={"control_type":"Button","automation_id":"saveButton"},
         risk_level=RiskLevel.L1_AUTO,
     )
     ctrl = TaskController("Click Save")
@@ -147,7 +148,7 @@ def test_dispatcher_requires_fresh_observation_even_in_dry_run():
 def test_input_release_failure_overrides_success_with_uncertain_outcome():
     obs=observation(); ctrl=TaskController("Click Save"); gate=_test_safety_gate(); policy=make_policy_gate(gate); mgr=ApprovalReviewManager(safety_gate=gate, policy_gate=policy)
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
-        intended_result="Click Save",postcondition="Saved")
+        intended_result="Click Save",postcondition="Saved",params={"control_type":"Button","automation_id":"saveButton"})
     disp=HybridActionDispatcher(
         mode=ExecutionMode.LIVE, controller=ctrl, backend=lambda p,t,s: {"ok": True},
         verifier=lambda p,o: (True,"postcondition_ok"), approval_manager=mgr,

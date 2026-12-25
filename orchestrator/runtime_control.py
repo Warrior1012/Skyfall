@@ -15,7 +15,7 @@ from .action_contract import (
 )
 from .contracts import RiskLevel
 from .approval_review import classify_proposal_risk
-from .policy import PolicyError, PolicyGate
+from .policy import PolicyGate
 from safety import SafetyGate
 
 
@@ -474,6 +474,8 @@ class HybridActionDispatcher:
             raise RuntimeControlError("LIVE mode requires the configured V4 SafetyGate; a default policy is insufficient.")
         if mode == ExecutionMode.LIVE and not callable(getattr(policy_gate, "assess_hybrid_action", None)):
             raise RuntimeControlError("LIVE mode requires the session's V4 PolicyGate as the single action authority.")
+        if mode == ExecutionMode.LIVE and getattr(approval_manager, "policy_gate", None) is not policy_gate:
+            raise RuntimeControlError("LIVE dispatcher and approval manager must share the exact V4 PolicyGate instance.")
         if mode == ExecutionMode.LIVE and not callable(getattr(approval_manager, "consume_decision", None)):
             raise RuntimeControlError("LIVE mode requires an ApprovalReviewManager-backed approval ledger.")
         if mode == ExecutionMode.LIVE and getattr(approval_manager, "safety_gate", None) is not safety_gate:
@@ -524,7 +526,7 @@ class HybridActionDispatcher:
                 # DRY_RUN/test compatibility only. LIVE refuses construction
                 # without the configured V4 PolicyGate.
                 trusted_risk = classify_proposal_risk(proposal, safety_gate=self.safety_gate)
-        except (PolicyError, Exception):
+        except Exception:
             return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
                                 "risk_policy_failed_closed", error_code="E_RISK_POLICY_FAILED")
         if trusted_risk == RiskLevel.L4_NEVER or proposal.risk_level == RiskLevel.L4_NEVER:
