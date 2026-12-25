@@ -25,6 +25,7 @@ class RealtimeSessionError(RuntimeError):
 
 _AUDIO_CONSENT_PHRASE = "I AUTHORIZE MICROPHONE STREAMING FOR THIS SESSION"
 _CLOUD_CONSENT_PHRASE = "I AUTHORIZE CLOUD STREAMING FOR THIS SESSION"
+_PROVIDER_SEND_TIMEOUT_SECONDS = 5.0
 
 
 class RealtimeSession:
@@ -41,6 +42,7 @@ class RealtimeSession:
         task_controller, policy_bridge: RealtimePolicyBridge | None = None,
         budget_guard: RealtimeBudgetGuard | None = None,
         cloud_frame_authorizer: Callable[[ScopedDesktopObservation], bool] | None = None,
+        cloud_audio_authorizer: Callable[[RealtimeAudioPacket], bool] | None = None,
         on_event: Callable | None = None,
     ):
         if not isinstance(config, RealtimeSessionConfig):
@@ -67,8 +69,10 @@ class RealtimeSession:
                 raise RealtimeSessionError("Cloud mode requires a persistent monthly budget guard with reservation settlement.")
             if not callable(cloud_frame_authorizer):
                 raise RealtimeSessionError("Cloud mode requires a trusted non-sensitive-frame authorizer.")
-        elif cloud_frame_authorizer is not None:
-            raise RealtimeSessionError("Cloud frame authorization is not used in PRIVATE/local mode.")
+            if not callable(cloud_audio_authorizer):
+                raise RealtimeSessionError("Cloud mode requires a trusted non-sensitive-audio authorizer.")
+        elif cloud_frame_authorizer is not None or cloud_audio_authorizer is not None:
+            raise RealtimeSessionError("Cloud media authorization is not used in PRIVATE/local mode.")
         self.config = config
         self.session_id = uuid4().hex
         self._budget_reserved = False
@@ -77,11 +81,12 @@ class RealtimeSession:
         self.policy_bridge = policy_bridge
         self.budget_guard = budget_guard
         self.cloud_frame_authorizer = cloud_frame_authorizer
+        self.cloud_audio_authorizer = cloud_audio_authorizer
         self.on_event = on_event
-        self.frame_queue = BoundedPacketQueue(
+        self._frame_queue = BoundedPacketQueue(
             max_items=config.frame_queue_items, max_bytes=config.frame_queue_bytes,
         )
-        self.audio_queue = BoundedPacketQueue(
+        self._audio_queue = BoundedPacketQueue(
             max_items=config.audio_queue_items, max_bytes=config.audio_queue_bytes,
         )
         self._state = RealtimeSessionState.CREATED
@@ -243,7 +248,7 @@ class RealtimeSession:
                 captured_monotonic=captured,
                 expires_monotonic=expires,
             )
-            await self.frame_queue.put(packet, drop_oldest=True)
+            await self._frame_queue.put(packet, drop_oldest=True)
         except (RealtimeQueueError, ValueError, TypeError):
             if payload is not None:
                 payload[:] = bytes(len(payload))
@@ -275,7 +280,17 @@ class RealtimeSession:
                 channels=channels, captured_monotonic=now,
                 expires_monotonic=now + 5.0,
             )
-            await self.audio_queue.put(packet, drop_oldest=False)
+            if self.config.provider_mode == ProviderMode.CLOUD:
+                try:
+                    cloud_safe = self.cloud_audio_authorizer(packet)
+                except Exception:
+                    cloud_safe = False
+                if cloud_safe is not True:
+                    packet.wipe()
+                    raise RealtimeSessionError(
+                        "Cloud audio was not explicitly authorized as non-sensitive by the host."
+                    )
+            await self._audio_queue.put(packet, drop_oldest=False)
         except RealtimeSessionError:
             raise
         except (TypeError, ValueError, RealtimeQueueError):
@@ -311,11 +326,11 @@ class RealtimeSession:
                 task.cancel()
         try:
             try:
-                await self.frame_queue.close()
+                await self._frame_queue.close()
             except Exception:
                 was_failed = True
             try:
-                await self.audio_queue.close()
+                await self._audio_queue.close()
             except Exception:
                 was_failed = True
 
@@ -396,27 +411,33 @@ class RealtimeSession:
 
     async def _send_frames(self) -> None:
         while True:
-            packet = await self.frame_queue.get()
+            packet = await self._frame_queue.get()
             if packet is None:
                 return
             try:
                 if packet.is_expired():
                     continue
                 self.task_controller.check()
-                await self.provider.send_frame(packet)
+                await asyncio.wait_for(
+                    self.provider.send_frame(packet),
+                    timeout=_PROVIDER_SEND_TIMEOUT_SECONDS,
+                )
             finally:
                 packet.wipe()
 
     async def _send_audio(self) -> None:
         while True:
-            packet = await self.audio_queue.get()
+            packet = await self._audio_queue.get()
             if packet is None:
                 return
             try:
                 if packet.is_expired():
                     continue
                 self.task_controller.check()
-                await self.provider.send_audio(packet)
+                await asyncio.wait_for(
+                    self.provider.send_audio(packet),
+                    timeout=_PROVIDER_SEND_TIMEOUT_SECONDS,
+                )
             finally:
                 packet.wipe()
 
