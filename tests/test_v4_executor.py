@@ -221,7 +221,7 @@ def test_completed_sensitive_dependency_cannot_be_resumed_from_redacted_history(
         ),
         SkillSpec(
             "summarise",1,"Use the inspected labels.",
-            params=(ParamSpec("snapshot",ValueType.JSON),),
+            params=(ParamSpec("snapshot",ValueType.JSON,sensitive=True),),
             outputs=(OutputSpec("done",ValueType.BOOLEAN),),
             base_risk=RiskLevel.L1_AUTO,side_effect=SideEffect.NONE,
         ),
@@ -229,7 +229,7 @@ def test_completed_sensitive_dependency_cannot_be_resumed_from_redacted_history(
     raw='{"version":1,"nodes":[{"id":"inspect","skill":"inspect","params":{}},{"id":"summarise","skill":"summarise","depends_on":["inspect"],"params":{"snapshot":{"$ref":{"node":"inspect","output":"snapshot"}}}}]}'
     validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
     runtime.register("inspect",1,execute=lambda _ctx,_params:{"snapshot":{"window":"Private Banking"}})
-    runtime.register("summarise",1,execute=lambda _ctx,params:{"done":True})
+    runtime.register("summarise",1,execute=lambda ctx,params:{"done":ctx.read_sensitive_param("snapshot")["window"]=="Private Banking"})
     runtime.freeze()
     executor=Executor(registry,store,policy,runtime)
     result=executor.run(validated,plan_id="plan-001",workspace=workspace)
@@ -238,7 +238,7 @@ def test_completed_sensitive_dependency_cannot_be_resumed_from_redacted_history(
     assert rows["inspect"]["output_json"]=="{}"
     assert "Private Banking" not in rows["inspect"]["output_json"]
     with pytest.raises(ExecutionError,match="Sensitive dependency outputs were intentionally redacted"):
-        executor._hydrate_completed_nodes(validated,store.list_nodes("plan-001"),{},workspace)
+        executor._hydrate_completed_nodes(validated,store.list_nodes("plan-001"),{},workspace,plan_id="plan-001")
 
 
 def test_executor_rejects_wrong_output_contract_without_marking_success(tmp_path):
