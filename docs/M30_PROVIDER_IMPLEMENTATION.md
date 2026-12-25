@@ -1,66 +1,86 @@
 # M30 provider and device integration
 
-## Scope and baseline
+## Scope and branch relationship
 
-This branch changes only the provider/audio packages, tests named test_m30_provider_*.py, and this document. It does not define or edit the M30 core contracts, session, queues, or policy bridge.
+This branch owns only the provider adapter, local audio device layer, tests named test_m30_provider_*.py, and this document. It does not define or edit the shared M30 contracts, session, media queues, or policy bridge.
 
-The M30 core branch was not populated when this provider work began. Therefore, the provider uses injected packet readers and an injected event factory. These are integration seams, not replacement packet/event classes. The core must provide readers that validate its exact typed packet classes before returning the descriptor fields documented below.
+The M30 core is being delivered separately in PR #30, branch agent/m30-realtime-core. Its contracts are consumed through imports from orchestrator.realtime.contracts. The integration/v4-release target did not contain those files when this provider branch was created. Runtime connection therefore fails closed until the core PR is integrated. The only structural contract mode is behind the explicit allow_structural_test_doubles=True constructor option and is used only by isolated provider tests.
 
-The baseline commit is 1da1ab3af444d50904d0675bcf9b5bae5017364f on integration/v4-release. Linux x86_64 / Python 3.11 with FFmpeg installed reproduced exactly 29 failed, 1,095 passed, 19 skipped in a fresh GitHub Actions checkout. Classifications:
-- 3 DPI-awareness failures: tests call ctypes.WinDLL and native thread DPI APIs that exist only on Windows.
-- 25 legacy V2 desktop failures: code reaches the deliberate Windows 10/11 platform guard before mocked Win32 calls; several expected-message assertions fail because this earlier guard wins. These are platform-specific tests that require Windows execution; the Linux result does not establish the mocked paths pass on Windows.
-- 1 V4 creator executable test defect: the test creates a dummy ffmpeg.exe but does not set the POSIX executable bit. The production check at creator_common.py:189-190 correctly rejects a non-executable file.
-- No baseline failure is a proven M30 or M21-M29 runtime regression. The separate Windows/Python 3.11 baseline on the same commit passed.
+## Baseline verification
 
-The preliminary run without FFmpeg was discarded as the canonical baseline because FFmpeg-dependent tests were skipped.
+Fresh-checkout Linux Python 3.11 baseline was run against exact integration commit 1da1ab3af444d50904d0675bcf9b5bae5017364f. The run installed FFmpeg and requirements-dev.txt and produced exactly **29 failed, 1,095 passed, 19 skipped**.
 
-## Existing module wiring audit
+Failure classification:
+- 3 tests in tests/test_dpi_awareness.py are Windows API limitations. They invoke ctypes.WinDLL and thread DPI APIs unavailable in Linux Python.
+- 25 tests in tests/test_v2_desktop.py fail before reaching their mocked Win32 operations because desktop_automation intentionally enforces the Windows 10/11 guard. Five of those show a secondary regex/assertion mismatch because the Windows guard error occurs before the expected validation message. These tests require Windows execution and are not evidence that the underlying desktop paths pass on Windows.
+- 1 test, tests/test_v4_creator_skills.py::test_v4_scoped_executable_override_must_match_expected_name, is a POSIX test-fixture defect. It creates a dummy ffmpeg.exe file but does not set the POSIX executable bit. Production validation correctly rejects a path for which os.access(path, os.X_OK) is false.
+- The suite produced no proven M30 or M21-M29 implementation regression from these 29 failures. The same integration commit passed the Windows/Python 3.11 CI baseline.
 
-The two suspected modules were the M27 process/transport pair:
-- orchestrator/central_host_process.py is a python -m entry point, imports and starts WindowsNamedPipeServer, creates WindowsNamedPipeClient for --shutdown, and has a __main__ guard.
-- orchestrator/windows_named_pipe.py defines the native client/server. orchestrator/mcp_gateway.py dynamically imports WindowsNamedPipeClient. M27 tests exercise direct imports, real subprocess clients, python -m orchestrator.mcp_gateway and python -m orchestrator.central_host_process. M27 docs document startup/shutdown. Packaging scripts stage the full source tree with robocopy, and installer detection recognizes the Central Host process name.
-They are wired, packaged and tested on Windows. Their native runtime being unavailable on Linux is not evidence that they are dead code.
+The initial Linux run without FFmpeg was not used as the canonical baseline because it skipped FFmpeg-dependent tests.
+
+## Two suspected unwired modules
+
+The suspected M27 pair was checked beyond direct-import text search:
+
+- orchestrator/central_host_process.py is an executable python -m entry point, imports WindowsNamedPipeClient/WindowsNamedPipeServer, constructs the server for the host process, supports a --shutdown client path, and has a __main__ guard.
+- orchestrator/windows_named_pipe.py defines the native client/server classes and is imported by central_host_process.py and dynamically by orchestrator/mcp_gateway.py.
+- tests/test_m27_central_host.py checks direct imports, subprocess named-pipe round trips, python -m orchestrator.mcp_gateway and python -m orchestrator.central_host_process.
+- docs/M27_CENTRAL_HOST_MCP.md documents the process startup/shutdown commands.
+- installer/build_release.ps1 and installer/install.ps1 stage the source tree with robocopy; they do not need a separate per-module dependency registration. The packaged MCP launcher invokes python -m orchestrator.mcp_gateway.
+- The central host is intentionally started/supervised as a separate process; the MCP gateway is not expected to auto-launch a fallback host.
+
+Conclusion: neither module is dead code. Their native Named Pipe runtime is Windows-specific, which explains why Linux cannot perform the same process integration.
 
 ## Provider adapter
 
-LocalOllamaProvider provides async connect, send_frame, send_audio, receive_events and close methods. It owns a logical persistent session with separate bounded frame and audio queues. Its model requests use the existing V4 LLMProvider; connect itself makes no network request.
+LocalOllamaProvider implements the shared async RealtimeProvider surface: connect, send_frame, send_audio, receive_events and close. It declares is_local=True and accepts only typed RealtimeSessionConfig with ProviderMode.LOCAL, provider_id=local and cloud_opt_in=False.
 
-The core must supply:
-- frame_packet_reader(packet): validates the exact M30 core frame packet and returns approved=True, is_browser=False, image_bytes, monotonic expires_at, and release().
-- audio_packet_reader(packet): validates the exact M30 core audio packet and returns approved=True, float PCM samples, sample_rate, channels=1, is_final, monotonic expires_at, and release().
-- event_factory: core-owned builders named text, transcript, audio_chunk, tool_call_request, and error. They must return the actual shared typed events.
+It reuses the V4-owned LLMProvider. It does not create its own policy, credential store, cloud path or second capture authority. The vision model comes from the injected provider config (ollama_vision_model, then ollama_model) unless explicitly supplied.
 
-The frame reader must accept only packets created from the M22 capture path and a fresh ScopedDesktopObservation. It must not call desktop_automation.capture_screen, DXcam, OCR, or any independent capture API. Browser screenshots must stay blocked until a safe, identity-bound viewport-only boundary exists. This provider additionally refuses descriptors marked browser, unapproved, stale, or malformed, and releases the packet on success/failure/overflow. The frame size is limited to 2 MiB.
+### Frame transport
 
-Audio queue inputs are copied to bounded in-memory float32 buffers and the original core packet is released immediately. Each utterance is limited to 15 seconds. The default transcriber reuses M28 voice_input.transcribe_detailed with force_cpu=True. Transcription is local and no recording is written to disk. App-owned arrays are overwritten best-effort.
+The shared core sends RealtimeFramePacket objects created only from a fresh M22 ScopedDesktopObservation. Packets contain owned BGR24 bytes. The provider:
 
-Provider model responses are converted by the event factory. Plain text becomes a text event; supported typed JSON records can produce text, transcript, audio_chunk or tool_call_request events. Audio response chunks are bounded base64 float32 PCM. Tool-call output is only a proposal event. No desktop dispatcher, input injection, arbitrary shell or TaskController execution method exists in the provider package. PolicyGate, approval, dispatch and postcondition verification stay in the core.
+- Requires the exact shared RealtimeFramePacket type when the core contracts are installed.
+- Checks TTL and the pinned PID:HWND identity again.
+- Converts BGR24 to JPEG in memory with OpenCV, then calls the existing localhost-only LLMProvider.ollama_generate_vision method.
+- Does not capture the monitor, call DXcam, invoke OCR, retain a frame packet, or write an image to disk.
+- Completes packet consumption inside send_frame; the core wipes its packet immediately after the awaited method returns.
+- Applies a single-flight frame gate with bounded wait and the existing request timeout. A busy lane fails with ProviderBackpressureError.
 
-## Audio device integration
+M22 remains the screenshot authority. Browser full-window captures remain blocked at the capture boundary. The shared frame contract does not carry a browser flag because the core accepts only its scoped capture type; a frame cannot be manufactured by this provider. Browser viewport-only screenshots remain unavailable until M22 has a safe viewport-only capture source.
 
-WindowsMicrophoneCapture opens sounddevice.InputStream only after start(confirmed=True). The core may pass this latch only after explicit user consent through its own safety/policy flow. This local latch is not an authorization mechanism by itself. Capture is 16 kHz mono float32, uses a bounded queue, drops and overwrites old queued audio on overflow, and wakes a waiting receiver on close.
+### Audio transport and events
 
-WindowsAudioPlayback streams float32 PCM to a local sounddevice.OutputStream. It bounds in-flight chunks and aborts/closes the output stream on Stop or task cancellation. It does not open a microphone. Existing M28 SAPI Speaker remains available for local text-to-speech; SAPI text synthesis is not treated as an incoming provider PCM-chunk API.
+The shared RealtimeAudioPacket contains owned PCM16 little-endian audio. send_audio consumes each packet in the awaited call, converts it to bounded 16 kHz mono float32 in memory, and reuses M28 voice_input.transcribe_detailed(..., force_cpu=True). It zeroes the provider-owned sample array when transcription completes. The core's packet is wiped by the core sender immediately after send_audio returns.
 
-Linux tests inject deterministic fake streams. They do not prove Windows device enumeration, privacy prompts, physical microphone, speaker, timing, driver or device cleanup behavior.
+A typed transcript event is emitted on success. Provider JSON may also yield typed text, transcript, audio-response or tool-call events. The current local audio-response convention is mono PCM16 at 24 kHz because the shared ProviderEvent does not carry audio format metadata. The playback adapter exposes the same format.
+
+The local provider can convert a tool_call_request into the shared RealtimeToolCall and ProviderEvent(TOOL_CALL). It does not execute it. The M30 RealtimeSession/RealtimePolicyBridge retains sole ownership of evidence checks, M21 credential screening, tool allowlisting, policy review, human approval, TaskController, dispatcher and postconditions.
+
+## Audio devices and M28 reuse
+
+WindowsMicrophoneCapture opens sounddevice.InputStream only after start(confirmed=True). The M30 core must pass that latch only after explicit microphone consent has been obtained through its typed startup flow. The device class does not mint consent. It captures 16 kHz mono PCM16 into a bounded in-memory queue, drops and overwrites the oldest queued chunk on overrun, and provides forward_to_session() to feed the core's consented submit_audio path. Each handed-off chunk is zeroed afterwards. No raw recording is written to disk.
+
+WindowsAudioPlayback streams PCM16 to a local sounddevice.OutputStream. It bounds in-flight chunks and aborts/closes the output stream on Stop or cancellation. It does not open the microphone. M28 SAPI Speaker remains a separate local text-to-speech option; it is not an audio-chunk encoder.
+
+Linux tests inject fake audio streams and a fake model. They do not prove Windows device enumeration, permissions, physical microphone/speaker timing, driver behavior, or hardware cleanup.
 
 ## Privacy, cloud and cost
 
-- Only implemented mode: PRIVATE plus loopback Ollama.
-- No hosted adapter, remote WebSocket, user API key, cloud credential storage, cloud fallback or API spend is introduced.
-- connect rejects non-PRIVATE modes, other providers, hosted mode and cloud-enabled mode.
-- No automated test sends a real API request.
-- Project hosted API cost from this change is $0 because no hosted provider exists. This does not establish that a future hosted realtime audio/video session can fit the USD $1/month limit.
-- Frame/audio data are never logged or written to disk by these modules. Python, NumPy, Ollama, OS and driver copies cannot be promised cryptographically erased.
-- Queue capacities, request timeouts, image size, audio chunk size and utterance duration are bounded.
-- The adapter does not silently fall back to cloud. A local request failure is surfaced as a typed error event; the logical session remains open for a later explicit request.
+- Only implemented provider mode: PRIVATE/local Ollama.
+- There is no hosted provider, remote WebSocket, API key, cloud credential, cloud budget ledger, or cloud fallback in this PR.
+- Non-local provider mode, cloud opt-in, or a non-local provider ID is rejected. The core's USD $1/month cap remains a hard upper ceiling for any future cloud provider.
+- No automated test makes an Ollama, cloud, or other real API request.
+- Hosted API cost introduced by this PR is $0. This is not a claim that future realtime hosted audio/video can meet the $1/month budget.
+- Frame and audio buffers are not logged or persisted. Mutable provider-owned arrays/buffers are overwritten best-effort. Python immutable bytes, NumPy/native model copies, OS buffers and audio-driver buffers cannot be promised cryptographically erased.
+- Provider media calls are bounded by packet dimensions/bytes, 15-second audio duration, single-flight gates, bounded wait and request timeout. Provider errors become terminal shared ERROR events so the core can stop the session safely.
 
 ## Known limitations and acceptance gates
 
-1. Exact M30 core contracts were unavailable during this implementation. The core owner must review and supply the typed packet readers and event factory, then run end-to-end integration tests before merge.
-2. This is one local Ollama HTTP adapter, not a persistent WebSocket realtime model connection. WebSocket reconnect is not applicable. Tests exercise a failed local request followed by a successful independent request; no request is automatically replayed.
-3. Ollama text/vision generation does not natively provide speech audio chunks. The event bridge and local PCM playback accept typed audio responses for integration, but native provider-generated speech streaming is not implemented.
-4. Actual Windows microphone/speaker startup, permissions, timing, interruptions and driver cleanup require physical Windows 11 acceptance.
-5. M22 browser full-window screenshot denial remains unchanged. No browser screenshot or OCR bypass is present.
-6. The core remains solely responsible for observation freshness, evidence validation, PolicyGate, risk classification, human approval, TaskController, dispatch and postcondition verification.
-7. This implementation is not a production-readiness claim.
+1. The target integration branch did not yet contain PR #30's shared contracts. This provider branch intentionally fails closed without them. Merge/integrate the core first, then run the provider end-to-end tests against the shared types before merging this PR.
+2. This is a local Ollama adapter using bounded HTTP model calls, not a persistent duplex WebSocket realtime model connection. There is no WebSocket disconnect/reconnect test because no WebSocket transport was implemented. Local request timeout/failure is surfaced as a typed terminal error event; the session stops rather than silently reconnecting or switching providers.
+3. Ollama vision/text generation does not natively synthesize speech chunks. The typed audio-response conversion and local PCM playback path are present for a provider that actually returns PCM16, but this Ollama adapter does not itself generate speech audio.
+4. Local ASR is performed per RealtimeAudioPacket. The shared core contract currently has no end-of-utterance flag, so the provider cannot combine arbitrary short packets into a guaranteed sentence boundary. The caller should packetize audio at a useful utterance/chunk duration within the core size/TTL bounds.
+5. Real Windows 11 microphone and speaker acceptance, device permission behavior, interruption latency and cleanup under hardware errors remain unverified.
+6. This change is not a production-readiness claim.

@@ -1,4 +1,4 @@
-"""Bounded local float32 PCM playback with Stop/cancellation cleanup."""
+"""Bounded local PCM16 speaker playback with Stop/cancellation cleanup."""
 from __future__ import annotations
 
 import asyncio
@@ -10,7 +10,7 @@ class AudioPlaybackError(RuntimeError):
 
 
 class WindowsAudioPlayback:
-    """Local output stream; no audio file is created and no microphone is opened."""
+    """Local int16 PCM output stream; no audio file is created."""
 
     def __init__(self, *, device=None, backend=None, max_pending_chunks=4):
         if type(max_pending_chunks) is not int or not 1 <= max_pending_chunks <= 16:
@@ -41,8 +41,10 @@ class WindowsAudioPlayback:
             except Exception:
                 raise AudioPlaybackError("Optional sounddevice dependency is unavailable.") from None
         try:
-            stream = backend.OutputStream(device=self.device, samplerate=sample_rate,
-                                          channels=channels, dtype="float32")
+            stream = backend.OutputStream(
+                device=self.device, samplerate=sample_rate,
+                channels=channels, dtype="int16",
+            )
             stream.start()
         except Exception as exc:
             raise AudioPlaybackError(f"Speaker initialization failed ({type(exc).__name__}).") from None
@@ -56,14 +58,11 @@ class WindowsAudioPlayback:
         if sample_rate != self._sample_rate or channels != self._channels:
             raise AudioPlaybackError("PCM format differs from the active output stream.")
         if not isinstance(pcm, (bytes, bytearray, memoryview)) or not pcm:
-            raise AudioPlaybackError("Audio chunk must contain float32 PCM bytes.")
-        if len(pcm) > 512 * 1024 or len(pcm) % (4 * channels):
-            raise AudioPlaybackError("Audio chunk is oversized or not frame-aligned.")
+            raise AudioPlaybackError("Audio chunk must contain PCM16 little-endian bytes.")
+        if len(pcm) > 256 * 1024 or len(pcm) % (2 * channels):
+            raise AudioPlaybackError("Audio chunk is oversized or not PCM16 frame-aligned.")
         import numpy as np
-        samples = np.frombuffer(pcm, dtype="<f4").reshape(-1, channels).copy()
-        if not np.isfinite(samples).all():
-            samples.fill(0)
-            raise AudioPlaybackError("Audio chunk contains non-finite samples.")
+        samples = np.frombuffer(pcm, dtype="<i2").reshape(-1, channels).copy()
         await self._slots.acquire()
         work = None
         try:
@@ -74,8 +73,10 @@ class WindowsAudioPlayback:
         except asyncio.CancelledError:
             self.stop_now()
             if work is not None:
-                try: await asyncio.wait_for(asyncio.shield(work), timeout=2)
-                except Exception: pass
+                try:
+                    await asyncio.wait_for(asyncio.shield(work), timeout=2)
+                except Exception:
+                    pass
             raise
         except AudioPlaybackError:
             raise
@@ -91,12 +92,17 @@ class WindowsAudioPlayback:
         self._active = False
         stream, self._stream = self._stream, None
         if stream is not None:
-            try: stream.abort()
+            try:
+                stream.abort()
             except Exception:
-                try: stream.stop()
-                except Exception: pass
-            try: stream.close()
-            except Exception: pass
+                try:
+                    stream.stop()
+                except Exception:
+                    pass
+            try:
+                stream.close()
+            except Exception:
+                pass
 
     async def close(self):
         self.stop_now()

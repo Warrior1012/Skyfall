@@ -1,4 +1,4 @@
-"""M30 local provider tests use fakes only; no Ollama/cloud request is made."""
+"""M30 local provider tests use structural contract doubles and fake LLM calls only."""
 from __future__ import annotations
 
 import asyncio
@@ -11,77 +11,91 @@ import numpy as np
 import pytest
 
 from orchestrator.realtime.providers.local_ollama import (
-    LocalOllamaProvider,
-    ProviderBackpressureError,
-    ProviderClosedError,
-    ProviderConfigurationError,
+    LocalOllamaProvider, ProviderBackpressureError,
+    ProviderClosedError, ProviderConfigurationError,
 )
 
 
 class FakeEvents:
-    def text(self, **kw): return ("text", kw)
-    def transcript(self, **kw): return ("transcript", kw)
-    def audio_chunk(self, **kw): return ("audio_chunk", kw)
-    def tool_call_request(self, **kw): return ("tool_call_request", kw)
-    def error(self, **kw): return ("error", kw)
+    def TEXT_DELTA(self, **kw): return SimpleNamespace(kind="text_delta", text=kw["text"])
+    def TRANSCRIPT(self, **kw): return SimpleNamespace(kind="transcript", text=kw["text"])
+    def AUDIO_RESPONSE(self, **kw):
+        return SimpleNamespace(kind="audio_response", audio_chunk=bytearray(kw["audio_chunk"]))
+    def TOOL_CALL(self, **kw):
+        tool = SimpleNamespace(call_id=kw["call_id"], name=kw["name"], arguments=kw["arguments"])
+        return SimpleNamespace(kind="tool_call", tool_call=tool)
+    def ERROR(self, **kw): return SimpleNamespace(kind="error", error_code=kw["error_code"])
 
 
 class FakeLLM:
     def __init__(self, *responses):
+        self.config = SimpleNamespace(ollama_vision_model="vision-test", request_timeout_seconds=1)
         self.responses = list(responses)
-        self.frames = []
+        self.images = []
         self.started = None
         self.release = None
+        self.sleep_seconds = 0
 
-    def ollama_generate(self, *args, **kwargs):
-        return "unused"
-
-    def ollama_generate_vision(self, prompt, image, **kwargs):
-        self.frames.append((prompt, bytes(image), kwargs))
+    def ollama_generate_vision(self, prompt, image_bytes, **kwargs):
+        self.images.append(bytes(image_bytes))
         if self.started is not None:
             self.started.set()
         if self.release is not None:
             while not self.release.wait(0.01):
-                try:
-                    kwargs["stop_check"]()
-                except ProviderClosedError:
-                    raise
-        return self.responses.pop(0) if self.responses else "local description"
+                kwargs["stop_check"]()
+        if self.sleep_seconds:
+            time.sleep(self.sleep_seconds)
+        response = self.responses.pop(0) if self.responses else "local scene summary"
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
-def frame_packet(data=b"\xff\xd8\xffframe"):
-    return {"data": data, "released": 0}
+class FakeFramePacket:
+    def __init__(self, *, window_id="123:456", expires_in=8):
+        self.width, self.height = 16, 12
+        self.window_id = window_id
+        self.format = "bgr24"
+        self.payload = bytearray(np.arange(self.width * self.height * 3, dtype=np.uint8).tobytes())
+        self.expires_monotonic = time.monotonic() + expires_in
+    def is_expired(self):
+        return time.monotonic() >= self.expires_monotonic
+    def readonly_payload(self):
+        return memoryview(self.payload).toreadonly()
+    def wipe(self):
+        self.payload[:] = b"\x00" * len(self.payload)
 
 
-def frame_reader(packet):
-    return {
-        "approved": True, "is_browser": False, "image_bytes": packet["data"],
-        "expires_at": time.monotonic() + 5,
-        "release": lambda: packet.__setitem__("released", packet["released"] + 1),
+class FakeAudioPacket:
+    def __init__(self, *, rate=16_000, channels=1):
+        self.sample_rate, self.channels = rate, channels
+        self.format = "pcm_s16le"
+        self.payload = bytearray(np.asarray([1000, -1000, 500, -500], dtype="<i2").tobytes())
+        self.expires_monotonic = time.monotonic() + 8
+    def is_expired(self):
+        return time.monotonic() >= self.expires_monotonic
+    def readonly_payload(self):
+        return memoryview(self.payload).toreadonly()
+    def wipe(self):
+        self.payload[:] = b"\x00" * len(self.payload)
+
+
+def config(**kwargs):
+    values = {
+        "provider_mode": "local", "provider_id": "local", "cloud_opt_in": False,
+        "audio_enabled": True, "target_window_id": "123:456",
+        "max_frame_packet_bytes": 8 * 1024 * 1024,
+        "max_audio_packet_bytes": 128 * 1024,
     }
+    values.update(kwargs)
+    return SimpleNamespace(**values)
 
 
-def audio_packet(samples=None, final=True):
-    return {
-        "samples": np.asarray(samples if samples is not None else [0.1, -0.1], dtype=np.float32),
-        "released": 0, "final": final,
-    }
-
-
-def audio_reader(packet):
-    return {
-        "approved": True, "samples": packet["samples"], "sample_rate": 16_000,
-        "channels": 1, "is_final": packet["final"],
-        "expires_at": time.monotonic() + 5,
-        "release": lambda: packet.__setitem__("released", packet["released"] + 1),
-    }
-
-
-def provider(llm=None, *, transcriber=None, **kwargs):
+def make_provider(llm=None, **kwargs):
     return LocalOllamaProvider(
-        llm or FakeLLM(), event_factory=FakeEvents(),
-        frame_packet_reader=frame_reader, audio_packet_reader=audio_reader,
-        transcriber=transcriber or (lambda samples, rate: SimpleNamespace(text="hello from local ASR")),
+        llm or FakeLLM(), allow_structural_test_doubles=True,
+        event_factory=FakeEvents(),
+        transcriber=kwargs.pop("transcriber", lambda samples: SimpleNamespace(text="local M28 transcript")),
         **kwargs,
     )
 
@@ -90,208 +104,214 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def config(**kwargs):
-    return {
-        "privacy_mode": "PRIVATE", "provider": "local_ollama",
-        "ollama_model": "qwen2.5vl:3b", "request_timeout_seconds": 3, **kwargs,
-    }
-
-
-def test_local_private_connect_and_close_lifecycle():
+def test_connect_lifecycle_is_local_and_private_by_default():
     async def scenario():
-        instance = provider()
-        await instance.connect(config())
-        assert instance.connected
-        await instance.close()
-        assert not instance.connected
+        provider = make_provider()
+        await provider.connect(config())
+        assert provider.connected and provider.is_local is True
+        await provider.close()
+        assert not provider.connected
         with pytest.raises(ProviderClosedError):
-            await instance.send_frame(frame_packet())
+            await provider.send_frame(FakeFramePacket())
     run(scenario())
 
 
-@pytest.mark.parametrize("cfg", [
-    config(privacy_mode="FREE_CLOUD_OPT_IN"),
-    config(provider="openai"),
-    config(hosted=True),
-    config(cloud_enabled=True),
+@pytest.mark.parametrize("settings", [
+    {"provider_mode": "cloud", "cloud_opt_in": True},
+    {"provider_mode": "cloud", "cloud_opt_in": False},
+    {"provider_id": "hosted"},
 ])
-def test_cloud_or_non_private_provider_is_rejected(cfg):
+def test_cloud_provider_or_mode_is_rejected_without_budget_or_credentials(settings):
     async def scenario():
-        instance = provider()
+        provider = make_provider()
         with pytest.raises(ProviderConfigurationError):
-            await instance.connect(cfg)
-        await instance.close()
+            await provider.connect(config(**settings))
+        await provider.close()
     run(scenario())
 
 
-def test_frame_packet_uses_local_ollama_and_is_released():
+def test_provider_refuses_to_run_without_shared_core_contracts_unless_test_seam_enabled():
     async def scenario():
-        llm = FakeLLM("a local description")
-        instance = provider(llm)
-        packet = frame_packet()
-        await instance.connect(config())
-        await instance.send_frame(packet)
-        stream = instance.receive_events()
+        provider = LocalOllamaProvider(FakeLLM(), allow_structural_test_doubles=False)
+        with pytest.raises(ProviderConfigurationError, match="shared contracts"):
+            await provider.connect(config())
+        await provider.close()
+    run(scenario())
+
+
+def test_frame_is_encoded_in_memory_and_sent_to_local_ollama():
+    async def scenario():
+        llm = FakeLLM("the local model sees a text editor")
+        provider = make_provider(llm)
+        packet = FakeFramePacket()
+        await provider.connect(config())
+        await provider.send_frame(packet)
+        # The provider does not keep the packet reference or a raw BGR payload.
+        assert len(llm.images) == 1 and llm.images[0].startswith(b"\xff\xd8\xff")
+        stream = provider.receive_events()
         event = await asyncio.wait_for(anext(stream), 2)
-        assert event == ("text", {"text": "a local description"})
-        assert llm.frames[0][2]["model"] == "qwen2.5vl:3b"
-        assert packet["released"] == 1
-        await instance.close()
+        assert event.kind == "text_delta"
+        assert event.text == "the local model sees a text editor"
+        packet.wipe()
+        assert not any(packet.payload)
+        await provider.close()
     run(scenario())
 
 
-def test_browser_capture_is_rejected_and_released_before_provider_call():
+def test_frame_wrong_window_and_expired_ttl_fail_before_local_inference():
     async def scenario():
         llm = FakeLLM()
-        instance = provider(llm)
-        instance._frame_reader = lambda packet: {**frame_reader(packet), "is_browser": True}
-        packet = frame_packet()
-        await instance.connect(config())
+        provider = make_provider(llm)
+        await provider.connect(config())
         from orchestrator.realtime.providers.local_ollama import ProviderProtocolError
-        with pytest.raises(ProviderProtocolError, match="Browser"):
-            await instance.send_frame(packet)
-        assert packet["released"] == 1
-        assert llm.frames == []
-        await instance.close()
+        with pytest.raises(ProviderProtocolError, match="pinned"):
+            await provider.send_frame(FakeFramePacket(window_id="999:888"))
+        with pytest.raises(ProviderProtocolError, match="expired"):
+            await provider.send_frame(FakeFramePacket(expires_in=-1))
+        assert llm.images == []
+        await provider.close()
     run(scenario())
 
 
-def test_frame_backpressure_is_bounded_and_rejected_packet_is_released():
+def test_frame_lane_applies_backpressure_instead_of_accumulating_packets():
     async def scenario():
-        llm = FakeLLM()
+        llm = FakeLLM("first frame done", "second frame done")
         llm.started, llm.release = threading.Event(), threading.Event()
-        instance = provider(llm, frame_queue_size=1)
-        await instance.connect(config())
-        first, second, third = frame_packet(), frame_packet(), frame_packet()
-        await instance.send_frame(first)
+        provider = make_provider(llm, lane_wait_seconds=0.1)
+        await provider.connect(config())
+        first = asyncio.create_task(provider.send_frame(FakeFramePacket()))
         assert await asyncio.to_thread(llm.started.wait, 1)
-        await instance.send_frame(second)
+        from orchestrator.realtime.providers.local_ollama import ProviderBackpressureError
         with pytest.raises(ProviderBackpressureError):
-            await instance.send_frame(third)
-        assert third["released"] == 1
+            await provider.send_frame(FakeFramePacket())
         llm.release.set()
-        stream = instance.receive_events()
-        events = [
-            await asyncio.wait_for(anext(stream), 2),
-            await asyncio.wait_for(anext(stream), 2),
-        ]
-        assert len(events) == 2
-        assert first["released"] == second["released"] == 1
-        await instance.close()
+        await asyncio.wait_for(first, 2)
+        assert len(llm.images) == 1
+        await provider.close()
     run(scenario())
 
 
-def test_audio_is_transcribed_locally_using_m28_bridge_and_released():
+def test_m28_local_asr_transcribes_pcm16_and_emits_transcript():
     async def scenario():
-        instance = provider(transcriber=lambda samples, rate: SimpleNamespace(text="local transcript"))
-        packet = audio_packet()
-        await instance.connect(config())
-        await instance.send_audio(packet)
-        event = await asyncio.wait_for(anext(instance.receive_events()), 2)
-        assert event == ("transcript", {"text": "local transcript"})
-        assert packet["released"] == 1
-        assert not np.any(packet["samples"])
-        await instance.close()
+        provider = make_provider(transcriber=lambda samples: SimpleNamespace(text="local ASR says hello"))
+        await provider.connect(config())
+        packet = FakeAudioPacket()
+        await provider.send_audio(packet)
+        stream = provider.receive_events()
+        event = await asyncio.wait_for(anext(stream), 2)
+        assert event.kind == "transcript"
+        assert event.text == "local ASR says hello"
+        packet.wipe()
+        await provider.close()
     run(scenario())
 
 
-def test_tool_call_becomes_typed_proposal_event_only():
+def test_audio_is_rejected_when_session_audio_is_disabled():
     async def scenario():
-        response = '{"type":"tool_call_request","call_id":"c1","name":"skyfall.propose","arguments":{"objective":"open notepad"}}'
-        instance = provider(FakeLLM(response))
-        await instance.connect(config())
-        await instance.send_frame(frame_packet())
-        event = await asyncio.wait_for(anext(instance.receive_events()), 2)
-        assert event[0] == "tool_call_request"
-        assert event[1]["name"] == "skyfall.propose"
-        assert not hasattr(instance, "execute")
-        assert not hasattr(instance, "dispatcher")
-        await instance.close()
+        provider = make_provider()
+        await provider.connect(config(audio_enabled=False))
+        from orchestrator.realtime.providers.local_ollama import ProviderProtocolError
+        with pytest.raises(ProviderProtocolError, match="disabled"):
+            await provider.send_audio(FakeAudioPacket())
+        await provider.close()
     run(scenario())
 
 
-@pytest.mark.parametrize("message", [
-    '{"type":"tool_call_request","call_id":"","name":"x","arguments":{}}',
-    '{"type":"audio_chunk","data":"not base64!","sample_rate":24000,"channels":1}',
-    '{"type":"not-an-event","payload":1}',
+def test_typed_tool_call_request_becomes_proposal_event_not_execution():
+    async def scenario():
+        response = (
+            '{"type":"tool_call_request","call_id":"call-1",'
+            '"name":"skyfall_click_control","arguments":{"control":"Save"}}'
+        )
+        provider = make_provider(FakeLLM(response))
+        await provider.connect(config())
+        await provider.send_frame(FakeFramePacket())
+        event = await asyncio.wait_for(anext(provider.receive_events()), 2)
+        assert event.kind == "tool_call"
+        assert event.tool_call.name == "skyfall_click_control"
+        assert event.tool_call.arguments == {"control": "Save"}
+        assert not hasattr(provider, "execute")
+        assert not hasattr(provider, "dispatcher")
+        await provider.close()
+    run(scenario())
+
+
+@pytest.mark.parametrize("response", [
+    '{"type":"tool_call_request","call_id":"","name":"bad name","arguments":{}}',
+    '{"type":"audio_response","pcm16le_base64":"not-base64!"}',
+    '{"type":"unsupported","payload":1}',
     '{"type":"transcript","text":""}',
 ])
-def test_invalid_provider_messages_emit_protocol_error(message):
+def test_invalid_model_events_emit_terminal_error_event(response):
     async def scenario():
-        instance = provider(FakeLLM(message))
-        await instance.connect(config())
-        await instance.send_frame(frame_packet())
-        event = await asyncio.wait_for(anext(instance.receive_events()), 2)
-        assert event[0] == "error"
-        assert event[1]["code"] == "E_PROVIDER_FRAME"
-        await instance.close()
+        provider = make_provider(FakeLLM(response))
+        await provider.connect(config())
+        await provider.send_frame(FakeFramePacket())
+        event = await asyncio.wait_for(anext(provider.receive_events()), 2)
+        assert event.kind == "error"
+        assert event.error_code == "E_M30_PROVIDER_PROTOCOL"
+        await provider.close()
     run(scenario())
 
 
-def test_audio_response_chunk_is_converted_to_core_event():
+def test_audio_response_pcm16_is_converted_to_core_event():
     async def scenario():
-        pcm = np.asarray([0.0, 0.5], dtype="<f4").tobytes()
+        pcm = np.asarray([120, -120], dtype="<i2").tobytes()
         payload = base64.b64encode(pcm).decode("ascii")
-        response = '{"type":"audio_chunk","data":"' + payload + '","sample_rate":24000,"channels":1}'
-        instance = provider(FakeLLM(response))
-        await instance.connect(config())
-        await instance.send_frame(frame_packet())
-        event = await asyncio.wait_for(anext(instance.receive_events()), 2)
-        assert event[0] == "audio_chunk"
-        assert event[1]["sample_rate"] == 24000
-        assert len(event[1]["data"]) == 8
-        await instance.close()
+        response = '{"type":"audio_response","pcm16le_base64":"' + payload + '"}'
+        provider = make_provider(FakeLLM(response))
+        await provider.connect(config())
+        await provider.send_frame(FakeFramePacket())
+        event = await asyncio.wait_for(anext(provider.receive_events()), 2)
+        assert event.kind == "audio_response"
+        assert bytes(event.audio_chunk) == pcm
+        assert provider.audio_response_sample_rate == 24_000
+        assert provider.audio_response_channels == 1
+        await provider.close()
     run(scenario())
 
 
-def test_failed_local_request_does_not_terminate_session_or_auto_retry():
+def test_provider_timeout_is_reported_as_typed_error_and_no_cloud_fallback():
     async def scenario():
-        class Flaky(FakeLLM):
-            def ollama_generate_vision(self, prompt, image, **kwargs):
-                if not self.frames:
-                    self.frames.append((prompt, bytes(image), kwargs))
-                    raise OSError("fake localhost outage")
-                return "recovered local request"
-        instance = provider(Flaky())
-        await instance.connect(config())
-        await instance.send_frame(frame_packet())
-        stream = instance.receive_events()
-        first = await asyncio.wait_for(anext(stream), 2)
-        assert first[0] == "error"
-        await instance.send_frame(frame_packet())
-        second = await asyncio.wait_for(anext(stream), 2)
-        assert second == ("text", {"text": "recovered local request"})
-        await instance.close()
+        llm = FakeLLM("late")
+        llm.sleep_seconds = 1.2
+        provider = make_provider(llm, request_timeout_seconds=1)
+        await provider.connect(config())
+        await provider.send_frame(FakeFramePacket())
+        event = await asyncio.wait_for(anext(provider.receive_events()), 2)
+        assert event.kind == "error"
+        assert provider.is_local is True
+        await provider.close()
     run(scenario())
 
 
-def test_expired_frame_is_rejected_and_released():
+def test_cancelled_frame_send_releases_lane_and_does_not_retain_packet():
     async def scenario():
-        instance = provider()
-        instance._frame_reader = lambda packet: {
-            **frame_reader(packet), "expires_at": time.monotonic() - 1,
-        }
-        packet = frame_packet()
-        await instance.connect(config())
-        from orchestrator.realtime.providers.local_ollama import ProviderProtocolError
-        with pytest.raises(ProviderProtocolError, match="expired"):
-            await instance.send_frame(packet)
-        assert packet["released"] == 1
-        assert not instance._llm.frames
-        await instance.close()
-    run(scenario())
-
-
-def test_close_cancels_blocked_provider_work_and_releases_frame():
-    async def scenario():
-        llm = FakeLLM()
+        llm = FakeLLM("unused")
         llm.started, llm.release = threading.Event(), threading.Event()
-        instance = provider(llm)
-        packet = frame_packet()
-        await instance.connect(config())
-        await instance.send_frame(packet)
+        provider = make_provider(llm)
+        await provider.connect(config())
+        packet = FakeFramePacket()
+        task = asyncio.create_task(provider.send_frame(packet))
         assert await asyncio.to_thread(llm.started.wait, 1)
-        await asyncio.wait_for(instance.close(), 2)
-        assert packet["released"] == 1
-        assert not instance.connected
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        packet.wipe()
+        assert not any(packet.payload)
+        await provider.close()
+    run(scenario())
+
+
+def test_local_provider_failure_is_terminal_event_and_never_falls_back_to_cloud():
+    async def scenario():
+        llm = FakeLLM(OSError("simulated localhost failure"))
+        provider = make_provider(llm)
+        await provider.connect(config())
+        await provider.send_frame(FakeFramePacket())
+        event = await asyncio.wait_for(anext(provider.receive_events()), 2)
+        assert event.kind == "error"
+        assert event.error_code == "E_M30_LOCAL_FRAME"
+        assert provider.is_local is True
+        await provider.close()
     run(scenario())

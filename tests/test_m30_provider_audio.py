@@ -15,6 +15,7 @@ class FakeInputStream:
     def __init__(self, **kwargs):
         self.callback = kwargs["callback"]
         self.started = self.stopped = self.closed = False
+        self.dtype = kwargs["dtype"]
     def start(self): self.started = True
     def stop(self): self.stopped = True
     def close(self): self.closed = True
@@ -54,21 +55,21 @@ def test_microphone_does_not_activate_without_explicit_confirmation():
     run(scenario())
 
 
-def test_microphone_capture_is_bounded_and_close_wakes_receiver():
+def test_microphone_streams_bounded_pcm16_and_close_wakes_receiver():
     async def scenario():
         backend = FakeBackend()
         microphone = WindowsMicrophoneCapture(backend=backend, queue_size=1)
         await microphone.start(confirmed=True)
         stream = backend.inputs[0]
-        one = np.ones((512, 1), dtype=np.float32)
-        two = np.full((512, 1), 2, dtype=np.float32)
-        stream.callback(one, 512, None, None)
+        assert stream.dtype == "int16"
+        stream.callback(np.ones((512, 1), dtype=np.int16), 512, None, None)
         await asyncio.sleep(0.01)
-        stream.callback(two, 512, None, None)
+        stream.callback(np.full((512, 1), 2, dtype=np.int16), 512, None, None)
         await asyncio.sleep(0.01)
         receiver = microphone.receive()
         item = await asyncio.wait_for(anext(receiver), 1)
-        assert np.all(item["samples"] == 2)
+        values = np.frombuffer(item["payload"], dtype="<i2")
+        assert np.all(values == 2)
         await microphone.close()
         with pytest.raises(StopAsyncIteration):
             await anext(receiver)
@@ -81,7 +82,7 @@ def test_microphone_device_error_fails_closed_and_cleans_up():
         backend = FakeBackend()
         microphone = WindowsMicrophoneCapture(backend=backend)
         await microphone.start(confirmed=True)
-        backend.inputs[0].callback(np.ones((512, 1), dtype=np.float32), 512, None, "overflow")
+        backend.inputs[0].callback(np.ones((512, 1), dtype=np.int16), 512, None, "overflow")
         await asyncio.sleep(0.01)
         with pytest.raises(AudioCaptureError, match="failed"):
             await anext(microphone.receive())
@@ -90,15 +91,17 @@ def test_microphone_device_error_fails_closed_and_cleans_up():
     run(scenario())
 
 
-def test_speaker_streams_local_pcm_and_stop_aborts_output():
+def test_speaker_streams_pcm16_and_stop_aborts_output():
     async def scenario():
         backend = FakeBackend()
         speaker = WindowsAudioPlayback(backend=backend)
         await speaker.start(sample_rate=24_000)
         stream = backend.outputs[0]
-        await speaker.play_chunk(np.asarray([0.1, -0.2], dtype="<f4").tobytes(), sample_rate=24_000)
+        assert stream.started
+        pcm = np.asarray([120, -120], dtype="<i2").tobytes()
+        await speaker.play_chunk(pcm, sample_rate=24_000)
         assert len(stream.writes) == 1
-        assert np.allclose(stream.writes[0].reshape(-1), [0.1, -0.2])
+        assert np.array_equal(stream.writes[0].reshape(-1), np.asarray([120, -120], dtype=np.int16))
         speaker.stop_now()
         assert stream.aborted and stream.closed and not speaker.active
     run(scenario())
@@ -110,7 +113,7 @@ def test_speaker_rejects_invalid_pcm_and_interrupts_inflight_write():
         speaker = WindowsAudioPlayback(backend=backend)
         await speaker.start()
         with pytest.raises(AudioPlaybackError):
-            await speaker.play_chunk(b"not-float32", sample_rate=24_000)
+            await speaker.play_chunk(b"not-pcm16", sample_rate=24_000)
         entered, aborted = threading.Event(), threading.Event()
         stream = backend.outputs[0]
         def blocking(samples):
@@ -120,7 +123,7 @@ def test_speaker_rejects_invalid_pcm_and_interrupts_inflight_write():
             stream.aborted = True
             aborted.set()
         stream.write, stream.abort = blocking, abort
-        task = asyncio.create_task(speaker.play_chunk(np.zeros(64, dtype="<f4").tobytes(), sample_rate=24_000))
+        task = asyncio.create_task(speaker.play_chunk(np.zeros(32, dtype="<i2").tobytes(), sample_rate=24_000))
         assert await asyncio.to_thread(entered.wait, 1)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
