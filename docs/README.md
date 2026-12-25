@@ -20,6 +20,7 @@ Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21�
 
 ## Usage and feature guides
 
+- [M28_VOICE_LIVE_INTERACTION.md](M28_VOICE_LIVE_INTERACTION.md) — local voice session, explicit mic consent, voice approval limits, and bounded exact-HWND live observation.
 - [V4_GUIDED_CLI.md](V4_GUIDED_CLI.md) — guided task proposal, RUN gate, approvals, recovery, memory and existing V4 skill families.
 - [V4_DESKTOP_SKILLS.md](V4_DESKTOP_SKILLS.md) — V4 desktop inspection and interaction contracts.
 - [V4_FILE_IMPORT.md](V4_FILE_IMPORT.md) — explicit task-workspace file import.
