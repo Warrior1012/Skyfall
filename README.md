@@ -79,7 +79,7 @@ The review branch adds an opt-in hybrid UIA runtime:
 
 ### M27 Central Host and MCP Gateway
 
-On the M27 review branch, start the independently running Host in one terminal:
+On the consolidated `integration/v4-release` branch, start the independently running Host in one terminal:
 
 ```powershell
 python -m orchestrator.central_host_process
@@ -188,7 +188,7 @@ Choose `DRY_RUN` unless you are deliberately performing a controlled, supervised
 
 ### M27 persistent Central Host and official MCP Gateway
 
-The M27 software implementation is included in `integration/v4-release` and Windows-verified on [PR #23](https://github.com/Warrior1012/Skyfall/pull/23). It is not merged into `main` or `v4-hybrid-runtime`.
+The M27 software implementation is integrated into `integration/v4-release` through [integration PR #26](https://github.com/Warrior1012/Skyfall/pull/26) and passed the combined Windows regression workflow. It is not merged into `main` or `v4-hybrid-runtime`.
 
 ```powershell
 git fetch origin
@@ -256,9 +256,9 @@ The following are still development gaps:
 3. The current GPU manager is a single-slot reservation/lease abstraction, not the complete Rev 2.0 model lifecycle manager with observation epochs and guaranteed unload/readiness handling.
 4. OCR and OpenCV candidates are hints only. Weak-UIA canvas controls cannot yet be safely clicked through a complete semantic visual-action backend.
 5. Hybrid task execution is not yet a complete multi-window, cross-application DAG runtime.
-6. The official six-tool MCP Gateway and persistent Central Host are implemented on the M27 review branch. Do not assume they exist on `main` or on branches that do not include M27.
+6. The official six-tool MCP Gateway and persistent Central Host are implemented on `integration/v4-release`. Do not assume they exist on `main` or `v4-hybrid-runtime` until those branches are separately updated.
 7. V3 voice components are not yet integrated into a continuous hybrid live-interaction loop.
-8. The repository does not yet ship a polished Windows installer/updater or a production release channel.
+8. The repository now includes a per-user PowerShell installer/updater and Windows ZIP packaging path. The installer is unsigned, the dependency lock is not hash-locked, third-party UNKNOWN licence metadata still needs manual review, and there is no production release channel yet.
 9. Hardware-specific Windows acceptance and release sign-off remain separate gates.
 
 See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for the milestone-by-milestone backlog. Do not describe Skyfall as production-ready until the implementation gaps are closed and the separate acceptance process is completed.
