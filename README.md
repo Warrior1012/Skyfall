@@ -4,7 +4,7 @@
 
 Skyfall is an experimental Windows desktop agent project. It combines a deterministic task engine with bounded desktop automation, local inference, privacy controls, and human approval. The goal is to let a user describe a task, inspect the proposed work, approve consequential actions, and verify the result.
 
-**Security boundary:** Skyfall is **not a sandbox**. Any permitted action runs with the current Windows user's privileges. Use it only with explicit task scope, supervised approvals and disposable test data until release acceptance is complete.
+**Security boundary:** Skyfall is **not a sandbox** and is **not a general natural-language computer-use operator**. Any permitted action runs with the current Windows user's privileges. Use it only with explicit task scope, supervised approvals and disposable test data until release acceptance is complete.
 
 Skyfall is **not yet a universal or production-ready desktop operator**. Application support depends on Windows accessibility (UIA), the exact workflow, and explicit safety boundaries. Unsupported or ambiguous targets must be rejected rather than guessed.
 
