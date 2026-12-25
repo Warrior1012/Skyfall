@@ -376,7 +376,17 @@ def _check_evidence_identity(
         or evidence.observation_fingerprint != observation.fingerprint
     ):
         return PostconditionReason.UNKNOWN_EVIDENCE_IDENTITY_MISMATCH
-    if evidence.observed_monotonic < observation.observed_monotonic or evidence.observed_monotonic < action.dispatched_monotonic:
+    # UIA state evidence must come from the exact post-observation. A trusted
+    # readback adapter may instead compare the value immediately after dispatch
+    # and before the host's final metadata observation. It is still bound to that
+    # post-observation's window/fingerprint by the host adapter and must be newer
+    # than dispatch and within the bounded evidence age.
+    if evidence.observed_monotonic < action.dispatched_monotonic:
+        return PostconditionReason.UNKNOWN_EVIDENCE_IDENTITY_MISMATCH
+    if (
+        isinstance(evidence, UIAControlEvidence)
+        and evidence.observed_monotonic < observation.observed_monotonic
+    ):
         return PostconditionReason.UNKNOWN_EVIDENCE_IDENTITY_MISMATCH
     age = now - evidence.observed_monotonic
     if age < 0 or age > min(policy.max_evidence_age_seconds, observation.ttl_seconds):
