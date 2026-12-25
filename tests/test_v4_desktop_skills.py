@@ -130,7 +130,7 @@ def test_click_uses_fresh_snapshot_and_typed_l3_receipt(monkeypatch, tmp_path):
         lambda name, _gate, **kwargs: called.append((name, kwargs)) or {"verified": True},
     )
     context = _context(tmp_path, SimpleNamespace(risk_level=RiskLevel.L3_EXPLICIT, approved=True))
-    snapshot = runtime.get("desktop_inspect_window").execute(context, {"target": "Notepad"})["snapshot"]
+    snapshot = _inspect(runtime, context)
     result = _click(
         runtime, context, target="Notepad", control_name="Save",
         control_type="Button", snapshot=snapshot,
@@ -152,7 +152,7 @@ def test_click_refuses_stale_snapshot_before_dispatch(monkeypatch, tmp_path):
         lambda *_a, **_k: called.append("clicked") or {"verified": True},
     )
     context = _context(tmp_path, SimpleNamespace(risk_level=RiskLevel.L3_EXPLICIT, approved=True))
-    snapshot = runtime.get("desktop_inspect_window").execute(context, {"target": "Notepad"})["snapshot"]
+    snapshot = _inspect(runtime, context)
     raw["fingerprint"] = "b" * 64
     with pytest.raises(DesktopSkillError, match="changed after inspection"):
         _click(runtime, context, target="Notepad", control_name="Save", snapshot=snapshot)
@@ -185,7 +185,7 @@ def test_set_text_requires_fresh_snapshot_l3_receipt_and_never_returns_typed_val
         lambda name, value, _gate, **kwargs: called.append((name, value, kwargs)) or {"verified": True},
     )
     context = _context(tmp_path, SimpleNamespace(risk_level=RiskLevel.L3_EXPLICIT, approved=True))
-    snapshot = runtime.get("desktop_inspect_window").execute(context, {"target": "Notepad"})["snapshot"]
+    snapshot = _inspect(runtime, context)
     result = _set_text(
         runtime, context, target="Notepad", control_name="Search query",
         automation_id="search-edit", text="Find the quarterly report", snapshot=snapshot,
@@ -211,7 +211,7 @@ def test_set_text_refuses_stale_snapshot_and_wrong_control_type(monkeypatch, tmp
         lambda *_a, **_k: called.append("typed") or {"verified": True},
     )
     context = _context(tmp_path, SimpleNamespace(risk_level=RiskLevel.L3_EXPLICIT, approved=True))
-    snapshot = runtime.get("desktop_inspect_window").execute(context, {"target": "Notepad"})["snapshot"]
+    snapshot = _inspect(runtime, context)
     raw["fingerprint"] = "b" * 64
     with pytest.raises(DesktopSkillError, match="changed after inspection"):
         _set_text(
