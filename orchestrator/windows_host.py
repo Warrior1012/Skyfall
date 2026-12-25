@@ -369,10 +369,21 @@ def build_windows_hybrid_runtime(
         try:
             from llm_provider import LLMProvider
             from .gpu import GpuLeaseManager
+            from .gpu_probe import optional_nvidia_smi_probe
             from .vision import LocalVisionCandidateSelector
 
             vision_provider = LLMProvider(session.config, safety_gate, db=session.database)
-            vision_gpu_manager = GpuLeaseManager(max_reserved_vram_mb=4608)
+            executor = getattr(session, "executor", None)
+            vision_gpu_manager = getattr(executor, "gpu_manager", None)
+            if vision_gpu_manager is None:
+                vision_gpu_manager = GpuLeaseManager(
+                    max_reserved_vram_mb=4608,
+                    vram_probe=optional_nvidia_smi_probe(),
+                )
+                if executor is not None:
+                    executor.gpu_manager = vision_gpu_manager
+            if not isinstance(vision_gpu_manager, GpuLeaseManager):
+                raise WindowsHostError("The V4 executor GPU manager is not compatible with local vision.")
             vision_selector = LocalVisionCandidateSelector(
                 vision_provider.ollama_generate_vision,
                 model_name=vision_model,
@@ -446,7 +457,7 @@ def build_windows_hybrid_runtime(
                 uia_elements=current_uia.get("elements", []),
                 ocr_texts=ocr.get("texts", []),
                 visual_candidates=geometry.get("candidates", []),
-                ttl_seconds=45.0,
+                ttl_seconds=30.0,
                 max_candidates=80,
             )
             selection = vision_selector.select(

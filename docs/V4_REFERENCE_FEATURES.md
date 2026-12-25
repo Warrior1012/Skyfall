@@ -112,8 +112,11 @@ for both the existing text planner and vision request, so model residency is
 not intentionally retained between calls. The default configuration has no
 vision model name and performs no VLM request. No cloud fallback is present.
 
-The reservation is a configured budget, not a measurement of actual free VRAM:
-unless a trusted VRAM probe is injected, the manager does not claim to know what
-the display driver or other applications currently consume. The target laptop's
+The reservation is a configured budget, not a measurement of actual free VRAM.
+When `nvidia-smi` is available on PATH, the Windows host performs a bounded
+free-VRAM query for GPU 0 before taking the shared V4 executor GPU lease. If it
+is unavailable, the manager enforces only the configured reservation ceiling
+and does not claim to know what the display driver or other applications
+currently consume. The target laptop's
 6 GB RTX 3050 still requires physical load/latency testing with the exact
 installed model before enabling this option for real tasks.

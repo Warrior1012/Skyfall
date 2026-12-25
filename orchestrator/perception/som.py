@@ -244,7 +244,9 @@ def build_som_snapshot(
         if not isinstance(label, str) or not label.strip() or len(label) > 160:
             continue
         key = " ".join(unicodedata.normalize("NFKC", label).split()).casefold()
-        automation_id = item.get("automation_id")
+        automation_id = item.get("automation_id", "")
+        if automation_id is None:
+            automation_id = ""
         if not isinstance(automation_id, str) or len(automation_id) > 100:
             continue
         actionable = normalized_counts.get(key) == 1

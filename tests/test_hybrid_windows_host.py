@@ -168,6 +168,7 @@ def test_visible_stop_control_cancels_task(monkeypatch):
 
     fake_tk = SimpleNamespace(Tk=lambda: fake_root, Button=FakeButton)
     monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr("orchestrator.gpu_probe.optional_nvidia_smi_probe", lambda: None)
     monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
     controller = TaskController("Save document")
     stop = windows_host.VisibleStopControl(controller)
@@ -267,6 +268,7 @@ def test_windows_host_uses_opt_in_local_vision_fallback_for_grounded_uia_action(
     }
 
     monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr("orchestrator.gpu_probe.optional_nvidia_smi_probe", lambda: None)
     monkeypatch.setattr(
         desktop_automation, "observe_active_window_for_hybrid",
         lambda *args, **kwargs: uia_snapshot,
@@ -374,6 +376,7 @@ def test_windows_host_visual_fallback_refuses_changed_uia_fingerprint(monkeypatc
         return initial if calls["uia"] == 1 else changed
 
     monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr("orchestrator.gpu_probe.optional_nvidia_smi_probe", lambda: None)
     monkeypatch.setattr(desktop_automation, "observe_active_window_for_hybrid", observe)
     monkeypatch.setattr(
         desktop_automation, "capture_screen",

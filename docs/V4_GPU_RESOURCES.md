@@ -56,7 +56,10 @@ intentionally kept resident after the request. The normal text planner also
 uses \`keep_alive=0\`, so text planning and visual grounding are sequential.
 
 \`OLLAMA_VISION_RESERVED_VRAM_MB\` can lower or raise the reservation within
-the configured ceiling. This reservation alone does not measure free VRAM.
+the configured ceiling. When `nvidia-smi` is available on PATH, the Windows host also performs a
+bounded free-VRAM query for GPU 0 before taking the lease. If the executable is
+unavailable, the manager enforces only the configured reservation ceiling and
+does not claim to have measured actual free memory.
 Without an injected trusted probe, the manager only enforces its configured
 budget. Do not infer that a particular vision model fits the RTX 3050 6 GB
 from this reservation value; measure actual peak VRAM and latency on the
