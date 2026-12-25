@@ -19,6 +19,7 @@ Skyfall is **not yet a universal or production-ready desktop operator**. Applica
 | Consolidated integration branch | `integration/v4-release` |
 | Foundation review | [Draft PR #17](https://github.com/Warrior1012/Skyfall/pull/17), targeting `v4-foundation` |
 | Integrated milestones | M21–M29 are merged into `integration/v4-release`; M21 PR [#28](https://github.com/Warrior1012/Skyfall/pull/28), M22 PR [#29](https://github.com/Warrior1012/Skyfall/pull/29) |
+| Realtime workstream | M30 core PR [#30](https://github.com/Warrior1012/Skyfall/pull/30), provider/device PR [#31](https://github.com/Warrior1012/Skyfall/pull/31), dependent M31/M32 draft PR [#32](https://github.com/Warrior1012/Skyfall/pull/32) targeting `agent/m30-realtime-core`; not integrated |
 | Default branch | `main` |
 | Platform | Windows 10/11; Windows 11 is the primary target |
 | Python | 3.11 |
@@ -29,7 +30,7 @@ Skyfall is **not yet a universal or production-ready desktop operator**. Applica
 
 **Branch warning:** the consolidated M21–M29 implementation is on `integration/v4-release`. It is not merged into `v4-hybrid-runtime` or `main`. Do not assume a feature documented for the integration branch exists on those branches.
 
-The maintained implementation checklist is in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). The independent adversarial review charter is [docs/CLAUDE_INDEPENDENT_REVIEW.md](docs/CLAUDE_INDEPENDENT_REVIEW.md). The documentation index is [docs/README.md](docs/README.md).
+The maintained implementation checklist is in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). The dependent realtime milestones are documented in [docs/M30_CORE_IMPLEMENTATION.md](docs/M30_CORE_IMPLEMENTATION.md) and [docs/M31_M32_REALTIME_OPERATOR.md](docs/M31_M32_REALTIME_OPERATOR.md). The independent adversarial review charter is [docs/CLAUDE_INDEPENDENT_REVIEW.md](docs/CLAUDE_INDEPENDENT_REVIEW.md). The documentation index is [docs/README.md](docs/README.md).
 
 ## What is in the repository
 
