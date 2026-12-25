@@ -1,5 +1,19 @@
 # Changelog
 
+## Repository documentation cleanup (2026-12-25)
+
+### Changed
+- Replaced the oversized, branch-mixed root README with a current project overview, setup/run instructions, accurate branch boundaries and explicit limitations.
+- Added `docs/README.md` as the documentation index.
+- Added `docs/PROJECT_STATUS.md` as the single M21–M29 implementation tracker. No milestone is marked complete merely because a design or partial implementation exists.
+- Clarified that the V4 DAG PolicyGate and hybrid SafetyGate-based approval path are not yet unified.
+- Expanded `.gitignore` for local Python caches, test output, build artifacts, SQLite files, logs and OS-generated files.
+
+### Not changed
+- No application source files, test fixtures, historical audit documents or Git history were deleted.
+- No feature was marked production-ready.
+- No test or physical Windows acceptance result is claimed by this documentation-only cleanup.
+
 ## V4 foundation, milestone M0: V3 stabilization (branch `v4-foundation`)
 
 ### Fixed
