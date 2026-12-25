@@ -349,7 +349,7 @@ def test_local_provider_failure_is_terminal_event_and_never_falls_back_to_cloud(
         await provider.send_frame(FakeFramePacket())
         event = await asyncio.wait_for(anext(provider.receive_events()), 2)
         assert event.kind == "error"
-        assert event.error_code == "E_M30_LOCAL_FRAME"
+        assert event.error_code.startswith("E_M30_LOCAL_FRAME_")
         assert provider.is_local is True
         await provider.close()
     run(scenario())

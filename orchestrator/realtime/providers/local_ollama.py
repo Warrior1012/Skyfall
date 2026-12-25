@@ -438,8 +438,9 @@ class LocalOllamaProvider:
                 raise
             except ProviderProtocolError:
                 await self._publish_error("E_M30_PROVIDER_PROTOCOL")
-            except Exception:
-                await self._publish_error("E_M30_LOCAL_FRAME")
+            except Exception as exc:
+                safe_type = re.sub(r"[^A-Z0-9_]", "", type(exc).__name__.upper())[:32] or "UNKNOWN"
+                await self._publish_error(f"E_M30_LOCAL_FRAME_{safe_type}")
             finally:
                 _wipe(item.get("payload"))
 
@@ -536,8 +537,9 @@ class LocalOllamaProvider:
                     _wipe(samples)
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                await self._publish_error("E_M30_LOCAL_ASR")
+            except Exception as exc:
+                safe_type = re.sub(r"[^A-Z0-9_]", "", type(exc).__name__.upper())[:32] or "UNKNOWN"
+                await self._publish_error(f"E_M30_LOCAL_ASR_{safe_type}")
             finally:
                 _wipe(item["payload"])
 
