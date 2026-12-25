@@ -30,15 +30,9 @@ def redact_sensitive_text(value: object) -> str:
     text = _SECRET_ASSIGNMENT.sub(r"\1[REDACTED]", text)
     text = _URL_QUERY_SECRET.sub(r"\1[REDACTED]", text)
     text = _SECRET_HEADER.sub(r"\1: [REDACTED]", text)
-    # The assignment/header filters preserve useful surrounding context. Any
-    # recognized standalone token format is redacted as a whole rather than
-    # allowing opaque provider credentials to survive under arbitrary names.
-    # Do not scan our own placeholder as if it were a new credential.
-    # For example, api_key=[REDACTED] is already safely handled above.
-    scan_text = text.replace("[REDACTED]", "")
-    if contains_credential_material(scan_text):
-        return "[REDACTED]"
-    return text
+    # Preserve field-level placeholders while also redacting opaque provider
+    # tokens that appear under innocuous labels or free-form text.
+    return _OPAQUE_CREDENTIALS.sub("[REDACTED]", text)
 
 
 class RedactingFilter(logging.Filter):
