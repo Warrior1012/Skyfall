@@ -672,8 +672,12 @@ def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None
         ) from exc
     if verified_value != text:
         raise DesktopAutomationError("UIA text entry was dispatched but exact value verification failed.")
+    # Capture the verification time inside the trusted adapter, immediately
+    # after the in-memory exact comparison, rather than after returning to host code.
+    readback_observed_monotonic = time.monotonic()
     return {
         "verified": True,
+        "readback_observed_monotonic": readback_observed_monotonic,
         "control_name": wanted,
         "control_type": "Edit",
         "summary": "The exact UIA Edit value was read back and matched in memory.",
