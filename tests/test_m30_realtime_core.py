@@ -724,3 +724,84 @@ def test_tool_proposal_must_preserve_requested_action_target():
     )
     with pytest.raises(RealtimePolicyBridgeError, match="target differs"):
         RealtimePolicyBridge._validate_proposal_matches_tool(call, wrong_target)
+
+
+@_run_async_test
+async def test_cloud_audio_requires_host_authorization_before_queueing():
+    class CloudProvider(FakeProvider):
+        is_local = False
+
+    class Budget:
+        def reserve_session(self, **_kwargs):
+            return True
+        def record_usage(self, **_kwargs):
+            return True
+        def close_session(self, **_kwargs):
+            pass
+
+    config = RealtimeSessionConfig(
+        target_window_id="123:456",
+        provider_id="cloud-audio-test",
+        provider_mode=ProviderMode.CLOUD,
+        cloud_opt_in=True,
+        audio_enabled=True,
+    )
+    with pytest.raises(RealtimeSessionError, match="non-sensitive-audio authorizer"):
+        RealtimeSession(
+            config=config, provider=CloudProvider(),
+            task_controller=FakeController(), budget_guard=Budget(),
+            cloud_frame_authorizer=lambda _scoped: True,
+        )
+
+    session = RealtimeSession(
+        config=config,
+        provider=CloudProvider(),
+        task_controller=FakeController(),
+        budget_guard=Budget(),
+        cloud_frame_authorizer=lambda _scoped: True,
+        cloud_audio_authorizer=lambda _packet: False,
+    )
+    await session.start(
+        confirmation="YES",
+        audio_consent="I AUTHORIZE MICROPHONE STREAMING FOR THIS SESSION",
+        cloud_consent="I AUTHORIZE CLOUD STREAMING FOR THIS SESSION",
+    )
+    with pytest.raises(RealtimeSessionError, match="non-sensitive"):
+        await session.submit_audio(bytearray(320), sample_rate=16000)
+    assert session._audio_queue.item_count == 0
+    await session.stop()
+
+
+@_run_async_test
+async def test_provider_send_timeout_fails_and_closes_session(monkeypatch):
+    import orchestrator.realtime.session as realtime_session_module
+
+    monkeypatch.setattr(
+        realtime_session_module, "_PROVIDER_SEND_TIMEOUT_SECONDS", 0.01,
+    )
+
+    class StalledProvider(FakeProvider):
+        def __init__(self):
+            super().__init__()
+            self.send_started = asyncio.Event()
+        async def send_audio(self, packet):
+            self.send_started.set()
+            await asyncio.Event().wait()
+
+    provider = StalledProvider()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(
+            target_window_id="123:456", audio_enabled=True,
+        ),
+        provider=provider,
+        task_controller=FakeController(),
+    )
+    await session.start(
+        confirmation="YES",
+        audio_consent="I AUTHORIZE MICROPHONE STREAMING FOR THIS SESSION",
+    )
+    await session.submit_audio(bytearray(320), sample_rate=16000)
+    await asyncio.wait_for(provider.send_started.wait(), timeout=1)
+    await asyncio.wait_for(session._closed_event.wait(), timeout=1)
+    assert session.state == RealtimeSessionState.FAILED
+    assert provider.closed is True
