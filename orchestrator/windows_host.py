@@ -688,7 +688,6 @@ def build_windows_hybrid_runtime(
 
     def backend(proposal, tracker, stop_check):
         stop_check()
-        readback_observed_monotonic = None
         window_target = f"hwnd:{proposal.window.handle}"
         if proposal.action_type == "click_control":
             result = click_control_exact(
@@ -721,7 +720,12 @@ def build_windows_hybrid_runtime(
                     expected_process_id=proposal.window.pid,
                     stop_check=stop_check,
                 )
-                readback_observed_monotonic = time.monotonic()
+                readback_observed_monotonic = (
+                    result.get("readback_observed_monotonic")
+                    if isinstance(result, dict) else None
+                )
+                if type(readback_observed_monotonic) not in {int, float}:
+                    raise WindowsHostError("The Edit adapter did not return an in-adapter verification timestamp.")
             finally:
                 text_value = None
         else:
