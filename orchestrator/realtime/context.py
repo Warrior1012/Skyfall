@@ -327,13 +327,13 @@ class RealtimeContextBuilder:
         has_som_uia = False
         if som_snapshot is not None:
             for candidate in som_snapshot.candidates:
-                if isinstance(candidate, GroundedUIAControl):
-                    has_som_uia = True
-                if isinstance(candidate, GroundedUIAControl):
-                    normalized = _safe_label(candidate.label)
-                    if normalized is not None:
-                        key = (normalized.casefold(), candidate.control_type)
-                        som_uia.setdefault(key, []).append(candidate)
+                if not isinstance(candidate, GroundedUIAControl):
+                    continue
+                has_som_uia = True
+                normalized = _safe_label(candidate.label)
+                if normalized is not None:
+                    key = (normalized.casefold(), candidate.control_type)
+                    som_uia.setdefault(key, []).append(candidate)
         # A visual-only SOM snapshot adds useful OCR/geometry hints but does
         # not invalidate the independent M22 UIA evidence. If M24 supplied UIA
         # candidates, they become an additional exact-match requirement.
