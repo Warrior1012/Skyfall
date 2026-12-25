@@ -6,7 +6,6 @@ permission, persist images, or perform network/model calls.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import time
 
 import numpy as np
 
