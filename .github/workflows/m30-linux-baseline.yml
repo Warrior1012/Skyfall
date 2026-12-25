@@ -1,0 +1,35 @@
+name: M30 Linux baseline audit
+
+on:
+  push:
+    branches: ["audit/m30-linux-baseline-20261226"]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-python311:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out baseline snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: 1da1ab3af444d50904d0675bcf9b5bae5017364f
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install project test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      - name: Run complete baseline suite
+        run: python -m pytest -q -rs --junitxml=linux-baseline-junit.xml
+      - name: Upload JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m30-linux-baseline-junit
+          path: linux-baseline-junit.xml
+          if-no-files-found: ignore
