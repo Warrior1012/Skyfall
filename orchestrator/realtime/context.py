@@ -99,6 +99,7 @@ class RealtimeContextSnapshot:
     window_id: str
     observation_id: str
     observation_fingerprint: str
+    uia_tree_complete: bool
     observed_monotonic: float
     expires_monotonic: float
     controls: tuple[RealtimeControlContext, ...]
@@ -160,7 +161,7 @@ class RealtimeContextSnapshot:
             "window_id": self.window_id,
             "observation_id": self.observation_id,
             "observation_fingerprint": self.observation_fingerprint,
-            "uia_tree_complete": True,
+            "uia_tree_complete": self.uia_tree_complete,
             "expires_monotonic": self.expires_monotonic,
             "controls": [item.as_dict() for item in self.controls],
             "visual_hints": [item.as_dict() for item in self.visual_hints],
@@ -292,6 +293,7 @@ class RealtimeContextBuilder:
             "window_id": observation.window.window_id,
             "observation_id": observation.observation_id,
             "observation_fingerprint": observation.fingerprint,
+            "uia_tree_complete": tree_complete,
             "som_fingerprint": som_snapshot.fingerprint if som_snapshot is not None else None,
             "controls": [
                 [item.candidate_id, item.label, item.control_type, item.allowed_operation]
@@ -313,6 +315,7 @@ class RealtimeContextBuilder:
             window_id=observation.window.window_id,
             observation_id=observation.observation_id,
             observation_fingerprint=observation.fingerprint,
+            uia_tree_complete=tree_complete,
             observed_monotonic=float(observation.observed_monotonic),
             expires_monotonic=float(expires),
             controls=tuple(controls),
