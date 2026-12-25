@@ -585,7 +585,7 @@ def build_som_snapshot(
     normalized_ocr.sort(key=lambda item: (
         item["desktop_rect"][1], item["desktop_rect"][0],
         item["desktop_rect"][3], item["desktop_rect"][2],
-        item["normalized_label"],
+        item["normalized_label"], -item["quality"],
     ))
     for item in normalized_ocr:
         duplicate = False
@@ -638,6 +638,7 @@ def build_som_snapshot(
     normalized_geometry.sort(key=lambda item: (
         item["desktop_rect"][1], item["desktop_rect"][0],
         item["desktop_rect"][3], item["desktop_rect"][2],
+        -item["quality"],
     ))
     accepted_geometry: list[dict] = []
     for item in normalized_geometry:
