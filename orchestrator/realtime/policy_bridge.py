@@ -99,6 +99,13 @@ class RealtimePolicyBridge:
             raise RealtimePolicyBridgeError("Trusted proposal construction failed; no action was approved.") from None
         if not isinstance(proposal, ActionProposal):
             raise RealtimePolicyBridgeError("Proposal factory did not return a typed ActionProposal.")
+        if contains_credential_material({
+            "target_label": proposal.target_label,
+            "intended_result": proposal.intended_result,
+            "postcondition": proposal.postcondition,
+            "params": dict(proposal.params),
+        }):
+            raise RealtimePolicyBridgeError("Credential-like proposal content was blocked by the M21 tripwire.")
         if (
             proposal.evidence.observation_id != observation.observation_id
             or proposal.evidence.window_id != observation.window.window_id
