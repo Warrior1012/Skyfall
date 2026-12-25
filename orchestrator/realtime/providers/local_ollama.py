@@ -124,6 +124,11 @@ class LocalOllamaProvider:
         return self._connected and not self._closing
 
     def _load_contracts(self):
+        # The structural path is an explicit test-only override. Keeping it
+        # active after the core package arrives prevents test doubles from
+        # masquerading as shared runtime contracts.
+        if self._allow_test_doubles:
+            return None
         if self._contracts is not None:
             return self._contracts
         try:

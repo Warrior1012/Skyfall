@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import importlib.util
 import threading
 import time
 from types import SimpleNamespace
@@ -131,6 +132,8 @@ def test_cloud_provider_or_mode_is_rejected_without_budget_or_credentials(settin
 
 
 def test_provider_refuses_to_run_without_shared_core_contracts_unless_test_seam_enabled():
+    if importlib.util.find_spec("orchestrator.realtime.contracts") is not None:
+        pytest.skip("The shared M30 core contracts are available on this checkout.")
     async def scenario():
         provider = LocalOllamaProvider(FakeLLM(), allow_structural_test_doubles=False)
         with pytest.raises(ProviderConfigurationError, match="shared contracts"):
