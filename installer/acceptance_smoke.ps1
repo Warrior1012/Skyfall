@@ -58,6 +58,8 @@ try {
     $PreviousAppMarker = Join-Path $AppRoot "m29-previous-install-marker.txt"
     "previous-install-must-be-restored" | Set-Content -LiteralPath $PreviousAppMarker -Encoding UTF8
     $LauncherPath = Join-Path $InstallRoot "Skyfall.ps1"
+    $PreviousLauncherContent = Get-Content -LiteralPath $LauncherPath -Raw
+    $PreviousMcpLauncherContent = Get-Content -LiteralPath (Join-Path $InstallRoot "Skyfall-MCP.ps1") -Raw
     "# M29 rollback sentinel" | Set-Content -LiteralPath $LauncherPath -Encoding UTF8
     Remove-Item -LiteralPath $StartMenu -Recurse -Force
     New-Item -ItemType File -Path $StartMenu -Force | Out-Null
@@ -74,6 +76,13 @@ try {
     $LauncherAfterFailure = Get-Content -LiteralPath $LauncherPath -Raw
     if ($LauncherAfterFailure -match "rollback sentinel") {
         throw "Failure injection happened before the installer reached its app-swap/launcher phase."
+    }
+    if ($LauncherAfterFailure.Trim() -ne $PreviousLauncherContent.Trim()) {
+        throw "Failed upgrade did not restore the previous CLI launcher."
+    }
+    $RestoredMcpLauncher = Get-Content -LiteralPath (Join-Path $InstallRoot "Skyfall-MCP.ps1") -Raw
+    if ($RestoredMcpLauncher.Trim() -ne $PreviousMcpLauncherContent.Trim()) {
+        throw "Failed upgrade did not restore the previous MCP launcher."
     }
     $RestoredAppHash = (Get-FileHash -LiteralPath $PreviousAppFile -Algorithm SHA256).Hash
     if ($RestoredAppHash -ne $PreviousAppHash) {
