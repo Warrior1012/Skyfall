@@ -24,8 +24,8 @@ _SECRET_HEADER = re.compile(r"(?i)\b(x-api-key|x-auth-token)\s*:\s*[^\s,;]+")
 def redact_sensitive_text(value: object) -> str:
     """Return a best-effort redacted string without mutating the caller value."""
     text = str(value)
-    text = _SECRET_ASSIGNMENT.sub(r"\1[REDACTED]", text)
     text = _BEARER.sub(r"\1[REDACTED]", text)
+    text = _SECRET_ASSIGNMENT.sub(r"\1[REDACTED]", text)
     text = _URL_QUERY_SECRET.sub(r"\1[REDACTED]", text)
     text = _SECRET_HEADER.sub(r"\1: [REDACTED]", text)
     return text
