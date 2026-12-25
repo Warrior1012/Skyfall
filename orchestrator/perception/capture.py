@@ -84,14 +84,14 @@ class ScopedDesktopObservation:
                 raise CaptureContractError("Captured frame requires a validated CoordinateTransform.")
             if self.frame.shape[1::-1] != self.transform.crop_size:
                 raise CaptureContractError("Captured frame dimensions do not match the coordinate transform.")
-            try:
-                self.frame.setflags(write=False)
-            except Exception:
-                raise CaptureContractError("Captured frame could not be made read-only.") from None
             if not isinstance(self.captured_monotonic, (int, float)):
                 raise CaptureContractError("Capture timestamp is missing.")
             if self.captured_window_id != self.observation.window.window_id:
                 raise CaptureContractError("Captured frame is not bound to the observed HWND/PID.")
+            try:
+                self.frame.setflags(write=False)
+            except Exception:
+                raise CaptureContractError("Captured frame could not be made read-only.") from None
         elif (
             self.transform is not None
             or self.captured_monotonic is not None
