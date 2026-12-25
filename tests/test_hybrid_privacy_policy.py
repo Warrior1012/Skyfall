@@ -44,5 +44,5 @@ def test_live_dispatch_enforces_v4_block_all_process_privacy_rule(monkeypatch):
     )
     result = dispatcher.dispatch(proposal, approval=decision, current_observation=obs)
     assert result.status == "rejected"
-    assert result.error_code == "E_POLICY_DENIED"
+    assert result.error_code == "E_POLICY_HARD_BLOCK"
     assert backend_calls == []
