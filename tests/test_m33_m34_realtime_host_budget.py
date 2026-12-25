@@ -138,6 +138,15 @@ class FakeLocalProvider:
         self.connected = False
 
 
+class FakeToolResultProvider(FakeLocalProvider):
+    def __init__(self):
+        super().__init__()
+        self.tool_results = []
+
+    async def send_tool_result(self, result):
+        self.tool_results.append(dict(result))
+
+
 class FakeMicrophone:
     def __init__(self, provider):
         self.provider = provider
@@ -716,3 +725,123 @@ def test_m33_host_cannot_replace_the_retained_v4_privacy_observer():
             observer=lambda: _observation(),
             result_sink=lambda _payload: None,
         )
+
+
+def test_m33_host_defaults_to_provider_owned_bounded_tool_result_sink():
+    async def scenario():
+        runtime = _runtime()
+        provider = FakeToolResultProvider()
+        host = WindowsRealtimeHost(
+            runtime=runtime,
+            config=RealtimeSessionConfig(target_window_id="123:456"),
+            provider=provider,
+            result_sink=None,
+            live_frames_enabled=False,
+        )
+        await host._deliver_tool_result({
+            "call_id": "call-host-default",
+            "proposal_id": "proposal-host-default",
+            "status": "verified",
+            "verified": True,
+            "error_code": None,
+            "duration_ms": 14,
+        })
+        assert provider.tool_results == [{
+            "call_id": "call-host-default",
+            "proposal_id": "proposal-host-default",
+            "status": "verified",
+            "verified": True,
+            "error_code": None,
+            "duration_ms": 14,
+        }]
+    asyncio.run(scenario())
+
+
+def test_m33_live_frame_loop_publishes_m31_context_from_the_same_m22_observation(monkeypatch):
+    async def scenario():
+        import orchestrator.voice_live as voice_live
+        import orchestrator.realtime.context as context_module
+        import orchestrator.realtime.m28_bridge as bridge_module
+
+        runtime = _runtime()
+        provider = FakeToolResultProvider()
+        host = WindowsRealtimeHost(
+            runtime=runtime,
+            config=RealtimeSessionConfig(target_window_id="123:456", max_frames=1),
+            provider=provider,
+            result_sink=None,
+            live_frames_enabled=True,
+        )
+        scoped = SimpleNamespace(observation=_observation())
+        captured = {}
+
+        class FakeLiveLoop:
+            def __init__(self, *, capture, on_change, config):
+                captured["on_change"] = on_change
+
+            def run(self, *, stop_check, max_frames):
+                captured["max_frames"] = max_frames
+                captured["on_change"](scoped, object())
+
+        def fake_make_callback(session, event_loop, *, context_provider, context_publisher, timeout_seconds=5.0):
+            captured["context_provider"] = context_provider
+            captured["context_publisher"] = context_publisher
+
+            def callback(_scoped, _change):
+                snapshot = context_provider(_scoped)
+                context_publisher(snapshot, _scoped.observation)
+                captured["snapshot"] = snapshot
+            return callback
+
+        monkeypatch.setattr(
+            voice_live, "make_scoped_frame_capture",
+            lambda *args, **kwargs: lambda: scoped,
+        )
+        monkeypatch.setattr(voice_live, "LiveFrameLoop", FakeLiveLoop)
+        monkeypatch.setattr(
+            context_module, "build_scoped_som_snapshot",
+            lambda _scoped: None,
+        )
+        monkeypatch.setattr(bridge_module, "make_m28_change_callback", fake_make_callback)
+
+        await host._run_frame_loop()
+        snapshot = host.operator.coordinator.context_cache.get(
+            window_id=scoped.observation.window.window_id,
+            observation_id=scoped.observation.observation_id,
+            fingerprint=scoped.observation.fingerprint,
+        )
+        assert snapshot is captured["snapshot"]
+        assert snapshot.observation_id == scoped.observation.observation_id
+        assert captured["max_frames"] == 1
+    asyncio.run(scenario())
+
+
+def test_m33_cloud_host_passes_separate_ui_context_authorizer(tmp_path):
+    class FakeCloudProvider(FakeToolResultProvider):
+        is_local = False
+
+    async def scenario():
+        runtime = _runtime("Inspect this window")
+        authorizer = lambda _context: True
+        guard = SQLiteRealtimeBudgetGuard(tmp_path / "host-context-cloud.sqlite3")
+        config = RealtimeSessionConfig(
+            target_window_id="123:456",
+            provider_id="host-context-cloud",
+            provider_mode=ProviderMode.CLOUD,
+            cloud_opt_in=True,
+            monthly_budget_usd=Decimal("1.00"),
+            max_session_cost_usd=Decimal("0.20"),
+        )
+        host = WindowsRealtimeHost(
+            runtime=runtime,
+            config=config,
+            provider=FakeCloudProvider(),
+            result_sink=None,
+            budget_guard=guard,
+            cloud_frame_authorizer=lambda _scoped: True,
+            external_context_authorizer=authorizer,
+            live_frames_enabled=False,
+        )
+        assert host.operator.session.cloud_frame_authorizer is not None
+        assert host.operator.session.cloud_context_authorizer is authorizer
+    asyncio.run(scenario())
