@@ -8,13 +8,13 @@ M27 is a software/process-boundary milestone. Interactive desktop acceptance for
 
 ### Verified implementation status
 
-The M27 software definition of done is complete. Windows/Python 3.11 CI passed on the M27 implementation/test commit `be24955c41cd2c6ee3f3b5c94c5af5520153d3a0` (run #581); the follow-up documentation-only PR revision was also revalidated by run #582:
+The M27 software definition of done is complete. Final Windows/Python 3.11 CI passed on PR #23 head `388f7f312cfbbc025bca7168a6b882bf6afc8c1f` (run #595):
 
-- Focused M27 + adjacent regressions: **58 passed**.
-- Complete repository suite: **904 passed, 19 skipped, 0 failed**.
-- Workflow: [Windows CI run #581](https://github.com/Warrior1012/Skyfall/actions/runs/51811488435).
+- Focused M27 + adjacent regressions: **62 passed, 0 failed**.
+- Complete repository suite: **908 passed, 19 skipped, 0 failed**.
+- Workflow: [Windows CI run #595](https://github.com/Warrior1012/Skyfall/actions/runs/51813828574).
 
-The skipped tests are POSIX-only checks and interactive-desktop M26 smoke tests. The M27 transport, DACL, token impersonation, SID matching, mutex, separate-process lifecycle, reconnect, real SDK stdio/Streamable HTTP clients, concurrent MCP clients and priority Stop tests executed on the Windows runner. Physical target-laptop UIA/multi-monitor acceptance remains separate and is not a software completion gate.
+The skipped tests are POSIX-only checks and interactive-desktop M26 smoke tests. The M27 Named Pipe, DACL, token impersonation, SID validation, mutex contention/abandoned-owner recovery, separate-process lifecycle/restart, reconnect, real SDK stdio/Streamable HTTP clients, concurrent MCP clients and priority Stop tests executed on the Windows runner. Physical target-laptop UIA/multi-monitor acceptance remains separate and is not a software completion gate.
 
 ## Process and authority model
 
@@ -97,11 +97,11 @@ Requests and responses preserve the existing versioned JSON protocol:
 
 The transport uses byte-mode pipes. Reads and writes loop over partial chunks, so a frame can span multiple Win32 operations. An incomplete frame is bounded by the configured request timeout. Broken pipes, malformed frames and expired requests fail closed and do not poison the listener. A fatal listener/ACL/pipe-creation error is surfaced to the persistent-process supervisor; the Host exits through normal Stop/session cleanup rather than remaining alive with no working IPC endpoint. Listener and worker joins share one shutdown deadline so a slow client cannot multiply shutdown latency by the worker count. Each client call opens a fresh connection; a later call naturally reconnects after a Host restart. An in-flight request with an ambiguous disconnect is not silently replayed.
 
-Ordinary requests use the normal pipe. `skyfall_stop` and the internal `host_shutdown` operation use a separate listener and priority pipe. The Host dispatches these operations without acquiring the ordinary request lock. The priority server has its own worker capacity, so a normal request blocked in desktop/UIA work does not prevent Stop from reaching the Host.
+Ordinary requests use the normal pipe. `skyfall_stop` and the internal `host_shutdown` operation use a separate listener and priority pipe. The Host dispatches these operations without acquiring the ordinary request lock. The priority server has its own worker capacity, so a normal request blocked in desktop/UIA work does not prevent Stop from reaching the Host. A later proposal clears task-level Stop only after it acquires the ordinary request lock; this prevents a newly queued proposal from clearing the Stop signal before an already-running request has observed cancellation.
 
 ## Windows pipe security
 
-The server creates the pipe with `PIPE_REJECT_REMOTE_CLIENTS` and a protected, explicit security descriptor. The DACL grants access only to the actual intended Windows user SID and LocalSystem. The Host reads the created pipe object's DACL back from Windows and fails startup if the ACL does not match this exact allowlist or contains additional allowed principals.
+The server creates the pipe with `PIPE_REJECT_REMOTE_CLIENTS` and a protected, explicit security descriptor. Before embedding a SID in SDDL, the security module validates canonical decimal SID syntax so user-controlled text cannot inject additional ACEs. The DACL grants access only to the actual intended Windows user SID and LocalSystem. The Host reads the created pipe object's DACL back from Windows and fails startup if the ACL does not match this exact allowlist or contains additional allowed principals.
 
 After a client sends its first frame, the server obtains the client PID using `GetNamedPipeClientProcessId`, then calls `ImpersonateNamedPipeClient` and opens the impersonated thread token with `OpenThreadToken`. The SID read from that token via `GetTokenInformation(TokenUser)` must equal the configured user SID. As defense-in-depth, the server opens the OS-reported client process and verifies that its primary token SID equals the impersonated token SID. A PID supplied in a JSON request, the pipe name, or a Python callback is never used as authentication.
 
@@ -176,3 +176,8 @@ CI skips desktop integration cases that require an interactive user desktop. The
 - Process termination can interrupt a response after an operation has begun. Ambiguous desktop actions are not automatically replayed.
 - M27 does not add cloud execution or any paid dependency. The existing local-first V4 provider/policy path and configured monthly budget remain unchanged.
 
+
+
+## Final M27 hardening notes
+
+The final implementation also guards the operational edges found in the last audit: SID text is validated before SDDL interpolation; every response is schema/size/correlation checked by the server; a fresh proposal cannot clear Stop until prior serialized work has observed it; fatal listener failures stop the persistent Host cleanly; and startup performs a recovery scan without auto-resuming interrupted actions. These controls supplement the real Windows integration tests above, rather than replacing them with mocks.

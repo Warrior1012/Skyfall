@@ -75,7 +75,23 @@ The review branch adds an opt-in hybrid UIA runtime:
 - Explicit crop/window/virtual-desktop coordinate transforms and a coarse frame-change gate.
 - Optional local Ollama VLM selection, disabled unless `OLLAMA_VISION_MODEL` is configured. It may select a current UIA-backed candidate; it cannot return click coordinates or dispatch input.
 - Metadata-only hybrid approval receipts and an ephemeral process-local SessionVault.
-- A separate M27 Central Host process, SID-restricted Windows Named Pipes, and an official MCP SDK v2 Gateway on the M27 review branch.
+- A separate M27 Central Host process, a per-user SID-derived Windows mutex, protected Windows Named Pipes (user/SYSTEM DACL, remote-client rejection, token impersonation and SID/PID verification), and an official MCP SDK v2 Gateway with real stdio and authenticated loopback Streamable HTTP transports. The Gateway exposes six bounded tools and never creates a fallback local Host.
+
+### M27 Central Host and MCP Gateway
+
+On the M27 review branch, start the independently running Host in one terminal:
+
+```powershell
+python -m orchestrator.central_host_process
+```
+
+Start an official MCP stdio Gateway in the MCP client configuration:
+
+```powershell
+python -m orchestrator.mcp_gateway --transport stdio
+```
+
+For authenticated loopback Streamable HTTP, set a random token in `SKYFALL_MCP_HTTP_TOKEN` and use `python -m orchestrator.mcp_gateway --transport streamable-http --port 8765`. The Gateway refuses wildcard/public binds and fails closed when the Host pipe is unavailable. See [M27 Central Host and MCP operations](docs/M27_CENTRAL_HOST_MCP.md) for setup, IPC framing, DACL/token security, shutdown, recovery, transports and limitations.
 
 ### Important current architecture boundary
 
