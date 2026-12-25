@@ -380,6 +380,8 @@ def test_annotation_is_typed_read_only_and_bound_to_the_same_observation():
     assert np.any(annotated.image != frame)
     with pytest.raises(ValueError):
         annotated.image[0, 0, 0] = 1
+    with pytest.raises(ValueError):
+        annotated.image.setflags(write=True)
 
 
 def test_annotation_rejects_stale_evidence_wrong_identity_and_bad_frames():
