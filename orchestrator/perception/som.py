@@ -537,22 +537,30 @@ def build_som_snapshot(
         if not isinstance(item, dict):
             continue
         # Unknown sensitivity is not sufficient evidence for exposing text.
-        # Mask the visible region from OCR/geometry whenever sensitivity is
-        # explicitly positive, password-marked, or unavailable.
+        # A protected visible/possibly-visible region must have coordinates that
+        # map completely through the captured transform. Failing to map it is a
+        # capture-integrity failure, not permission to expose overlapping OCR.
         is_password = (
             item.get("is_password") is True
             or item.get("password") is True
         )
         sensitivity_unconfirmed = item.get("sensitive") is not False
-        must_mask_region = is_password or item.get("sensitive") is True or (
-            sensitivity_unconfirmed and item.get("visible") is not False
+        must_mask_region = (
+            (is_password or item.get("sensitive") is True or sensitivity_unconfirmed)
+            and item.get("visible") is not False
         )
         if must_mask_region:
             protected_rect = _bounds(item.get("bounds"), "protected_uia_bounds")
-            if protected_rect is not None:
-                protected_mapped = _map_candidate_rect(protected_rect, transform)
-                if protected_mapped is not None:
-                    protected_regions.append(protected_mapped[1])
+            if protected_rect is None:
+                raise GroundingError(
+                    "Protected UIA region has missing or invalid bounds; visual hints are suppressed."
+                )
+            protected_mapped = _map_candidate_rect(protected_rect, transform)
+            if protected_mapped is None:
+                raise GroundingError(
+                    "Protected UIA region cannot be mapped through the captured coordinate transform."
+                )
+            protected_regions.append(protected_mapped[1])
         if (
             item.get("visible") is not True
             or item.get("enabled") is not True
@@ -679,11 +687,10 @@ def build_som_snapshot(
     ))
     accepted_ocr: list[dict] = []
     for item in normalized_ocr:
-        if any(
-            _iou(item["rect"], protected) >= 0.40
-            or _overlap_of_smaller(item["rect"], protected) >= 0.70
-            for protected in protected_regions
-        ):
+        # Any positive-area intersection with protected data is enough to
+        # discard the visual hint. IoU/percentage thresholds are inappropriate
+        # for privacy boundaries because a tiny overlap can reveal secret text.
+        if any(_intersection(item["rect"], protected) > 0 for protected in protected_regions):
             continue
         if any(
             _iou(item["rect"], existing["rect"]) >= 0.65
@@ -759,9 +766,10 @@ def build_som_snapshot(
     ))
     accepted_geometry: list[dict] = []
     for item in normalized_geometry:
+        # Protected-region filtering is exact: any non-zero intersection
+        # suppresses the geometry candidate.
         overlaps_protected = any(
-            _iou(item["rect"], protected) >= 0.40
-            or _overlap_of_smaller(item["rect"], protected) >= 0.70
+            _intersection(item["rect"], protected) > 0
             for protected in protected_regions
         )
         overlaps_trusted = any(
