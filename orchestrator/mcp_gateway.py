@@ -122,11 +122,11 @@ class _LoopbackBearerMiddleware:
             await self.app(scope, receive, send)
             return
         headers = {
-            key.lower(): value.decode("latin-1")
+            key.decode("latin-1").lower(): value.decode("latin-1")
             for key, value in scope.get("headers", ())
         }
-        host = headers.get(b"host".decode(), "").lower()
-        origin = headers.get(b"origin".decode())
+        host = headers.get("host", "").lower()
+        origin = headers.get("origin")
         if host not in self.allowed_hosts:
             await self._deny(send, 421, "invalid_host")
             return

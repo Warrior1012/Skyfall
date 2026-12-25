@@ -556,12 +556,26 @@ class WindowsNamedPipeClient:
                         raise HostIPCError("E_IPC_DENIED", "Windows denied access to the Central Host pipe.")
                     raise HostIPCError("E_HOST_UNAVAILABLE", f"Central Host pipe wait failed (winerror={error}).")
                 time.sleep(0.02)
-            handle = kernel32.CreateFileW(
-                pipe, _GENERIC_READ | _GENERIC_WRITE, 0, None,
-                _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL, None,
-            )
-            if not handle or _hval(handle) == _INVALID_HANDLE_VALUE:
+            # A listener is recreated after every accepted connection. A
+            # successful WaitNamedPipe can race that replacement; retry
+            # ERROR_PIPE_BUSY within the original deadline instead of treating
+            # this normal concurrency window as a transport failure.
+            while True:
+                handle = kernel32.CreateFileW(
+                    pipe, _GENERIC_READ | _GENERIC_WRITE, 0, None,
+                    _OPEN_EXISTING, _FILE_ATTRIBUTE_NORMAL, None,
+                )
+                if handle and _hval(handle) != _INVALID_HANDLE_VALUE:
+                    break
                 error = ctypes.get_last_error()
+                if error == _ERROR_PIPE_BUSY:
+                    if time.monotonic() >= deadline:
+                        raise HostIPCError(
+                            "E_HOST_UNAVAILABLE",
+                            "Central Host pipe remained busy until the request deadline.",
+                        )
+                    kernel32.WaitNamedPipeW(pipe, 100)
+                    continue
                 code = "E_IPC_DENIED" if error == _ERROR_ACCESS_DENIED else "E_HOST_UNAVAILABLE"
                 raise HostIPCError(code, f"Could not open the Central Host pipe (winerror={error}).")
             mode = wintypes.DWORD(_PIPE_READMODE_BYTE | _PIPE_NOWAIT)
