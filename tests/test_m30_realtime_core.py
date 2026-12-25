@@ -805,3 +805,36 @@ async def test_provider_send_timeout_fails_and_closes_session(monkeypatch):
     await asyncio.wait_for(session._closed_event.wait(), timeout=1)
     assert session.state == RealtimeSessionState.FAILED
     assert provider.closed is True
+
+
+def test_provider_event_rejects_mixed_payload_types():
+    with pytest.raises(ValueError, match="Only text/transcript"):
+        ProviderEvent(
+            ProviderEventKind.TOOL_CALL,
+            text="unexpected text",
+            tool_call=RealtimeToolCall(
+                "call-clean", "skyfall_click_control", {"target_label": "Save"},
+            ),
+        )
+    with pytest.raises(ValueError, match="Only ERROR"):
+        ProviderEvent(
+            ProviderEventKind.TEXT_DELTA, text="safe", error_code="BAD_STATE",
+        )
+
+
+@_run_async_test
+async def test_start_refuses_already_interrupted_task_before_provider_connect():
+    provider = FakeProvider()
+    controller = FakeController()
+    controller.state = TaskState.CANCELLED
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider,
+        task_controller=controller,
+    )
+    with pytest.raises(RealtimeSessionError, match="provider connection failed"):
+        await session.start(confirmation="YES")
+    await asyncio.wait_for(session._closed_event.wait(), timeout=1)
+    assert provider.connected is False
+    assert provider.closed is True
+    assert session.state == RealtimeSessionState.FAILED
