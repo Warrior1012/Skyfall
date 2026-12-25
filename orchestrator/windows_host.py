@@ -218,8 +218,6 @@ class LocalHybridStepProposer:
             intended_result=intended, postcondition=postcondition,
             params=params, safety_gate=self.safety_gate,
         )
-ty_gate,
-        )
 
 
 def _release_key(key: str) -> None:
