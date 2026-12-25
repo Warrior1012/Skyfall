@@ -31,6 +31,9 @@ def _grounding_capture():
 
 def _install_capture(monkeypatch, frame):
     capture = _grounding_capture()
+    capture["width"] = int(frame.shape[1])
+    capture["height"] = int(frame.shape[0])
+    capture["window_bounds"] = [0, 0, max(160, int(frame.shape[1])), max(120, int(frame.shape[0]))]
     title_hash = hashlib.sha256(capture["window"]["title"].casefold().encode("utf-8")).hexdigest()
     raw_window = {
         "process_id": 123, "hwnd": 456, "process_name": "notepad.exe",
@@ -103,8 +106,9 @@ def test_analyze_screen_refuses_invalid_capture_geometry_before_ocr(monkeypatch)
     raw_window = _install_capture(monkeypatch, frame)
     invalid_capture = _grounding_capture()
     invalid_capture.pop("window_bounds")
+    import orchestrator.perception.capture as capture_module
     monkeypatch.setattr(
-        visual_perception, "_capture_raw",
+        capture_module, "_capture_raw",
         lambda *_a, **_k: (frame.copy(), invalid_capture),
     )
     ocr_calls = []
