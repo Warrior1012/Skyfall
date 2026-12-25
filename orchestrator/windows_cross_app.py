@@ -276,8 +276,10 @@ class WindowsWindowBackend:
             return thumbprint.raw[:32].hex().upper()
         except WindowsWindowBackendError:
             raise
-        except Exception:
-            raise WindowsWindowBackendError("Native Windows Authenticode verification failed closed.") from None
+        except Exception as exc:
+            raise WindowsWindowBackendError(
+                f"Native Windows Authenticode verification failed closed ({type(exc).__name__})."
+            ) from None
         finally:
             # Always release the provider state returned by WinVerifyTrust.
             if data.hWVTStateData or verified:
