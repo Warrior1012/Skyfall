@@ -106,6 +106,45 @@ def test_v2_exact_click_observes_before_and_after(monkeypatch):
     assert window._reads >= 3
 
 
+def test_edit_text_readback_timestamp_is_captured_inside_adapter(monkeypatch):
+    import time
+
+    class FakeEdit(FakeControl):
+        def __init__(self):
+            super().__init__("Name", control_type="Edit", automation_id="nameEdit")
+            self.value = ""
+        def set_edit_text(self, value):
+            self.value = value
+        def get_value(self):
+            return self.value
+        def is_password(self):
+            return False
+
+    control = FakeEdit()
+    window = FakeWindow([control], title="Notepad")
+    context = {
+        "title": "Notepad",
+        "process_name": "notepad.exe",
+        "process_id": 1234,
+        "hwnd": 5678,
+    }
+    monkeypatch.setattr(desktop_automation, "_context", lambda *args, **kwargs: (window, context))
+    monkeypatch.setattr(desktop_automation, "_assert_no_password_fields", lambda *args, **kwargs: None)
+    monkeypatch.setattr(desktop_automation, "_window_is_foreground", lambda _window: True)
+    monkeypatch.setattr(desktop_automation, "_assert_foreground_window", lambda _hwnd: None)
+    monkeypatch.setattr(desktop_automation, "_iter_controls", lambda *args, **kwargs: iter([control]))
+
+    result = desktop_automation.set_edit_text_exact(
+        "Name", "Tanishq", FakeSafety(),
+        expected_process_name="notepad.exe",
+        expected_process_id=1234,
+    )
+    assert result["verified"] is True
+    assert isinstance(result["readback_observed_monotonic"], float)
+    assert result["readback_observed_monotonic"] <= time.monotonic()
+    assert "Tanishq" not in str(result)
+
+
 def test_v2_ambiguous_click_is_rejected(monkeypatch):
     window = FakeWindow([FakeControl("Save"), FakeControl("Save")])
     patch_window(monkeypatch, window)
