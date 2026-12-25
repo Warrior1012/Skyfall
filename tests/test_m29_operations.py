@@ -149,6 +149,7 @@ def test_rotating_file_logger_redacts_and_rotates(tmp_path):
     logger.info("api_key=super-secret")
     for index in range(8):
         logger.info("bounded test event %s %s", index, "x" * 700)
+    logger.info("api_key=super-secret")
     for handler in logger.handlers:
         handler.flush()
 
