@@ -22,7 +22,7 @@ finally:
 
 The default wake word is `skyfall`. Speech is captured and transcribed locally; the optional audio stack is installed separately with `pip install -r requirements-voice.txt`. Voice inference is forced to CPU so it does not compete with a GPU-backed vision model. No audio recording is written to disk by the voice-input pipeline.
 
-Ambient speech without the wake word is ignored. English, Hindi and Hinglish command normalization uses the existing deterministic voice normalizer. A direct Stop phrase (including Hindi `ruko`) closes an idle session or signals cancellation through the active V4 TaskController.
+Ambient speech without the wake word is ignored. English, Hindi and Hinglish command normalization uses the existing deterministic voice normalizer. A direct Stop phrase (including Hindi `ruko`) closes an idle session or signals cancellation through the active V4 TaskController. Stop is recognized both as a standalone phrase and after the wake word (for example, `Skyfall ruko`).
 
 ## Approval boundary
 
@@ -47,6 +47,7 @@ Run:
 
 ```powershell
 python -m pytest -q tests/test_m28_voice_live.py tests/test_v3_voice.py tests/test_voice_input.py
+python -m pytest -q -rs
 python -m pytest -q -rs
 ```
 
