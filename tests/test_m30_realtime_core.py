@@ -436,10 +436,7 @@ async def test_provider_credential_split_across_text_deltas_is_blocked():
         on_event=lambda event: delivered.append(event.text),
     )
     await session.start(confirmation="YES")
-    for _ in range(50):
-        if session.state != RealtimeSessionState.RUNNING:
-            break
-        await asyncio.sleep(0.01)
+    await asyncio.wait_for(session._closed_event.wait(), timeout=1)
     assert session.state == RealtimeSessionState.FAILED
     assert "A" * 32 not in "".join(delivered)
     assert controller.state == TaskState.CANCELLED
@@ -652,10 +649,7 @@ async def test_task_controller_user_takeover_stops_stream_without_overwriting_st
     )
     await session.start(confirmation="YES")
     controller.state = TaskState.TAKEN_OVER
-    for _ in range(50):
-        if session.state != RealtimeSessionState.RUNNING:
-            break
-        await asyncio.sleep(0.01)
+    await asyncio.wait_for(session._closed_event.wait(), timeout=1)
     assert session.state == RealtimeSessionState.STOPPED
     assert provider.closed is True
     assert controller.state == TaskState.TAKEN_OVER
