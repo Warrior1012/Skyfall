@@ -252,6 +252,10 @@ class RealtimeSession:
                 expires_monotonic=expires,
             )
             await self._frame_queue.put(packet, drop_oldest=True)
+        except asyncio.CancelledError:
+            if payload is not None:
+                payload[:] = bytes(len(payload))
+            raise
         except (RealtimeQueueError, ValueError, TypeError):
             if payload is not None:
                 payload[:] = bytes(len(payload))
@@ -294,6 +298,10 @@ class RealtimeSession:
                         "Cloud audio was not explicitly authorized as non-sensitive by the host."
                     )
             await self._audio_queue.put(packet, drop_oldest=False)
+        except asyncio.CancelledError:
+            if "packet" in locals():
+                packet.wipe()
+            raise
         except RealtimeSessionError:
             raise
         except (TypeError, ValueError, RealtimeQueueError):
