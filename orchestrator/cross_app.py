@@ -869,6 +869,18 @@ class TaskScope:
         node_rows: Iterable[Mapping] | None = None,
     ) -> Mapping:
         """Restore only non-secret metadata; old observations are never restored."""
+        if not _SHA256_RE.fullmatch(plan_digest) or not _SHA256_RE.fullmatch(registry_digest):
+            raise CrossAppError("Checkpoint digests are invalid.")
+        self.bind_plan(plan_digest, registry_digest)
+        rows = None
+        if node_rows is not None:
+            try:
+                rows = tuple(node_rows)
+                if any(not isinstance(row, Mapping) or not isinstance(row.get("node_id"), str)
+                       for row in rows):
+                    raise ValueError("invalid node rows")
+            except Exception:
+                raise CrossAppError("Durable node state is malformed; checkpoint reconciliation is unavailable.") from None
         try:
             raw = self.workspace.read_bytes(_CHECKPOINT_PATH, max_bytes=256 * 1024)
             payload = json.loads(raw.decode("utf-8"))
@@ -878,11 +890,12 @@ class TaskScope:
             except WorkspaceError:
                 raise CrossAppError("M26 checkpoint path cannot be inspected safely.") from None
             if not checkpoint_exists:
+                if rows is not None and any(row.get("state") == "outcome_unknown" for row in rows):
+                    raise UnknownDesktopOutcome("A consequential node has an unknown outcome.")
                 return MappingProxyType({})
             raise CrossAppError("M26 checkpoint exists but cannot be read safely.") from None
         except Exception:
             raise CrossAppError("M26 checkpoint is missing, unreadable or malformed.") from None
-        self.bind_plan(plan_digest, registry_digest)
         if (
             not isinstance(payload, dict)
             or payload.get("schema_version") != 1
@@ -904,7 +917,7 @@ class TaskScope:
                 raise CrossAppError("M26 checkpoint contains duplicate node records.")
             saved_by_id[item["node_id"]] = item
         if node_rows is not None:
-            actual_by_id = {row["node_id"]: row for row in node_rows}
+            actual_by_id = {row["node_id"]: row for row in rows}
             if set(actual_by_id) != set(saved_by_id):
                 raise CrossAppError("Checkpoint and durable StateStore node sets differ.")
             for node_id, saved in saved_by_id.items():
