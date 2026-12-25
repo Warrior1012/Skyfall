@@ -665,3 +665,117 @@ def test_windows_host_exposes_only_typed_action_local_evidence(monkeypatch):
         "windows_host.uia_tree_change.v1",
         "windows_host.edit_readback.v1",
     })
+
+
+def test_local_proposer_binds_checkable_control_pre_action_state():
+    snap = _snapshot()
+    snap["elements"] = [{
+        "name": "Remember", "control_type": "CheckBox", "automation_id": "remember",
+        "visible": True, "enabled": True, "sensitive": False, "selected": False,
+    }]
+    obs = observation_from_uia_snapshot(snap)
+    proposer = LocalHybridStepProposer(
+        lambda prompt, **kwargs: json.dumps({"action": "click_control", "candidate_id": 1}),
+        _gate(),
+    )
+    proposal = proposer("Click Remember", obs, ())
+    assert proposal.action_type == "click_control"
+    assert proposal.params["selected_before"] is False
+
+
+def test_checkable_click_uses_fresh_exact_uia_selection_evidence(monkeypatch):
+    import orchestrator.windows_host as windows_host
+    from types import SimpleNamespace
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.postconditions import (
+        ActionBinding, PostActionObservation, PostconditionKind,
+        PostconditionStatus, UIAControlEvidence, evaluate_postcondition,
+    )
+
+    initial_snapshot = _snapshot()
+    initial_snapshot["elements"] = [{
+        "name": "Remember", "control_type": "CheckBox", "automation_id": "remember",
+        "visible": True, "enabled": True, "sensitive": False, "selected": False,
+    }]
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(
+        "desktop_automation.observe_active_window_for_hybrid",
+        lambda *args, **kwargs: initial_snapshot,
+    )
+    monkeypatch.setattr(
+        windows_host, "build_v4_hybrid_runtime",
+        lambda session, **kwargs: kwargs,
+    )
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(privacy_mode="PRIVATE", ollama_vision_model=""),
+        planner=SimpleNamespace(generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}'),
+    )
+    parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Enable Remember", mode=ExecutionMode.DRY_RUN,
+    )
+
+    post_snapshot = _snapshot()
+    post_snapshot["elements"] = [{
+        "name": "Remember", "control_type": "CheckBox", "automation_id": "remember",
+        "visible": True, "enabled": True, "sensitive": False, "selected": True,
+    }]
+    post_observation = observation_from_uia_snapshot(post_snapshot)
+    proposal = SimpleNamespace(
+        proposal_id="checkbox-proposal",
+        action_type="click_control",
+        target_label="Remember",
+        fingerprint="0" * 64,
+        params={"control_type": "CheckBox", "automation_id": "remember", "selected_before": False},
+        digest=lambda: "a" * 64,
+    )
+
+    spec = parts["postcondition_spec_resolver"](proposal)
+    assert spec.kind == PostconditionKind.CONTROL_SELECTED
+    evidence = parts["postcondition_evidence_provider"](proposal, spec, post_observation, {})
+    assert len(evidence) == 1 and isinstance(evidence[0], UIAControlEvidence)
+    assert evidence[0].selected is True
+    assert evidence[0].target_control_id == spec.target_control_id
+
+    dispatch_time = post_observation.observed_monotonic - 0.05
+    action = ActionBinding(
+        proposal_id=proposal.proposal_id,
+        proposal_digest=proposal.digest(),
+        window_id=post_observation.window.window_id,
+        pre_observation_id="before-action",
+        pre_fingerprint="0" * 64,
+        dispatched_monotonic=dispatch_time,
+    )
+    result = evaluate_postcondition(
+        spec, action,
+        PostActionObservation.from_desktop_observation(post_observation),
+        evidence,
+        policy=parts["postcondition_policy"],
+        now_monotonic=post_observation.observed_monotonic + 0.05,
+    )
+    assert result.status == PostconditionStatus.VERIFIED
+
+
+def test_element_record_reads_checkable_uiA_state_without_guessing():
+    from types import SimpleNamespace
+    from desktop_automation import _element_record
+
+    info = SimpleNamespace(name="Remember", control_type="CheckBox", automation_id="remember")
+    rect = SimpleNamespace(left=1, top=2, right=30, bottom=20)
+    control = SimpleNamespace(
+        element_info=info,
+        rectangle=lambda: rect,
+        is_enabled=lambda: True,
+        is_visible=lambda: True,
+        get_toggle_state=lambda: 1,
+    )
+    assert _element_record(control)["selected"] is True
+
+    unavailable = SimpleNamespace(
+        element_info=info,
+        rectangle=lambda: rect,
+        is_enabled=lambda: True,
+        is_visible=lambda: True,
+        get_toggle_state=lambda: 2,
+    )
+    assert _element_record(unavailable)["selected"] is None
