@@ -244,7 +244,11 @@ def test_cli_and_mcp_startup_write_only_non_sensitive_lifecycle_metadata():
     cli = (root / "skyfall_v4.py").read_text(encoding="utf-8")
     mcp = (root / "orchestrator" / "mcp_stdio.py").read_text(encoding="utf-8")
     assert 'logging.getLogger("skyfall.runtime").info' in cli
-    assert 'logging.getLogger("skyfall.runtime").info' in (root / "orchestrator" / "central_host_process.py").read_text(encoding="utf-8") or "Skyfall Central Host ready" in (root / "orchestrator" / "central_host_process.py").read_text(encoding="utf-8")
+    host = (root / "orchestrator" / "central_host_process.py").read_text(encoding="utf-8")
+    assert "report = run_first_run_checks(config=config)" in host
+    assert "configure_logging(DATA_DIR)" in host
+    assert "session_factory=lambda: build_v4_session(config=config)" in host
+    assert 'logging.getLogger("skyfall.runtime").info' in host
     log_call = cli.index('logging.getLogger("skyfall.runtime").info')
     assert "objective" not in cli[log_call:log_call + 250]
 
