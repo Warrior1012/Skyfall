@@ -105,6 +105,14 @@ def _kernel32():
         ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
     )
     dll.WriteFile.restype = wintypes.BOOL
+    dll.FlushFileBuffers.argtypes = (wintypes.HANDLE,)
+    dll.FlushFileBuffers.restype = wintypes.BOOL
+    dll.GetCurrentThreadId.argtypes = ()
+    dll.GetCurrentThreadId.restype = wintypes.DWORD
+    dll.OpenThread.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    dll.OpenThread.restype = wintypes.HANDLE
+    dll.CancelSynchronousIo.argtypes = (wintypes.HANDLE,)
+    dll.CancelSynchronousIo.restype = wintypes.BOOL
     return dll
 
 
@@ -407,6 +415,36 @@ class WindowsNamedPipeServer:
             if not isinstance(response, (bytes, bytearray)):
                 raise HostIPCError("E_IPC_RESPONSE", "Central Host handler returned a non-byte response.")
             _write_all(kernel32, handle, bytes(response), deadline)
+            # DisconnectNamedPipe can discard bytes still buffered for the
+            # client. FlushFileBuffers guarantees the client has consumed the
+            # full response before the server disconnects. A watchdog cancels
+            # the synchronous flush at the request deadline.
+            thread_id = kernel32.GetCurrentThreadId()
+            thread_handle = kernel32.OpenThread(0x0001, False, thread_id)  # THREAD_TERMINATE for CancelSynchronousIo
+            if not thread_handle:
+                raise HostIPCError("E_IPC_FLUSH", "Could not obtain a cancellable handle for response flushing.")
+            flush_done = threading.Event()
+
+            def cancel_flush_at_deadline():
+                remaining = max(0.0, deadline - time.monotonic())
+                if not flush_done.wait(remaining):
+                    kernel32.CancelSynchronousIo(thread_handle)
+
+            watchdog = threading.Thread(
+                target=cancel_flush_at_deadline,
+                name="SkyfallPipeFlushWatchdog",
+                daemon=True,
+            )
+            watchdog.start()
+            try:
+                if not kernel32.FlushFileBuffers(handle):
+                    error = ctypes.get_last_error()
+                    code = "E_IPC_TIMEOUT" if error == 995 else "E_IPC_FLUSH"
+                    raise HostIPCError(code, f"Named Pipe response flush failed (winerror={error}).")
+            finally:
+                flush_done.set()
+                watchdog.join(0.1)
+                kernel32.CloseHandle(thread_handle)
         except (HostIPCError, WindowsSecurityError):
             # Unauthenticated or malformed clients are disconnected without a
             # response. This avoids disclosing protocol or identity details.

@@ -297,29 +297,35 @@ def test_ipc_rejects_unsupported_versions_and_unknown_operations():
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows Named Pipes and token APIs")
 def test_windows_named_pipe_cross_process_roundtrip_dacl_sid_and_impersonation_cleanup():
-    observed = []
     authenticated_pids = []
+    authentication_cleanup_errors = []
     sid = current_user_sid()
 
     def after_auth(pipe_handle, client_pid):
         authenticated_pids.append(client_pid)
-        # Exercise the failure path on the real connected pipe. The verifier
-        # must revert impersonation even when the expected SID is wrong.
-        with pytest.raises(WindowsSecurityError, match="token SID"):
-            verify_named_pipe_client(pipe_handle, "S-1-5-18")
-        import ctypes
-        from ctypes import wintypes
-        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        token = wintypes.HANDLE()
-        advapi32.OpenThreadToken.argtypes = (
-            wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, ctypes.POINTER(wintypes.HANDLE),
-        )
-        advapi32.OpenThreadToken.restype = wintypes.BOOL
-        assert not advapi32.OpenThreadToken(
-            kernel32.GetCurrentThread(), 0x0008, True, ctypes.byref(token),
-        ), "server worker thread must not remain impersonated after verification failure"
-        assert ctypes.get_last_error() == 1008  # ERROR_NO_TOKEN
+        try:
+            # Exercise the failure path on the real connected pipe. The verifier
+            # must revert impersonation even when the expected SID is wrong.
+            with pytest.raises(WindowsSecurityError, match="token SID"):
+                verify_named_pipe_client(pipe_handle, "S-1-5-18")
+            import ctypes
+            from ctypes import wintypes
+            advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetCurrentThread.argtypes = ()
+            kernel32.GetCurrentThread.restype = wintypes.HANDLE
+            token = wintypes.HANDLE()
+            advapi32.OpenThreadToken.argtypes = (
+                wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, ctypes.POINTER(wintypes.HANDLE),
+            )
+            advapi32.OpenThreadToken.restype = wintypes.BOOL
+            ctypes.set_last_error(0)
+            assert not advapi32.OpenThreadToken(
+                kernel32.GetCurrentThread(), 0x0008, True, ctypes.byref(token),
+            ), "server worker thread must not remain impersonated after verification failure"
+            assert ctypes.get_last_error() == 1008  # ERROR_NO_TOKEN
+        except BaseException as exc:
+            authentication_cleanup_errors.append(exc)
 
     pipe_replay_guard = ReplayGuard(max_entries=64)
     server = WindowsNamedPipeServer(
@@ -360,6 +366,7 @@ def test_windows_named_pipe_cross_process_roundtrip_dacl_sid_and_impersonation_c
         assert result["status"] == "ok"
         assert result["payload"]["payload_size"] > 40000
         assert authenticated_pids == [result["pid"]]
+        assert not authentication_cleanup_errors, authentication_cleanup_errors
 
         # Replay protection is enforced by the server authority across newly
         # opened per-request pipe connections.
