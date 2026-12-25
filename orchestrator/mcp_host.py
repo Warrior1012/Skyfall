@@ -220,14 +220,10 @@ class SkyfallMCPDesktopHost:
                 confirmation = "APPROVE" if proposal.risk_level == RiskLevel.L3_EXPLICIT else "YES"
                 preview_text = None
                 if proposal.action_type == "type_text":
-                    try:
-                        preview_text = runtime.secret_vault.peek(
-                            proposal.params.get("secret_ref", "")
-                        )
-                    except Exception:
-                        raise MCPDesktopHostError(
-                            "Approved text is no longer available in the active session."
-                        ) from None
+                    # Never reveal a sensitive value in the approval UI. The
+                    # user sees the destination and a redacted summary; the
+                    # one-time value remains available only to the local sink.
+                    preview_text = "[REDACTED: text will be entered into the selected field]"
                 answer = task.stop_control.request_approval(
                     proposal,
                     confirmation_word=confirmation,
