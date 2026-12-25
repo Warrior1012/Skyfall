@@ -10,7 +10,7 @@ IMPORT_TO_DIST = {
     # bpy is supplied by Blender only when its embedded Python runs this script.
     "cv2": "opencv-python-headless", "PIL": "pillow", "faster_whisper": "faster-whisper", "silero_vad": "silero-vad",
     "win32gui": "pywin32", "win32api": "pywin32", "win32con": "pywin32", "win32com": "pywin32",
-    "win32process": "pywin32", "pythoncom": "pywin32", "pywintypes": "pywin32",
+    "win32process": "pywin32", "win32security": "pywin32", "pythoncom": "pywin32", "pywintypes": "pywin32",
     "pptx": "python-pptx",
 }
 

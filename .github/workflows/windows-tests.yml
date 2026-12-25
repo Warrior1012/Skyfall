@@ -25,13 +25,41 @@ jobs:
       - name: Show tool availability
         continue-on-error: true
         run: ffmpeg -version
-      - name: Run focused M26 regression tests
+      - name: Run focused M26 and M27 regression tests
         run: >-
           python -m pytest -q
           tests/test_m26_cross_app.py
+          tests/test_m27_central_host.py
+          tests/test_mcp_stdio.py
+          tests/test_packaging.py
           tests/test_v4_executor.py
           tests/test_v4_workspace.py
           tests/test_secret_vault.py
           tests/test_scoped_capture.py
       - name: Run complete repository suite (skip reasons are printed)
         run: python -m pytest -q -rs
+      - name: Validate PowerShell packaging scripts when present
+        if: hashFiles('installer/*.ps1') != ''
+        shell: pwsh
+        run: |
+          $scripts = Get-ChildItem installer -Filter *.ps1
+          foreach ($script in $scripts) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.Message }
+              throw "PowerShell syntax validation failed for $($script.Name)"
+            }
+          }
+      - name: Build and validate Windows release archive when present
+        if: hashFiles('installer/build_release.ps1') != ''
+        shell: pwsh
+        run: .\installer\build_release.ps1 -OutputDirectory "$env:RUNNER_TEMP\skyfall-release-check"
+      - name: Smoke test clean install, upgrade and data-preserving uninstall when present
+        if: hashFiles('installer/acceptance_smoke.ps1') != ''
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem "$env:RUNNER_TEMP\skyfall-release-check" -Filter "Skyfall-V4-Windows-Python311-*.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $archive) { throw "Release archive was not produced." }
+          .\installer\acceptance_smoke.ps1 -ArchivePath $archive.FullName

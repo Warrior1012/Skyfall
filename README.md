@@ -16,8 +16,9 @@ Skyfall is **not yet a universal or production-ready desktop operator**. Applica
 |---|---|
 | Repository | [Warrior1012/Skyfall](https://github.com/Warrior1012/Skyfall) |
 | Active hybrid development branch | `v4-hybrid-runtime` |
+| Consolidated integration branch | `integration/v4-release` |
 | Hybrid review | [Draft PR #17](https://github.com/Warrior1012/Skyfall/pull/17) |
-| PR base | `v4-foundation` |
+| PR base | `v4-foundation` for the hybrid review; M23–M29 work is consolidated on `integration/v4-release` |
 | Default branch | `main` |
 | Platform | Windows 10/11; Windows 11 is the primary target |
 | Python | 3.11 |
@@ -26,7 +27,7 @@ Skyfall is **not yet a universal or production-ready desktop operator**. Applica
 | Local inference | Ollama; no silent cloud fallback |
 | Release status | Development/review branch; not production-ready |
 
-**Branch warning:** the V4 hybrid work is on `v4-hybrid-runtime`, based on `v4-foundation`. It is not merged into `main`. Do not assume that a feature documented for the review branch exists on `main`.
+**Branch warning:** the consolidated M23–M28 implementation is on `integration/v4-release`. It is not merged into `v4-hybrid-runtime` or `main`. Do not assume a feature documented for the integration branch exists on those branches.
 
 The maintained implementation checklist is in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). The documentation index is [docs/README.md](docs/README.md).
 
@@ -74,7 +75,23 @@ The review branch adds an opt-in hybrid UIA runtime:
 - Explicit crop/window/virtual-desktop coordinate transforms and a coarse frame-change gate.
 - Optional local Ollama VLM selection, disabled unless `OLLAMA_VISION_MODEL` is configured. It may select a current UIA-backed candidate; it cannot return click coordinates or dispatch input.
 - Metadata-only hybrid approval receipts and an ephemeral process-local SessionVault.
-- A restricted localhost JSON-RPC/MCP-style surface and a Windows stdio Host entry point.
+- A separate M27 Central Host process, a per-user SID-derived Windows mutex, protected Windows Named Pipes (user/SYSTEM DACL, remote-client rejection, token impersonation and SID/PID verification), and an official MCP SDK v2 Gateway with real stdio and authenticated loopback Streamable HTTP transports. The Gateway exposes six bounded tools and never creates a fallback local Host.
+
+### M27 Central Host and MCP Gateway
+
+On the M27 review branch, start the independently running Host in one terminal:
+
+```powershell
+python -m orchestrator.central_host_process
+```
+
+Start an official MCP stdio Gateway in the MCP client configuration:
+
+```powershell
+python -m orchestrator.mcp_gateway --transport stdio
+```
+
+For authenticated loopback Streamable HTTP, set a random token in `SKYFALL_MCP_HTTP_TOKEN` and use `python -m orchestrator.mcp_gateway --transport streamable-http --port 8765`. The Gateway refuses wildcard/public binds and fails closed when the Host pipe is unavailable. See [M27 Central Host and MCP operations](docs/M27_CENTRAL_HOST_MCP.md) for setup, IPC framing, DACL/token security, shutdown, recovery, transports and limitations.
 
 ### Important current architecture boundary
 
@@ -169,16 +186,50 @@ From the V4 CLI, use the opt-in command:
 
 Choose `DRY_RUN` unless you are deliberately performing a controlled, supervised action. LIVE requires the Windows hooks and visible Stop control to initialize. Each action needs its required typed approval. The runtime currently supports exact UIA controls and non-sensitive Edit fields; it is not a general-purpose coordinate clicker.
 
-### Local stdio MCP Host
+### M27 persistent Central Host and official MCP Gateway
 
-Close the V4 CLI first because both entry points use the same single-instance lock. Then run:
+The M27 software implementation is included in `integration/v4-release` and Windows-verified on [PR #23](https://github.com/Warrior1012/Skyfall/pull/23). It is not merged into `main` or `v4-hybrid-runtime`.
 
 ```powershell
-python -m orchestrator.mcp_stdio
+git fetch origin
+git switch --track origin/integration/v4-release
+python -m pip install -r requirements-dev.txt
 ```
 
-This starts the current interactive stdio Host implementation. It is not yet the Rev 2.0 background Central Host/Named Pipe architecture and it does not use the official Python MCP SDK. The available surface is intentionally restricted; see [docs/V4_MCP_HOST.md](docs/V4_MCP_HOST.md).
+Start the independent Central Host in one PowerShell window:
 
+```powershell
+python -m orchestrator.central_host_process
+```
+
+The Host acquires the per-user Windows named mutex, creates one V4Session, and starts the ordinary and high-priority Named Pipe listeners. It owns the PolicyGate, StateStore, approvals, active desktop controller and task-scoped SessionVault. The server DACL grants access only to the current user's SID and LocalSystem; remote pipe clients are rejected. Each connection is authenticated by impersonating the actual pipe client token, comparing its SID to the configured SID, checking the OS-reported client PID's token SID as defense-in-depth, and reverting impersonation in a guaranteed cleanup path.
+
+Start an official MCP SDK v2 stdio Gateway in a second PowerShell window:
+
+```powershell
+python -m orchestrator.mcp_gateway --transport stdio
+```
+
+For a local Streamable HTTP Gateway, set a fresh 256-bit random hexadecimal bearer token in the environment and bind to loopback only:
+
+```powershell
+$env:SKYFALL_MCP_HTTP_TOKEN = python -c "import secrets; print(secrets.token_hex(32))"
+python -m orchestrator.mcp_gateway --transport streamable-http --port 8765
+```
+
+The HTTP listener binds only to `127.0.0.1`; every request must come from a loopback peer, carry the bearer token, and pass exact Host and Origin validation. The server also enables the SDK's DNS-rebinding protections. Do not expose the Gateway through a public interface or reverse proxy.
+
+Use the six tools: `skyfall_host_health`, `skyfall_status`, `skyfall_observe`, `skyfall_propose`, `skyfall_execute_authorized`, and `skyfall_stop`. Propose never dispatches input. Execute requires visible typed human approval at every MCP risk level, then dispatches only after the Host's single-use approval receipt is consumed by PolicyGate; MCP clients cannot create or consume approval receipts themselves. Stop uses a separate high-priority pipe and does not queue behind ordinary requests.
+
+Shut down the background Host gracefully from another terminal:
+
+```powershell
+python -m orchestrator.central_host_process --shutdown
+```
+
+A Gateway never starts a fallback in-process V4Session. If the Host is unavailable, IPC requests fail closed; a later request reconnects to the named pipe after the Host restarts. The deprecated `python -m orchestrator.mcp_stdio` command is only a compatibility alias to the official stdio Gateway and also requires the Central Host to be running.
+
+Windows CI on the final M27 PR head passed: 58 focused M27 tests and 904 repository tests, with 19 platform/interactive-desktop skips and zero failures. See [docs/M27_CENTRAL_HOST_MCP.md](docs/M27_CENTRAL_HOST_MCP.md) for the protocol, DACL, token, mutex, recovery, transport and security details.
 ## Development
 
 Run the automated suite from the repository root:
@@ -205,7 +256,7 @@ The following are still development gaps:
 3. The current GPU manager is a single-slot reservation/lease abstraction, not the complete Rev 2.0 model lifecycle manager with observation epochs and guaranteed unload/readiness handling.
 4. OCR and OpenCV candidates are hints only. Weak-UIA canvas controls cannot yet be safely clicked through a complete semantic visual-action backend.
 5. Hybrid task execution is not yet a complete multi-window, cross-application DAG runtime.
-6. MCP currently uses a custom JSON-RPC implementation with four restricted tools. Official SDK/FastMCP integration, a persistent Central Host and Named Pipe IPC remain open.
+6. The official six-tool MCP Gateway and persistent Central Host are implemented on the M27 review branch. Do not assume they exist on `main` or on branches that do not include M27.
 7. V3 voice components are not yet integrated into a continuous hybrid live-interaction loop.
 8. The repository does not yet ship a polished Windows installer/updater or a production release channel.
 9. Hardware-specific Windows acceptance and release sign-off remain separate gates.
@@ -225,7 +276,9 @@ Start with [docs/README.md](docs/README.md) for the full documentation map.
 | [Hybrid integration](docs/hybrid_integration.md) | Hybrid runtime architecture and current authority boundaries |
 | [Reference-derived features](docs/V4_REFERENCE_FEATURES.md) | Open Skydive/Freefall-inspired patterns implemented natively |
 | [GPU resources](docs/V4_GPU_RESOURCES.md) | GPU lease, reservations and optional vision resource policy |
-| [MCP Host](docs/V4_MCP_HOST.md) | Current stdio Host and restricted MCP tools |
+| [MCP Host](docs/V4_MCP_HOST.md) | Historical V4 in-process MCP host notes |
+| [M28 voice/live](docs/M28_VOICE_LIVE_INTERACTION.md) | Local voice session, explicit mic consent, approval limits and bounded live observation |
+| [M27 Central Host + MCP](docs/M27_CENTRAL_HOST_MCP.md) | Persistent Host, secure Named Pipe IPC and official MCP SDK v2 Gateway |
 | [V4 physical acceptance](docs/V4_PHYSICAL_ACCEPTANCE.md) | Existing V4 Windows acceptance procedure |
 | [Hybrid physical acceptance](docs/HYBRID_PHYSICAL_ACCEPTANCE.md) | Hybrid input, approval, privacy and MCP acceptance procedure |
 | [V3 audit](docs/V3_AUDIT.md) | Historical V3 stabilization and audit findings |
