@@ -10,8 +10,8 @@ This runtime is an opt-in adapter alongside V4's planner, frozen skill registry,
 
 - `action_contract.py`: immutable window/control observations, fingerprints, short-lived evidence, bounded proposals and results.
 - `runtime_control.py`: task lifecycle, pause/resume/takeover/cancel, double-Esc, held-input cleanup, Win32 hooks, tagged SendInput and guarded dispatch.
-- `approval_review.py`: hybrid risk reclassification, one-time decisions, expiry, typed L3 approval, stale-evidence rejection and metadata-only durable approval receipts.
-- `secret_vault.py`: ephemeral one-time text-value handles; proposal parameters and SQLite receipts do not contain the sensitive value. The current implementation holds Python strings and does not claim secure memory zeroization.
+- `approval_review.py`: delegates hybrid action risk to the session V4 `PolicyGate`; maintains one-time decisions, expiry, typed L3 approval, stale-evidence rejection and metadata-only durable receipts.
+- `secret_vault.py`: ephemeral one-time text-value handles in mutable UTF-8 buffers, best-effort overwrite on take/expiry/discard/clear, and a capability-bound `windows_host.text_entry` sink. Python strings/bytes returned to a trusted input sink cannot be guaranteed zeroized.
 - `perception/`: explicit virtual-screen coordinate transforms, UIA-first Set-of-Mark candidates, observation fingerprints, TTL and an optional coarse luma frame gate.
 - `vision.py`: opt-in local Ollama VLM candidate selection; it returns only a current observation-bound UIA candidate and never sends OS input.
 - `gpu_probe.py` and `gpu.py`: optional NVIDIA-SMI free-VRAM probe and a single-slot reservation/lease abstraction. These do not yet provide complete model load/unload/readiness management or epoch invalidation.
@@ -23,25 +23,19 @@ This runtime is an opt-in adapter alongside V4's planner, frozen skill registry,
 - `windows_host.py`: Windows-only host adapter that prefers the constrained local text/UIA proposer and optionally falls back to local VLM + Set-of-Mark when `OLLAMA_VISION_MODEL` is explicitly configured. Both routes produce evidence-bound UIA action contracts.
 - `skyfall_v4.py`: opt-in `:hybrid <task>` command; ordinary V4 task flow remains separate.
 
-## Current authority boundary — M21 remains open
+## Current authority boundary — M21 implementation in progress
 
-The V4 guided DAG path uses the deterministic `orchestrator.policy.PolicyGate` with the frozen skill registry, V4 StateStore and taint ledger. The hybrid desktop action path currently uses `ApprovalReviewManager` and reclassifies action risk through the existing `SafetyGate` API.
+The V4 guided DAG path uses the deterministic `orchestrator.policy.PolicyGate`. The hybrid task loop, `ApprovalReviewManager` and LIVE `HybridActionDispatcher` now receive the same `session.policy` instance and re-evaluate hybrid proposals through it. The dispatcher refuses LIVE construction unless the manager and dispatcher share that exact PolicyGate instance.
 
-The hybrid approval manager can persist metadata-only receipts through V4 `StateStore`, but it remains a separate authorization path. These receipts contain identifiers, digests, risk, channel, decision and expiry only. Proposal objects and executable evidence remain process-local; a receipt cannot restore an executable action after a process restart.
+`SafetyGate` remains responsible for pre-capture privacy checks and cloud-use policy. It is no longer used as a second hybrid action-risk classifier. The V4 PolicyGate provides a deterministic risk floor and blocklist decision for supported hybrid actions; unsupported actions, parameter shapes and control roles fail closed.
 
-This is an explicit M21 integration gap. Do not describe the two paths as a single PolicyGate authority until the hybrid dispatcher actually uses the V4 PolicyGate contracts and the duplicate decision path is removed.
+DAG and hybrid approval writes now share the schema-v3 `v4_approval_receipts` table. Migration 3 copies existing `v4_approvals` and `v4_hybrid_approval_receipts` rows into the unified ledger without deleting the legacy tables. New writes use the unified ledger only. Receipts bind scope, owner/session, task, step, plan version, action type, target PID/HWND, proposal digest, evidence digest, risk, channel and expiry; consumption is atomic and single-use.
 
-## Safety properties
+The hybrid executable proposal remains in process memory and is not restored after restart. Hybrid approval receipts are audit/replay-prevention metadata, not resumable action tickets.
 
-- Every action must be grounded in a current observation and short-lived evidence reference.
-- The hybrid dispatcher recomputes risk using its trusted SafetyGate path; planner risk cannot lower the computed level.
-- Stale evidence, changed window identity and unsupported controls are rejected.
-- L4 and sensitive Edit targets are blocked.
-- Human approvals are one-time, time-limited and bound to proposal/evidence digests.
-- Exceptions and failed postconditions become `OUTCOME_UNKNOWN`; the loop does not blindly retry.
-- LIVE requires native input hooks, real key/mouse release callbacks, an input monitor and the visible Stop control to initialize.
-- The host observer calls the existing privacy-gated UIA/capture functions. The local text proposer receives bounded UIA metadata; the optional VLM receives one in-memory foreground-window crop.
-- OCR and geometry candidates are visual hints only. The optional VLM can choose only an eligible UIA-backed candidate; it cannot return coordinates or dispatch input.
+`SessionVault` stores mutable UTF-8 buffers, and the Windows host consumes text through the explicit `windows_host.text_entry` capability. The MCP approval UI displays a redacted summary instead of retrieving plaintext. Buffer overwriting is best-effort: Python strings/bytes returned to the input sink or copied by the interpreter cannot be guaranteed zeroized.
+
+**M21 remains PARTIAL.** The existing V4 DAG's sensitive `ParamRef`/output dataflow has not yet been fully connected to the same vault boundary, and all downstream log/artifact/preview consumers still need a comprehensive secret-flow review.
 
 ## Current MCP boundary
 
