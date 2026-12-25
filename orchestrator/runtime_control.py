@@ -15,7 +15,7 @@ from .action_contract import (
 )
 from .contracts import RiskLevel
 from .approval_review import classify_proposal_risk
-from .policy import PolicyError, PolicyGate
+from .policy import PolicyGate
 from safety import SafetyGate
 
 
@@ -524,7 +524,7 @@ class HybridActionDispatcher:
                 # DRY_RUN/test compatibility only. LIVE refuses construction
                 # without the configured V4 PolicyGate.
                 trusted_risk = classify_proposal_risk(proposal, safety_gate=self.safety_gate)
-        except (PolicyError, Exception):
+        except Exception:
             return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
                                 "risk_policy_failed_closed", error_code="E_RISK_POLICY_FAILED")
         if trusted_risk == RiskLevel.L4_NEVER or proposal.risk_level == RiskLevel.L4_NEVER:
