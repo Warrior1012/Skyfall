@@ -83,9 +83,12 @@ class WindowsRealtimeHost:
             raise WindowsRealtimeHostError(
                 "Realtime host cannot replace the exact privacy-gated observer retained by V4."
             )
-        if not callable(resolved_observer) or not callable(result_sink):
+        resolved_result_sink = result_sink
+        if resolved_result_sink is None:
+            resolved_result_sink = getattr(provider, "send_tool_result", None)
+        if not callable(resolved_observer) or not callable(resolved_result_sink):
             raise WindowsRealtimeHostError(
-                "V4 runtime observer and provider result-sink callback are required."
+                "V4 runtime observer and bounded provider send_tool_result sink are required."
             )
         if not isinstance(runtime.controller, TaskController):
             raise WindowsRealtimeHostError("Runtime must expose the existing V4 TaskController.")
@@ -150,7 +153,7 @@ class WindowsRealtimeHost:
         self.config = config
         self.provider = provider
         self.observer = resolved_observer
-        self.result_sink = result_sink
+        self.result_sink = resolved_result_sink
         self.frame_target = chosen_frame_target
         self.visible_stop = visible_stop
         self.microphone = microphone
@@ -199,6 +202,7 @@ class WindowsRealtimeHost:
             cloud_frame_authorizer=cloud_frame_authorizer,
             cloud_audio_authorizer=cloud_audio_authorizer,
             external_context_authorizer=external_context_authorizer,
+            cloud_context_authorizer=external_context_authorizer,
             visual_snapshot_provider=visual_snapshot_provider,
             event_sink=self._handle_provider_event,
         )
@@ -274,6 +278,7 @@ class WindowsRealtimeHost:
             LiveFrameConfig, LiveFrameLoop, make_scoped_frame_capture,
         )
         from .m28_bridge import make_m28_change_callback
+        from .context import build_scoped_som_snapshot
 
         event_loop = asyncio.get_running_loop()
         capture = make_scoped_frame_capture(
@@ -282,7 +287,25 @@ class WindowsRealtimeHost:
             stop_check=self.runtime.controller.check,
             ttl_seconds=5.0,
         )
-        callback = make_m28_change_callback(self.operator.session, event_loop)
+        def build_same_frame_context(scoped):
+            try:
+                som = build_scoped_som_snapshot(scoped)
+                return self.operator.coordinator.context_builder.build(
+                    scoped.observation, som,
+                )
+            except Exception:
+                # OCR/OpenCV are descriptive. Their failure must not trigger
+                # another capture or suppress independent M22 UIA context.
+                return self.operator.coordinator.context_builder.build(
+                    scoped.observation,
+                )
+
+        callback = make_m28_change_callback(
+            self.operator.session,
+            event_loop,
+            context_provider=build_same_frame_context,
+            context_publisher=self.operator.coordinator.publish_context,
+        )
         frame_config = LiveFrameConfig(
             max_frames=self.config.max_frames,
             max_duration_seconds=self.config.max_duration_seconds,
