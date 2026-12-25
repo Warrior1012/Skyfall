@@ -33,6 +33,7 @@ class ValueType(str, Enum):
     BOOLEAN = "boolean"
     PATH = "path"
     ARTIFACT = "artifact"
+    ARTIFACT_REF = "artifact_ref"
     JSON = "json"
 
 
