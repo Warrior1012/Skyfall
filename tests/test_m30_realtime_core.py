@@ -278,6 +278,8 @@ def test_cloud_session_requires_budget_guard_and_trusted_frame_authorizer():
             return True
         def record_usage(self, **_kwargs):
             return True
+        def close_session(self, **_kwargs):
+            pass
 
     config = RealtimeSessionConfig(
         target_window_id="123:456",
