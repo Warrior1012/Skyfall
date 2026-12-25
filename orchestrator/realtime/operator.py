@@ -185,7 +185,9 @@ class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
             or not item.observation.is_fresh()
         ]
         for proposal_id in expired:
-            self._reviewed.pop(proposal_id, None)
+            item = self._reviewed.pop(proposal_id, None)
+            if item is not None:
+                item.discard_secret()
 
     def review_tool_call(self, tool_call, observation):
         try:
