@@ -34,6 +34,7 @@ class HybridRuntime:
     loop: BoundedTaskLoop
     input_monitor: UserInputMonitor
     secret_vault: SessionVault | None = None
+    observer: Callable[[], DesktopObservation] | None = None
 
     def start_windows_controls(self, *, timeout: float = 2.0) -> bool:
         """Install listen-only Windows hooks; caller must inspect success before LIVE use."""
@@ -156,7 +157,10 @@ def build_v4_hybrid_runtime(
         max_replans=max_replans,
         max_retries=0,
     )
-    return HybridRuntime(safety_gate, controller, approvals, dispatcher, loop, monitor, secret_vault)
+    return HybridRuntime(
+        safety_gate, controller, approvals, dispatcher, loop, monitor,
+        secret_vault, observer,
+    )
 
 
 __all__ = ["HybridRuntime", "HybridRuntimeError", "build_v4_hybrid_runtime"]

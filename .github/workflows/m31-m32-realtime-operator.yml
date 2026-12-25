@@ -2,14 +2,15 @@ name: M31 M32 realtime operator
 
 on:
   pull_request:
-    branches: [integration/v4-release, agent/m30-realtime-core, agent/m31-m32-realtime-operator]
+    branches: [integration/v4-release, agent/m30-realtime-core, agent/m31-m32-realtime-operator, agent/m33-m34-context-host]
     paths:
       - "orchestrator/realtime/**"
       - "tests/test_m31_m32_realtime_operator.py"
       - "tests/test_m31_context_pipeline.py"
+      - "tests/test_m33_m34_realtime_host_budget.py"
       - ".github/workflows/m31-m32-realtime-operator.yml"
   push:
-    branches: [agent/m31-m32-realtime-operator, agent/m31-context-pipeline]
+    branches: [agent/m31-m32-realtime-operator, agent/m31-context-pipeline, agent/m33-m34-context-host]
 
 permissions:
   contents: read
@@ -46,6 +47,9 @@ jobs:
 
       - name: Run M30 core regression tests
         run: python -m pytest -q tests/test_m30_realtime_core.py
+
+      - name: Run M33 and M34 host and budget tests
+        run: python -m pytest -q tests/test_m33_m34_realtime_host_budget.py
 
       - name: Run full repository Windows regression suite
         run: python -m pytest -q -rs

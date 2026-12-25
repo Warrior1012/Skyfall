@@ -24,6 +24,11 @@ from .operator import (
     RealtimeActionCoordinator, RealtimeOperator,
     make_visible_stop_approval_handler, build_realtime_operator,
 )
+from .budget import (
+    RealtimeBudgetError, RealtimeBudgetMonthSummary,
+    RealtimeBudgetSessionSummary, SQLiteRealtimeBudgetGuard,
+)
+from .windows_host import WindowsRealtimeHostError, WindowsRealtimeHost
 
 __all__ = [
     "ProviderEvent", "ProviderEventKind", "ProviderMode",
@@ -41,4 +46,7 @@ __all__ = [
     "build_realtime_proposal_factory", "RealtimeActionCoordinator",
     "RealtimeOperator", "make_visible_stop_approval_handler",
     "build_realtime_operator",
+    "RealtimeBudgetError", "RealtimeBudgetMonthSummary",
+    "RealtimeBudgetSessionSummary", "SQLiteRealtimeBudgetGuard",
+    "WindowsRealtimeHostError", "WindowsRealtimeHost",
 ]
