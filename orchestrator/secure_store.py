@@ -13,7 +13,7 @@ class SecureStoreError(RuntimeError):
     """A secret could not be stored in an OS-backed credential vault."""
 
 
-_SERVICE = "Skyfall"
+_SERVICE = "Skydive-Lite"
 
 
 def _secure_keyring():
