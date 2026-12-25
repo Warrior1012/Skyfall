@@ -95,26 +95,41 @@ def test_analyze_screen_can_return_som_prompt_payload_and_overlay(monkeypatch):
     assert np.array_equal(frame, np.zeros_like(frame))
 
 
-def test_analyze_screen_grounding_requires_explicit_coordinate_metadata(monkeypatch):
+def test_analyze_screen_refuses_invalid_capture_geometry_before_ocr(monkeypatch):
+    from orchestrator.perception.capture import CaptureContractError
+
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    raw_window = _install_capture(monkeypatch, frame)
+    invalid_capture = _grounding_capture()
+    invalid_capture.pop("window_bounds")
+    monkeypatch.setattr(
+        visual_perception, "_capture_raw",
+        lambda *_a, **_k: (frame.copy(), invalid_capture),
+    )
+    ocr_calls = []
+    monkeypatch.setattr(
+        visual_perception, "recognize_text",
+        lambda *_a, **_k: ocr_calls.append(True) or {"texts": [], "text_count": 0},
+    )
+
+    with pytest.raises(CaptureContractError, match="observation/capture failed"):
+        visual_perception.analyze_screen(_Gate(), include_grounding=True)
+    assert ocr_calls == []
+
+
+def test_analyze_screen_rejects_uia_drift_after_ocr(monkeypatch):
     frame = np.zeros((10, 10, 3), dtype=np.uint8)
     raw_window = _install_capture(monkeypatch, frame)
     monkeypatch.setattr(
-        visual_perception, "recognize_text",
-        lambda *args, **kwargs: {"texts": [], "text_count": 0},
-    )
-    monkeypatch.setattr(
-        visual_perception, "detect_visual_controls",
-        lambda *args, **kwargs: {"candidates": [], "candidate_count": 0},
-    )
-    monkeypatch.setattr(
         visual_perception, "observe_active_window_for_hybrid",
-        lambda *args, **kwargs: {
-            "window": raw_window, "elements": [], "uia_fingerprint": "a" * 64,
+        lambda *_a, **_k: {
+            "window": raw_window,
+            "elements": [],
+            "uia_fingerprint": "b" * 64,
         },
     )
-
-    with pytest.raises(DesktopAutomationError, match="Visual grounding failed closed"):
-        visual_perception.analyze_screen(_Gate(), include_grounding=True)
+    with pytest.raises(DesktopAutomationError, match="control tree changed during visual analysis"):
+        visual_perception.analyze_screen(_Gate())
 
 
 def test_som_overlay_option_requires_grounding():
