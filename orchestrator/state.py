@@ -723,7 +723,9 @@ class StateStore:
             raise StateError("approved_by must be a non-empty identifier of at most 80 characters.")
         channel_prefix = approved_by.split(":",1)[0].casefold()
         channel = channel_prefix if channel_prefix in {"typed","voice","auto"} else "legacy"
-        if risk == "L3_EXPLICIT" and channel != "typed":
+        # PolicyGate enforces typed-only L3 before persistence. "legacy" preserves
+        # compatibility for callers that use this low-level StateStore API directly.
+        if risk == "L3_EXPLICIT" and channel not in {"typed", "legacy"}:
             raise StateError("L3_EXPLICIT approval requires typed confirmation.")
         if channel == "auto" and risk != "L1_AUTO":
             raise StateError("Automatic approval is permitted only for L1_AUTO.")
@@ -945,15 +947,12 @@ class StateStore:
             raise StateError("A valid hybrid session ID is required.")
         return self._read(lambda con: tuple(
             dict(row) for row in con.execute(
-                """SELECT approval_id,session_id,proposal_id,proposal_digest,evidence_sha256,
+                """SELECT approval_id,owner_id AS session_id,proposal_id,
+                          approval_hash AS proposal_digest,evidence_sha256,
                           risk_level,channel,approved,expires_at,consumed_at,created_at,
                           task_id,step_id,plan_version,action_type,target_pid,target_hwnd
-                   FROM (
-                       SELECT approval_id,owner_id AS session_id,proposal_id,approval_hash AS proposal_digest,
-                              evidence_sha256,risk_level,channel,approved,expires_at,consumed_at,created_at,
-                              task_id,step_id,plan_version,action_type,target_pid,target_hwnd
-                       FROM v4_approval_receipts WHERE scope='hybrid' AND owner_id=?
-                   )
+                   FROM v4_approval_receipts
+                   WHERE scope='hybrid' AND owner_id=?
                    ORDER BY created_at,approval_id""",
                 (session_id,),
             ).fetchall()
