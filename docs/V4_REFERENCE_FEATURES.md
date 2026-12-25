@@ -65,10 +65,14 @@ receipts.
 ## Set-of-Mark visual grounding and coordinate mapping
 
 \`CoordinateTransform\` binds a captured crop to its target-window and virtual
-desktop rectangles, including an explicit DPI scale. Negative virtual-desktop
-origins are supported for monitors positioned left of or above the primary
-display. Mappings that leave the crop, target window, or virtual desktop are
-rejected.
+desktop rectangles, including an explicit DPI scale. Before UIA or
+window geometry is read, the Windows host switches the current automation
+thread to Per-Monitor DPI Awareness v2 and verifies the active context. The
+capture then records physical crop/window/virtual-screen rectangles with a
+1.0 physical-pixel scale; if the DPI context cannot be set and verified,
+observation fails closed. Negative virtual-desktop origins are supported for
+monitors positioned left of or above the primary display. Mappings that leave
+the crop, target window, or virtual desktop are rejected.
 
 \`build_som_snapshot\` creates observation-local numbered candidates in
 priority order: privacy-filtered UIA controls, OCR text regions, then OpenCV

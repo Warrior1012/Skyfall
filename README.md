@@ -749,32 +749,75 @@ A running OS action may not be instantly interruptible. Roadmap items are intent
 
 **Current snapshot:** V1/V2 and P0–P3 are integrated on `main`. Real interactive desktop coverage and physical microphone acceptance remain separate checks from hosted CI.
 
-## V4 foundation branch (active development)
+## V4 hybrid runtime branch (active development)
 
-The experimental v4-foundation branch now contains a guided local-first runtime:
-strict Ollama plan proposals, typed policy approvals, sequential execution,
-task-scoped artifacts, startup recovery inspection, V3 creator adapters,
-editable offline PowerPoint output, limited UIA inspect/exact-click/exact-Edit-text actions,
-explicit local file import, opt-in FTS5 notes, bounded public HTTPS source
-capture, fixed-provider DuckDuckGo search discovery, local quote-grounded two-source research synthesis and a local review-only single-file and coordinated two-file code edit proposal workbench.
+The active review branch is v4-hybrid-runtime (draft PR #17). It builds on
+the existing V4 planner, frozen skill registry, PolicyGate, executor, workspace,
+recovery and artifact system. It is not merged into main and is not yet a
+hardware-validated release.
 
-To try it from that branch:
+### Implemented on the review branch
 
-```powershell
-python -m pip install -r requirements-dev.txt
-python skyfall_v4.py
-```
+- Guided local Ollama task plans, typed policy approval, sequential V4 execution,
+  startup recovery inspection, task-scoped artifacts, code proposals, research,
+  file import, creator skills, editable PowerPoint generation and V4 memory.
+- A separate opt-in :hybrid task path. It defaults to DRY_RUN; LIVE requires
+  the Windows input hooks, a visible Stop path, current evidence and per-action
+  approval. The hybrid loop uses exact UIA controls and postcondition checks,
+  and never automatically retries an uncertain dispatched action.
+- Observation-local numbered controls. Duplicate labels are excluded from
+  actionable candidates. UIA candidates have trusted control roles; OCR and
+  OpenCV geometry candidates are visual hints, not click permissions.
+- A bounded 256x160 luma frame gate that can skip repeated OCR/geometry work
+  when explicitly enabled. It keeps only a small grid and still requires fresh
+  UIA observation. It is an optimization, not action evidence.
+- Explicit crop-to-window-to-virtual-desktop coordinate transforms, negative
+  monitor origins and per-thread Per-Monitor DPI Awareness v2 verification.
+- An optional local Ollama VLM fallback. It is disabled unless
+  OLLAMA_VISION_MODEL is configured. The text/UIA proposer runs first; the
+  VLM runs only when it cannot propose a next action, receives one cropped
+  in-memory foreground-window image, and must return a candidate ID bound to
+  the current observation and fingerprint. It cannot return coordinates or
+  dispatch input directly.
+- Metadata-only durable approval receipts. The proposal, evidence and decision
+  stay in memory; receipts store only digests, risk, channel, decision and
+  expiry. A receipt cannot restore an executable action after restart.
+- An ephemeral SessionVault for one-time text-entry values. Proposals and
+  SQLite receipts contain opaque references, never the plaintext value.
+- A restricted loopback MCP JSON-RPC service with bearer authentication,
+  Host/Origin validation, response redaction, request limits and four tools:
+  status, privacy-filtered observation summary, proposal and execution of an
+  already-human-approved proposal.
 
-Ollama must be running locally with the configured model already pulled. There
-is no cloud fallback. Review each proposal, type RUN, and provide typed
-approval for L2/L3 operations. Each research fetch node captures one HTTPS URL. A separate planned synthesis
-node can send two captured sources to local Ollama and produce a quote-grounded
-draft that still requires human review. The code proposal skills take one or two
-explicitly imported files and write candidate/diff artifacts only to the task workspace. After execution, the guided CLI prints registered artifact paths that it verifies are confined to the task workspace. Search discovery uses one fixed DuckDuckGo endpoint; there is no automatic result fetching, multi-query search or crawling. Local memory is disabled by default and stores only notes the user
-explicitly saves.
+### Try the V4 branch
 
-This is **not yet a V4 release** and is not merged into main. Wake-word/hands-free
-V4 voice, richer keyboard/app-launch workflows and full repository-level coding
-automation remain unfinished. Code proposal skills only emit candidate and
-diff artifacts; they do not apply patches or run tests. Physical Windows desktop,
-microphone, Edge, FFmpeg, Blender and SAPI acceptance is still required.
+PowerShell: git checkout v4-hybrid-runtime; python -m pip install -r requirements-dev.txt; python skyfall_v4.py
+
+Ollama must be running locally with the configured text model already pulled.
+There is no cloud fallback. Use the guided CLI and review each plan and approval.
+The ordinary V4 task path remains separate from the opt-in hybrid path.
+
+The local vision fallback is optional and off by default. To enable it,
+install a compatible vision model in local Ollama and set OLLAMA_VISION_MODEL
+to that exact local model tag before starting Skyfall. Vision requests use the
+localhost Ollama endpoint, keep_alive=0, a shared V4 GPU lease and an optional
+bounded nvidia-smi free-VRAM probe. A configured reservation is not proof that
+a model fits the RTX 3050 6 GB. Measure actual peak VRAM, model load/unload time
+and task latency on the target laptop before using VLM mode for consequential
+tasks.
+
+### Release limitations
+
+- Hosted Windows CI does not replace physical acceptance on the target Windows
+  11 laptop. Complete docs/HYBRID_PHYSICAL_ACCEPTANCE.md before enabling LIVE
+  for real tasks.
+- Browser, Electron, games and custom-rendered controls may expose incomplete
+  UIA; OCR/geometry/vision hints must not be treated as semantic controls.
+- VLM model quality, VRAM peak and inference latency have not been measured on
+  the target RTX 3050 6 GB. The vision option should remain disabled until that
+  hardware test passes.
+- MCP is a restricted local HTTP service; no standalone stdio approval bridge
+  or background Host daemon is claimed.
+- The runtime is an opt-in development feature, not a universal agent that can
+  safely automate every application. Real app compatibility and UIA support
+  must be established by physical testing.
