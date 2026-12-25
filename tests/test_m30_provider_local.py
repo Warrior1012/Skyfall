@@ -576,3 +576,84 @@ def test_m31_tool_result_rejects_invalid_or_extra_fields(result):
             await provider.send_tool_result(result)
         await provider.close()
     run(scenario())
+
+
+def test_frame_payload_copy_survives_stop_until_background_http_reader_finishes():
+    async def scenario():
+        class DelayedCopyLLM:
+            def __init__(self):
+                self.config = SimpleNamespace(ollama_vision_model="vision-test", request_timeout_seconds=2)
+                self.started = threading.Event()
+                self.release = threading.Event()
+                self.finished = threading.Event()
+                self.received_image = None
+            def ollama_generate_vision(self, prompt, image_bytes, **kwargs):
+                self.started.set()
+                self.release.wait(2)
+                self.received_image = bytes(image_bytes)
+                self.finished.set()
+                return "late result"
+
+        llm = DelayedCopyLLM()
+        provider = make_provider(llm)
+        await provider.connect(config())
+        packet = FakeFramePacket()
+        await provider.send_frame(packet)
+        packet.wipe()
+        assert await asyncio.to_thread(llm.started.wait, 1)
+        await asyncio.wait_for(provider.close(), 2)
+        llm.release.set()
+        assert await asyncio.to_thread(llm.finished.wait, 2)
+        assert llm.received_image is not None
+        assert llm.received_image.startswith(b"\\xff\\xd8\\xff")
+        assert not any(packet.payload)
+    run(scenario())
+
+
+def test_vad_input_copy_is_not_zeroed_while_native_vad_thread_is_running():
+    async def scenario():
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+        observed = []
+
+        class BlockingVAD:
+            def feed(self, block):
+                entered.set()
+                release.wait(2)
+                observed.append(block.copy())
+                finished.set()
+                return None
+            def reset(self):
+                pass
+
+        provider = make_provider(audio_segmenter_factory=BlockingVAD)
+        await provider.connect(config())
+        await provider.send_audio(FakeAudioPacket())
+        assert await asyncio.to_thread(entered.wait, 1)
+        await asyncio.wait_for(provider.close(), 2)
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 2)
+        assert observed and np.any(observed[0])
+    run(scenario())
+
+
+def test_whisper_input_copy_is_not_zeroed_while_native_transcription_runs():
+    async def scenario():
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+        observed = []
+
+        def blocking_transcriber(samples):
+            entered.set()
+            release.wait(2)
+            observed.append(samples.copy())
+            finished.set()
+            return SimpleNamespace(text="completed after stop")
+
+        provider = make_provider(transcriber=blocking_transcriber)
+        await provider.connect(config())
+        await provider.send_audio(FakeAudioPacket())
+        assert await asyncio.to_thread(entered.wait, 1)
+        await asyncio.wait_for(provider.close(), 2)
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 2)
+        assert observed and np.any(observed[0])
+    run(scenario())
