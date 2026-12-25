@@ -251,6 +251,8 @@ def test_installer_acceptance_script_covers_upgrade_and_user_data_preservation()
     root = Path(__file__).resolve().parents[1]
     source = (root / "installer" / "acceptance_smoke.ps1").read_text(encoding="utf-8")
     assert "clean per-user installation" in source
+    assert "failed upgrade restores the previous application" in source
+    assert "Failure injection did not stop the upgrade" in source
     assert "in-place application upgrade preserves user data" in source
     assert "default uninstall removes app but preserves user data" in source
     assert "Refusing destructive installer acceptance test" in source
