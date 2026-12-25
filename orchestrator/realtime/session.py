@@ -8,6 +8,7 @@ from typing import Callable
 
 from ..action_contract import DesktopObservation, TaskState
 from ..perception.capture import ScopedDesktopObservation
+from ..secret_vault import contains_credential_material
 from .contracts import (
     ProviderEvent, ProviderEventKind, ProviderMode, RealtimeAudioPacket,
     RealtimeBudgetGuard, RealtimeFramePacket, RealtimeProvider,
@@ -172,6 +173,7 @@ class RealtimeSession:
             or getattr(frame, "shape", None) is None
             or len(frame.shape) != 3 or frame.shape[2] != 3
             or getattr(getattr(frame, "dtype", None), "name", None) != "uint8"
+            or not bool(getattr(getattr(frame, "flags", None), "c_contiguous", False))
         ):
             raise RealtimeSessionError("Scoped frame must be a uint8 BGR image.")
         height, width = int(frame.shape[0]), int(frame.shape[1])
@@ -189,7 +191,7 @@ class RealtimeSession:
             raise RealtimeSessionError("Scoped frame expired before it could be queued.")
         payload = None
         try:
-            payload = bytearray(frame.tobytes(order="C"))
+            payload = bytearray(memoryview(frame).cast("B"))
             packet = RealtimeFramePacket(
                 payload=payload, width=width, height=height,
                 observation_id=observation.observation_id,
@@ -222,7 +224,7 @@ class RealtimeSession:
                 raise RealtimeSessionError("Audio packet size is outside the configured limit.")
             now = time.monotonic()
             packet = RealtimeAudioPacket(
-                payload=bytearray(view.tobytes()), sample_rate=sample_rate,
+                payload=bytearray(view), sample_rate=sample_rate,
                 channels=channels, captured_monotonic=now,
                 expires_monotonic=now + 5.0,
             )
@@ -259,6 +261,7 @@ class RealtimeSession:
             if not was_failed:
                 was_failed = True
                 self._failure_code = "provider_close_failed"
+        self._latest_observation = None
         state_value = getattr(getattr(self.task_controller, "state", None), "value", None)
         terminal = {
             TaskState.CANCELLED.value, TaskState.COMPLETED.value,
@@ -321,6 +324,9 @@ class RealtimeSession:
             if not isinstance(event, ProviderEvent):
                 raise RealtimeSessionError("Provider emitted an untyped event.")
             try:
+                if event.kind in {ProviderEventKind.TEXT_DELTA, ProviderEventKind.TRANSCRIPT}:
+                    if contains_credential_material(event.text):
+                        raise RealtimeSessionError("Credential-like provider text was blocked by the M21 tripwire.")
                 if event.kind == ProviderEventKind.TOOL_CALL:
                     if self.policy_bridge is None or self._latest_observation is None:
                         raise RealtimeSessionError("Tool call lacks the configured V4 policy bridge or fresh observation.")
