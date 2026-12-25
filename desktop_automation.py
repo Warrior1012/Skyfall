@@ -401,7 +401,9 @@ def _element_record(control):
         visible = False
     return {
         # A provider must never be able to serialize a password Edit's label.
-        "name": "" if sensitive else (getattr(info, "name", "") or "").strip(),
+        # Preserve a non-identifying marker so typed observation contracts can
+        # retain the protected region without carrying its provider-supplied label.
+        "name": "[protected]" if sensitive else (getattr(info, "name", "") or "").strip(),
         "control_type": control_type,
         "automation_id": "" if sensitive else (getattr(info, "automation_id", "") or "").strip(),
         "enabled": enabled,
@@ -989,7 +991,7 @@ def _resolve_window_target(query: str):
             matches = [item for item in windows if wanted.casefold() in item[2].casefold()]
     if not matches:
         raise DesktopAutomationError(
-            f"No visible application window matched '{wanted}'. Try 'list windows' to see available targets."
+            "No visible application window matched the requested target. Try 'list windows' to see available targets."
         )
     if len(matches) > 1:
         choices = "; ".join(
@@ -997,7 +999,7 @@ def _resolve_window_target(query: str):
             for item in matches[:8]
         )
         raise DesktopAutomationError(
-            f"Application target '{wanted[:80]}' is ambiguous. Matches: {choices}. "
+            f"Application target is ambiguous. Matches: {choices}. "
             "Use hwnd:<number> from list windows to select one exact window."
         )
     return matches[0][1], matches[0][2], matches[0][3], matches[0][4], matches[0][0]

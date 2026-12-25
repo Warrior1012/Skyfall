@@ -251,7 +251,27 @@ def test_observation_backends_do_not_return_password_edit_labels(monkeypatch):
         assert "PASSWORD-VALUE-SECRET" not in rendered
         assert "passwordInput" not in rendered
         assert result["elements"][0]["sensitive"] is True
-        assert result["elements"][0]["name"] == ""
+        assert result["elements"][0]["name"] == "[protected]"
+
+
+def test_typed_capture_retains_only_a_redacted_password_region(monkeypatch):
+    raw = _identity_raw()
+    raw["elements"].append({
+        "name": "[protected]",
+        "control_type": "Edit",
+        "automation_id": "",
+        "visible": True,
+        "enabled": True,
+        "sensitive": True,
+        "bounds": None,
+    })
+    observation = _make_observation(raw, ttl_seconds=5.0)
+
+    protected = observation.elements[-1]
+    assert protected.label == "[protected]"
+    assert protected.sensitive is True
+    assert protected.automation_id == ""
+    assert "PASSWORD-VALUE-SECRET" not in repr(observation)
 
 
 def test_unknown_edit_sensitivity_blocks_observation_instead_of_dropping_the_field(monkeypatch):
