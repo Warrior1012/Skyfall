@@ -425,6 +425,46 @@ def test_direct_sensitive_skill_input_is_replaced_before_skill_boundary(tmp_path
     assert "plan-001" not in executor._plan_vaults
 
 
+def test_credential_like_value_on_plain_skill_param_is_rejected_before_skill_call(tmp_path):
+    from orchestrator.contracts import ParamSpec, ValueType
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    registry = SkillRegistry([
+        SkillSpec(
+            "plain_sink", 1, "Accept ordinary text only.",
+            params=(ParamSpec("payload", ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = (
+        '{"version":1,"objective":"Use token ' + credential + '",'
+        '"nodes":[{"id":"sink","skill":"plain_sink","params":{"payload":"' + credential + '"}}]}'
+    )
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    calls = []
+    runtime.register(
+        "plain_sink", 1,
+        execute=lambda _ctx, _params: calls.append("called") or {},
+    )
+    runtime.freeze()
+    result = Executor(registry, store, policy, runtime).run(
+        validated, plan_id="plan-001", workspace=workspace,
+    )
+
+    assert result.status == "blocked"
+    assert result.error_code == "E_EXEC_POLICY"
+    assert calls == []
+    with sqlite3.connect(store.path) as con:
+        objective = con.execute(
+            "SELECT objective FROM v4_plans WHERE plan_id='plan-001'"
+        ).fetchone()[0]
+        params_json = con.execute(
+            "SELECT params_json FROM v4_plan_nodes WHERE plan_id='plan-001'"
+        ).fetchone()[0]
+    assert objective == "[redacted]"
+    assert credential not in params_json
+    assert "[redacted]" in params_json
+
+
 def test_sensitive_inputs_are_staged_before_policy_callbacks_and_reused_on_resume(tmp_path, monkeypatch):
     import orchestrator.policy as policy_module
     from orchestrator.secret_vault import SecretParamRef

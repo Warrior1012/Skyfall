@@ -11,7 +11,7 @@ from orchestrator.approval_review import (
     build_evidence_proposal,
 )
 from orchestrator.contracts import (
-    RiskLevel, SideEffect, SkillSpec,
+    ParamSpec, RiskLevel, SideEffect, SkillSpec, ValueType,
 )
 from orchestrator.planning import validate_plan_json
 from orchestrator.policy import PolicyGate, PolicyError
@@ -30,6 +30,45 @@ def _policy_gate(*, store=None, blocklist=None):
     ])
     registry.freeze()
     return PolicyGate(registry, store, blocklist_provider=blocklist)
+
+
+def test_state_history_redacts_credential_like_objective_and_unclassified_params(tmp_path):
+    registry = SkillRegistry([
+        SkillSpec(
+            "plain_text", 1, "Accept ordinary text.",
+            params=(ParamSpec("text", ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    registry.freeze()
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    validated = validate_plan_json(
+        json.dumps({
+            "version": 1,
+            "objective": f"Use token {credential} in a task",
+            "nodes": [{
+                "id": "text",
+                "skill": "plain_text",
+                "params": {"text": {"nested": f"api_key=supersecretvalue12345"}},
+            }],
+        }),
+        registry,
+    )
+    store = StateStore(tmp_path / "credential-history.db")
+    store.create_plan(validated, plan_id="credential-history", registry=registry)
+
+    with sqlite3.connect(store.path) as con:
+        objective = con.execute(
+            "SELECT objective FROM v4_plans WHERE plan_id='credential-history'"
+        ).fetchone()[0]
+        params_json = con.execute(
+            "SELECT params_json FROM v4_plan_nodes WHERE plan_id='credential-history'"
+        ).fetchone()[0]
+
+    assert objective == "[redacted]"
+    assert credential not in params_json
+    assert "supersecretvalue12345" not in params_json
+    assert "[redacted]" in params_json
 
 
 def test_policygate_owns_the_hybrid_desktop_risk_floor():

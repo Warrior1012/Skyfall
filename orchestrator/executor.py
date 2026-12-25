@@ -21,7 +21,7 @@ from .skills.base import (
 from .state import StateError, StateStore
 from .workspace import Workspace, WorkspaceError
 from .gpu import GpuError, GpuLeaseManager
-from .secret_vault import SecretParamRef, SessionVault
+from .secret_vault import SecretParamRef, SessionVault, contains_credential_material
 from .cross_app import ArtifactReference, CrossAppError, TaskScope, UnknownDesktopOutcome, validate_cross_app_plan
 
 
@@ -461,6 +461,16 @@ class Executor:
                 # marking the node running; a missing adapter must not strand a task.
                 binding = self.runtime.get(node.skill_name)
                 resolved = self._resolve_params(node, outputs_by_node, workspace, nodes_by_id)
+                undeclared_credential = any(
+                    not param.sensitive
+                    and param.name in resolved
+                    and contains_credential_material(resolved[param.name])
+                    for param in spec.params
+                )
+                if undeclared_credential:
+                    raise ExecutionError(
+                        "Credential-like input was supplied to a parameter not declared sensitive."
+                    )
                 # Sensitive plaintext must not reach risk callbacks, blocklist
                 # context construction, approval hashing, or policy diagnostics.
                 resolved, secret_inputs = self._stage_sensitive_params(

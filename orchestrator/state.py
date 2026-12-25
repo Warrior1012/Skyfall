@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from .contracts import ParamRef, RiskLevel, SideEffect
 from .registry import SkillRegistry
-from .secret_vault import SecretParamRef
+from .secret_vault import SecretParamRef, contains_credential_material
 
 V4_SCHEMA_VERSION = 3
 _PLAN_STATUSES = frozenset({
@@ -365,9 +365,12 @@ class StateStore:
             for node in nodes
             for param in registry.get(node.skill_name).params
         )
+        has_credential_like_content = contains_credential_material(plan.objective) or any(
+            contains_credential_material(node.params) for node in nodes
+        )
         objective = (
             plan.objective
-            if persist_history and not has_sensitive_params
+            if persist_history and not has_sensitive_params and not has_credential_like_content
             else "[redacted]"
         )
 
@@ -385,7 +388,13 @@ class StateStore:
                 if persist_history:
                     safe_params = dict(node.params)
                     for param_spec in spec.params:
-                        if param_spec.sensitive and param_spec.name in safe_params:
+                        if (
+                            param_spec.name in safe_params
+                            and (
+                                param_spec.sensitive
+                                or contains_credential_material(safe_params[param_spec.name])
+                            )
+                        ):
                             safe_params[param_spec.name] = "[redacted]"
                     params_json = _json_dump(safe_params)
                 else:
