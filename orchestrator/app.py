@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
-from config import DB_PATH, DATA_DIR, load_config
+from config import DB_PATH, DATA_DIR, load_config, validate_app_config
 from db import Database
 from llm_provider import LLMProvider
 from safety import SafetyGate
@@ -158,7 +158,7 @@ def build_v4_session(
     LLMProvider.ollama_generate and its localhost-only endpoint validation.
     A single shared GpuLeaseManager owns all local planner/vision GPU leases.
     """
-    config = config or load_config()
+    config = validate_app_config(config or load_config())
     db = database or Database(
         database_path or DB_PATH, retention_days=config.retention_days,
     )
