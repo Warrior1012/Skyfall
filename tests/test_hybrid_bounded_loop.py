@@ -1,3 +1,5 @@
+import pytest
+
 from orchestrator.action_contract import ExecutionMode
 from orchestrator.contracts import RiskLevel
 from orchestrator.approval_review import ApprovalReviewManager, build_evidence_proposal
@@ -5,6 +7,17 @@ from orchestrator.bounded_loop import BoundedTaskLoop
 from orchestrator.runtime_control import HybridActionDispatcher, TaskController, UserInputMonitor
 from safety import SafetyGate
 from tests.hybrid_helpers import observation
+
+
+@pytest.fixture(autouse=True)
+def _stub_native_hooks_for_simulated_backend(monkeypatch):
+    """These tests use Python callbacks, not the real Win32 SendInput backend.
+
+    The interactive hook installation is tested separately and is still a hard
+    LIVE prerequisite in production. Mark the synthetic monitor ready here so
+    the tests exercise approval, evidence, dispatch, verification and cleanup.
+    """
+    monkeypatch.setattr(UserInputMonitor, "hooks_active", property(lambda self: True))
 
 
 def test_dry_run_stops_after_one_simulation_without_dispatch():
