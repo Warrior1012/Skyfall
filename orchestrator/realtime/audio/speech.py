@@ -8,6 +8,7 @@ so the worker can process an interruption request immediately afterwards.
 from __future__ import annotations
 
 import asyncio
+import os
 import queue
 import threading
 
@@ -91,23 +92,34 @@ class LocalSpeechOutput:
             )
 
     def _worker(self) -> None:
+        pythoncom = None
+        com_initialized = False
         try:
-            self._speaker = (
-                self._injected_speaker
-                if self._injected_speaker is not None
-                else self._speaker_factory()
-            )
-            if not callable(getattr(self._speaker, "speak", None)) or not callable(
-                getattr(self._speaker, "stop", None)
-            ):
-                raise TypeError("Speaker must expose speak() and stop().")
-        except Exception as exc:
-            self._startup_error = type(exc).__name__
-            self._ready.set()
-            return
+            try:
+                # SAPI is COM-based. Initialize an STA on this worker thread
+                # before constructing Speaker/SpVoice; the M28 main-thread
+                # initialization does not carry over to newly created threads.
+                if os.name == "nt":
+                    import pythoncom as com_module
+                    pythoncom = com_module
+                    pythoncom.CoInitialize()
+                    com_initialized = True
 
-        self._ready.set()
-        try:
+                self._speaker = (
+                    self._injected_speaker
+                    if self._injected_speaker is not None
+                    else self._speaker_factory()
+                )
+                if not callable(getattr(self._speaker, "speak", None)) or not callable(
+                    getattr(self._speaker, "stop", None)
+                ):
+                    raise TypeError("Speaker must expose speak() and stop().")
+            except Exception as exc:
+                self._startup_error = type(exc).__name__
+                return
+            finally:
+                self._ready.set()
+
             while True:
                 item = self._queue.get()
                 if item is _STOP:
@@ -133,9 +145,16 @@ class LocalSpeechOutput:
                         self._last_error = type(exc).__name__
         finally:
             try:
-                self._speaker.stop()
+                if self._speaker is not None:
+                    self._speaker.stop()
             except Exception:
                 pass
+            finally:
+                if com_initialized and pythoncom is not None:
+                    try:
+                        pythoncom.CoUninitialize()
+                    except Exception:
+                        pass
 
     def speak(self, text: str, *, interrupt: bool = False) -> bool:
         """Queue one short, locally spoken response without blocking the caller."""
