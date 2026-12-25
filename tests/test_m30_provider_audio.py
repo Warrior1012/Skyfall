@@ -148,7 +148,7 @@ def test_m28_local_sapi_speech_adapter_reuses_speaker_and_supports_stop():
 
     speaker = FakeSpeaker()
     output = LocalSpeechOutput(speaker=speaker)
-    assert output.speak("A short privacy-screened summary", interrupt=True)
+    assert output.speak("A short privacy-screened summary")
     assert speaker.calls == [("A short privacy-screened summary", False, True)]
     output.stop()
     assert speaker.stops == 1
