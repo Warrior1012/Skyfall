@@ -5,6 +5,7 @@ import asyncio
 import inspect
 import time
 from typing import Callable
+from uuid import uuid4
 
 from ..action_contract import DesktopObservation, TaskState
 from ..perception.capture import ScopedDesktopObservation
@@ -57,13 +58,20 @@ class RealtimeSession:
         if policy_bridge is not None and not isinstance(policy_bridge, RealtimePolicyBridge):
             raise RealtimeSessionError("policy_bridge must be the V4 realtime policy bridge.")
         if config.provider_mode == ProviderMode.CLOUD:
-            if budget_guard is None or not callable(getattr(budget_guard, "reserve_session", None)) or not callable(getattr(budget_guard, "record_usage", None)):
-                raise RealtimeSessionError("Cloud mode requires a persistent monthly budget guard.")
+            if (
+                budget_guard is None
+                or not callable(getattr(budget_guard, "reserve_session", None))
+                or not callable(getattr(budget_guard, "record_usage", None))
+                or not callable(getattr(budget_guard, "close_session", None))
+            ):
+                raise RealtimeSessionError("Cloud mode requires a persistent monthly budget guard with reservation settlement.")
             if not callable(cloud_frame_authorizer):
                 raise RealtimeSessionError("Cloud mode requires a trusted non-sensitive-frame authorizer.")
         elif cloud_frame_authorizer is not None:
             raise RealtimeSessionError("Cloud frame authorization is not used in PRIVATE/local mode.")
         self.config = config
+        self.session_id = uuid4().hex
+        self._budget_reserved = False
         self.provider = provider
         self.task_controller = task_controller
         self.policy_bridge = policy_bridge
@@ -124,6 +132,7 @@ class RealtimeSession:
                 raise RealtimeSessionError("Explicit cloud-streaming consent is required.")
             try:
                 reserved = self.budget_guard.reserve_session(
+                    session_id=self.session_id,
                     provider_id=self.config.provider_id,
                     monthly_cap_usd=self.config.monthly_budget_usd,
                     session_cap_usd=self.config.max_session_cost_usd,
@@ -133,6 +142,7 @@ class RealtimeSession:
             if reserved is not True:
                 self._state = RealtimeSessionState.FAILED
                 raise RealtimeSessionError("Monthly cloud budget reservation failed; cloud session remains blocked.")
+            self._budget_reserved = True
         elif cloud_consent is not None:
             self._state = RealtimeSessionState.FAILED
             raise RealtimeSessionError("Cloud consent is not accepted in PRIVATE/local mode.")
@@ -303,6 +313,17 @@ class RealtimeSession:
             except Exception:
                 was_failed = True
                 self._failure_code = "provider_close_failed"
+            if self._budget_reserved:
+                try:
+                    self.budget_guard.close_session(
+                        session_id=self.session_id,
+                        provider_id=self.config.provider_id,
+                    )
+                except Exception:
+                    was_failed = True
+                    self._failure_code = "budget_settlement_failed"
+                finally:
+                    self._budget_reserved = False
 
             self._latest_observation = None
             self._provider_text_tail = ""
@@ -390,7 +411,9 @@ class RealtimeSession:
                         raise RealtimeSessionError("Unexpected provider usage event in a local session.")
                     try:
                         within_budget = self.budget_guard.record_usage(
-                            provider_id=self.config.provider_id, cost_usd=event.cost_usd,
+                            session_id=self.session_id,
+                            provider_id=self.config.provider_id,
+                            cost_usd=event.cost_usd,
                         )
                     except Exception:
                         within_budget = False
