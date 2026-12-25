@@ -6,7 +6,10 @@ Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21�
 
 ## Current project status
 
-- [PROJECT_STATUS.md](PROJECT_STATUS.md) — authoritative implementation status for M21–M29. It distinguishes implemented foundations from incomplete integration.
+- [PROJECT_STATUS.md](PROJECT_STATUS.md) — authoritative M21–M29 integrated implementation tracker, including hosted CI evidence and separate physical acceptance gates.
+- [CLAUDE_INDEPENDENT_REVIEW.md](CLAUDE_INDEPENDENT_REVIEW.md) — adversarial Claude review charter, scope, safety constraints and report format.
+- [M21_SECRET_FLOW_AUDIT.md](M21_SECRET_FLOW_AUDIT.md) — M21 sensitive-data source-to-sink audit.
+- [M22_CAPTURE_PRIVACY_AUDIT.md](M22_CAPTURE_PRIVACY_AUDIT.md) — M22 capture privacy, browser restrictions, process identity and DPI audit.
 - [M25_POSTCONDITIONS.md](M25_POSTCONDITIONS.md) — typed LIVE action postconditions, exact-target UIA evidence, complete-tree requirements, fail-closed verification and recovery.
 - [M27_CENTRAL_HOST_MCP.md](M27_CENTRAL_HOST_MCP.md) — persistent Windows Central Host, secure Named Pipe IPC and official MCP SDK v2 Gateway.
 - [hybrid_integration.md](hybrid_integration.md) — current hybrid runtime architecture, module responsibilities, authority boundaries and limitations.
@@ -44,7 +47,7 @@ These are separate from implementation status. A feature being marked implemente
 ## Documentation rules
 
 1. `README.md` describes the current branch accurately and links here for details.
-2. `PROJECT_STATUS.md` is the single status checklist; avoid maintaining conflicting milestone checklists in multiple documents.
+2. `PROJECT_STATUS.md` is the single status checklist; `CLAUDE_INDEPENDENT_REVIEW.md` is a review procedure, not a second status tracker.
 3. Historical audit documents retain their original evidence and dates. Do not rewrite old CI results as current results.
 4. Clearly distinguish implemented, partial, unverified, and not-started capabilities.
 5. Do not claim universal app support, secure memory zeroization, hardware VRAM ceilings, or physical Windows acceptance without direct evidence.
