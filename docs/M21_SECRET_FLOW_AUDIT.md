@@ -71,7 +71,7 @@ The tripwire now runs at the following boundaries:
 
 - Sensitive direct input is now staged before risk callbacks, blocklist context construction and approval hashing. A pause/resume regression asserts the same unexpired opaque reference is reused and the plaintext reaches only the registered local skill consumer.
 - Legacy DAG/hybrid approval migration is exercised with populated legacy tables. The test reopens the database and verifies both new unified receipts and old historical source rows remain present.
-- Runtime output detection, direct StateStore persistence rejection, MCP response rejection, historical output reclassification/redaction and standalone-token log redaction are covered by focused adversarial regressions.
+- Runtime output detection, direct StateStore persistence rejection, MCP response rejection, historical output reclassification/redaction, standalone-token log redaction, cancellation-after-secret-read cleanup, failed-skill cleanup and V4 session/MCP host shutdown cleanup are covered by focused adversarial regressions.
 - Existing tests continue to cover sensitive output taint inheritance, rejection of unauthorized cross-skill flow, legacy sensitive-output redaction, single-use approval receipts, vault expiry/discard/clear buffer overwrites, same-process resume and cancellation behavior.
 
 ## Memory-zeroization limitation
