@@ -515,7 +515,9 @@ class HybridActionDispatcher:
                                 "physical_input_monitor_not_ready", error_code="E_INPUT_MONITOR_NOT_READY")
         try:
             if self.policy_gate is not None:
-                policy_decision = self.policy_gate.assess_hybrid_action(proposal)
+                policy_decision = self.policy_gate.assess_hybrid_action(
+                    proposal, context_text=self.controller.objective,
+                )
                 if policy_decision.blocked:
                     return ActionResult(
                         proposal.proposal_id, self.mode, "rejected", False, False,
