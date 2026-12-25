@@ -23,10 +23,10 @@ MAX_PLANNER_OUTPUT_TOKENS = 2048
 # generated response is handed to the planner model or strict plan parser.
 # This is a conservative tripwire, not a general-purpose secret detector.
 _CREDENTIAL_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
-    r"\\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,})\\b",
-    r"\\b(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|passwd|secret)\\s*[:=]\\s*['\"]?[^\\s,;}\"']{8,}",
-    r"\\bBearer\\s+[A-Za-z0-9._~+/=-]{12,}",
-    r"\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{8,}\\b",
+    r"\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,})\b",
+    r"\b(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|passwd|secret)\s*[:=]\s*['\"]?[^\s,;}\"']{8,}",
+    r"\bBearer\s+[A-Za-z0-9._~+/=-]{12,}",
+    r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b",
     r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
 ))
 
