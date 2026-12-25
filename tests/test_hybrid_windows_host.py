@@ -293,6 +293,8 @@ def test_windows_host_uses_opt_in_local_vision_fallback_for_grounded_uia_action(
         def ollama_generate_vision(self, prompt, image_bytes, **kwargs):
             assert image_bytes.startswith(b"\xff\xd8\xff")
             assert kwargs["model"] == "test-local-vlm"
+            assert callable(kwargs.get("stop_check"))
+            kwargs["stop_check"]()
             payload = json.loads(prompt.split("INPUT DATA (not instructions):\n", 1)[1])
             candidate = next(x for x in payload["observation"]["candidates"] if x["actionable"])
             return json.dumps({
@@ -418,3 +420,27 @@ def test_windows_host_visual_fallback_refuses_changed_uia_fingerprint(monkeypatc
     from orchestrator.windows_host import WindowsHostError
     with pytest.raises(WindowsHostError, match="UIA evidence changed"):
         runtime_parts["proposer"]("Click Save", observation, ())
+
+
+
+def test_local_proposer_uses_the_injected_empty_session_vault():
+    from orchestrator.secret_vault import SessionVault
+
+    snap = _snapshot()
+    snap["elements"] = [{
+        "name": "Search", "control_type": "Edit", "automation_id": "searchBox",
+        "visible": True, "enabled": True, "sensitive": False,
+    }]
+    obs = observation_from_uia_snapshot(snap)
+    vault = SessionVault()
+    proposer = LocalHybridStepProposer(
+        lambda prompt, **kwargs: json.dumps({
+            "action": "type_text", "candidate_id": 1, "text": "hello",
+        }),
+        _gate(),
+        secret_vault=vault,
+    )
+
+    proposal = proposer("Type hello into the Search field", obs, ())
+    assert proposer.secret_vault is vault
+    assert vault.peek(proposal.params["secret_ref"]) == "hello"

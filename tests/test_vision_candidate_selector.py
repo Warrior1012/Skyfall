@@ -171,3 +171,29 @@ def test_selector_rejects_bad_image_and_requires_explicit_model_name():
             lambda *args,**kwargs:"{}",
             model_name="",gpu_manager=GpuLeaseManager(),
         )
+
+
+
+def test_selector_propagates_task_cancellation_during_local_generation():
+    from orchestrator.runtime_control import RuntimeControlError, TaskController
+
+    snapshot = _snapshot()
+    controller = TaskController("Click Save")
+
+    def generate(prompt, image, **kwargs):
+        controller.cancel("stop_during_vision")
+        kwargs["stop_check"]()
+        raise AssertionError("cancelled generation must not continue")
+
+    selector = LocalVisionCandidateSelector(
+        generate,
+        model_name="vision-model",
+        gpu_manager=GpuLeaseManager(),
+        stop_check=controller.check,
+    )
+    with pytest.raises(RuntimeControlError, match="cancellation requested"):
+        selector.select(
+            "Click Save",
+            np.zeros((100, 100, 3), dtype=np.uint8),
+            snapshot,
+        )

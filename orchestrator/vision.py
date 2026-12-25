@@ -196,8 +196,15 @@ class LocalVisionCandidateSelector:
                 )
                 self._check()
         except GpuError as exc:
+            # Preserve task cancellation rather than translating Stop into a
+            # generic vision failure. The controller check is the authority.
+            self._check()
             raise VisionSelectionError(f"Local vision GPU lease failed ({type(exc).__name__}).") from None
         except Exception as exc:
+            # Stop can be raised by the provider while reading a streamed or
+            # buffered local response. Re-check to preserve the cancellation
+            # state machine and prevent the host from treating Stop as a retry.
+            self._check()
             raise VisionSelectionError(f"Local vision generation failed ({type(exc).__name__}).") from None
         finally:
             image_bytes = b""

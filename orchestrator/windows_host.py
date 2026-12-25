@@ -109,7 +109,7 @@ class LocalHybridStepProposer:
         self.generate = generate
         self.safety_gate = safety_gate
         self.stop_check = stop_check
-        self.secret_vault = secret_vault or SessionVault()
+        self.secret_vault = secret_vault if secret_vault is not None else SessionVault()
 
     def __call__(self, objective: str, observation: DesktopObservation, prior_results):
         # Candidate IDs are scoped to this exact observation. Ambiguous labels
@@ -389,6 +389,7 @@ def build_windows_hybrid_runtime(
                 model_name=vision_model,
                 gpu_manager=vision_gpu_manager,
                 reserved_vram_mb=int(getattr(session.config, "ollama_vision_reserved_vram_mb", 4096)),
+                stop_check=controller.check,
             )
         except Exception as exc:
             raise WindowsHostError(
