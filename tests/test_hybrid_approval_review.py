@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import pytest
-from orchestrator.action_contract import RiskLevel
+from orchestrator.action_contract import DesktopObservation, RiskLevel
 from orchestrator.approval_review import *
 from tests.hybrid_helpers import observation
 
@@ -56,3 +56,23 @@ def test_zero_leak_verifier_never_returns_compared_strings():
     assert not bad.verified and bad.reason_code == "text_mismatch"
     assert "PrivatePassword" not in repr(bad) and "WrongSecret" not in repr(bad)
     assert zero_leak_verify_text("abc","abc").verified
+
+
+
+def test_proposal_preserves_host_uia_fingerprint_in_evidence():
+    original = observation()
+    host_hash = "a" * 64
+    obs = DesktopObservation(
+        observation_id=original.observation_id,
+        source=original.source,
+        window=original.window,
+        elements=original.elements,
+        observed_monotonic=original.observed_monotonic,
+        ttl_seconds=original.ttl_seconds,
+        host_fingerprint=host_hash,
+    )
+    proposal = build_evidence_proposal(
+        obs, action_type="click_control", target_label="Save",
+        intended_result="Click Save", postcondition="Saved",
+    )
+    assert proposal.evidence.host_fingerprint == host_hash

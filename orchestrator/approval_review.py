@@ -95,6 +95,7 @@ def build_evidence_proposal(
         target_bounds=target.bounds if target else observation.window.bounds,
         captured_at_utc=now,
         expires_at_utc=now + timedelta(seconds=ttl_seconds),
+        host_fingerprint=observation.host_fingerprint,
     )
     risk = risk_level if risk_level is not None else classify_proposal_risk(action_type, target_label, safety_gate=safety_gate)
     try:
