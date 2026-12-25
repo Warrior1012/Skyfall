@@ -60,23 +60,24 @@ try {
     $LauncherPath = Join-Path $InstallRoot "Skyfall.ps1"
     $PreviousLauncherContent = Get-Content -LiteralPath $LauncherPath -Raw
     $PreviousMcpLauncherContent = Get-Content -LiteralPath (Join-Path $InstallRoot "Skyfall-MCP.ps1") -Raw
-    "# M29 rollback sentinel" | Set-Content -LiteralPath $LauncherPath -Encoding UTF8
     Remove-Item -LiteralPath $StartMenu -Recurse -Force
     New-Item -ItemType File -Path $StartMenu -Force | Out-Null
     $ExpectedUpgradeFailure = $false
+    $FailureOutput = ""
     try {
-        & $InstallScript
+        $FailureOutput = (& $InstallScript 2>&1 | Out-String)
     } catch {
+        $FailureOutput += $_ | Out-String
         $ExpectedUpgradeFailure = $true
         Write-Host "Observed expected upgrade failure after application swap."
     }
     if (-not $ExpectedUpgradeFailure) {
         throw "Failure injection did not stop the upgrade at the intended post-swap point."
     }
-    $LauncherAfterFailure = Get-Content -LiteralPath $LauncherPath -Raw
-    if ($LauncherAfterFailure -match "rollback sentinel") {
-        throw "Failure injection happened before the installer reached its app-swap/launcher phase."
+    if ($FailureOutput -notmatch "M29_INSTALL_STAGE_APP_AND_LAUNCHERS_UPDATED") {
+        throw "Failure injection did not occur after the app swap and launcher update stage."
     }
+    $LauncherAfterFailure = Get-Content -LiteralPath $LauncherPath -Raw
     if ($LauncherAfterFailure.Trim() -ne $PreviousLauncherContent.Trim()) {
         throw "Failed upgrade did not restore the previous CLI launcher."
     }
