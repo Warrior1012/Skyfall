@@ -561,7 +561,10 @@ def build_som_snapshot(
                 raise GroundingError(
                     "Protected UIA region cannot be mapped through the captured coordinate transform."
                 )
-            protected_regions.append(protected_mapped[1])
+            # Compare intersections in the original desktop-coordinate space
+            # shared by UIA/OCR/OpenCV inputs. The mapped result is validation
+            # evidence only; round-trip DPI rounding must not shrink the mask.
+            protected_regions.append(protected_rect)
         if (
             item.get("visible") is not True
             or item.get("enabled") is not True
