@@ -13,7 +13,7 @@ import pytest
 
 from orchestrator.realtime.providers.local_ollama import (
     LocalOllamaProvider, ProviderBackpressureError,
-    ProviderClosedError, ProviderConfigurationError,
+    ProviderClosedError, ProviderConfigurationError, ProviderProtocolError,
 )
 
 
@@ -564,16 +564,6 @@ def test_m31_tool_result_is_bounded_and_included_as_untrusted_next_frame_context
     run(scenario())
 
 
-@pytest.mark.parametrize("result", [
-    {"call_id": "x", "proposal_id": "p", "status": "execute", "verified": True,
-     "error_code": None, "duration_ms": 0},
-    {"call_id": "x", "proposal_id": "p", "status": "verified", "verified": 1,
-     "error_code": None, "duration_ms": 0},
-    {"call_id": "x", "proposal_id": "p", "status": "verified", "verified": True,
-     "error_code": None, "duration_ms": -1},
-    {"call_id": "x", "proposal_id": "p", "status": "verified", "verified": True,
-     "error_code": None, "duration_ms": 0, "shell": "whoami"},
-])
 def test_m31_same_frame_ui_context_is_added_to_local_ollama_prompt_and_wiped():
     async def scenario():
         llm = FakeLLM("local UI context understood")
@@ -659,6 +649,16 @@ def test_m31_provider_rejects_context_from_another_frame_before_queueing():
     run(scenario())
 
 
+@pytest.mark.parametrize("result", [
+    {"call_id": "x", "proposal_id": "p", "status": "execute", "verified": True,
+     "error_code": None, "duration_ms": 0},
+    {"call_id": "x", "proposal_id": "p", "status": "verified", "verified": 1,
+     "error_code": None, "duration_ms": 0},
+    {"call_id": "x", "proposal_id": "p", "status": "verified", "verified": True,
+     "error_code": None, "duration_ms": -1},
+    {"call_id": "x", "proposal_id": "p", "status": "verified", "verified": True,
+     "error_code": None, "duration_ms": 0, "shell": "whoami"},
+])
 def test_m31_tool_result_rejects_invalid_or_extra_fields(result):
     async def scenario():
         provider = make_provider()
