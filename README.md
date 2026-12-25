@@ -278,6 +278,8 @@ Start with [docs/README.md](docs/README.md) for the full documentation map.
 | [GPU resources](docs/V4_GPU_RESOURCES.md) | GPU lease, reservations and optional vision resource policy |
 | [MCP Host](docs/V4_MCP_HOST.md) | Historical V4 in-process MCP host notes |
 | [M28 voice/live](docs/M28_VOICE_LIVE_INTERACTION.md) | Local voice session, explicit mic consent, approval limits and bounded live observation |
+| [M29 packaging](docs/M29_PACKAGING.md) | Windows install, upgrade, rollback, uninstall and operational safeguards |
+| [Supported apps](docs/SUPPORTED_APPS.md) | Compatibility matrix and automation limitations |
 | [M27 Central Host + MCP](docs/M27_CENTRAL_HOST_MCP.md) | Persistent Host, secure Named Pipe IPC and official MCP SDK v2 Gateway |
 | [V4 physical acceptance](docs/V4_PHYSICAL_ACCEPTANCE.md) | Existing V4 Windows acceptance procedure |
 | [Hybrid physical acceptance](docs/HYBRID_PHYSICAL_ACCEPTANCE.md) | Hybrid input, approval, privacy and MCP acceptance procedure |
