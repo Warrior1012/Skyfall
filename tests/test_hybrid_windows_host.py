@@ -899,6 +899,7 @@ def test_checkable_selection_evidence_requires_a_complete_post_action_tree(monke
     import orchestrator.windows_host as windows_host
     from types import SimpleNamespace
     from orchestrator.action_contract import ExecutionMode, ObservedElement
+    from tests.hybrid_helpers import observation
     from orchestrator.postconditions import (
         ActionBinding, PostActionObservation, PostconditionStatus, evaluate_postcondition,
     )
