@@ -1,7 +1,7 @@
 import pytest
 from orchestrator.action_contract import TaskState
 from orchestrator.runtime_control import *
-from tests.hybrid_helpers import observation, make_policy_gate
+from tests.hybrid_helpers import observation, make_policy_gate, typed_postcondition_hooks
 
 
 def test_takeover_and_double_escape_cancels():
@@ -62,9 +62,9 @@ def test_live_dispatch_refuses_to_run_without_ready_windows_hooks(monkeypatch):
     policy = make_policy_gate(gate)
     dispatcher = HybridActionDispatcher(
         mode=ExecutionMode.LIVE, controller=ctrl, backend=lambda *args: {"ok": True},
-        verifier=lambda proposal, output: (True, "postcondition_ok"),
         approval_manager=ApprovalReviewManager(safety_gate=gate, policy_gate=policy), input_monitor=monitor, safety_gate=gate, policy_gate=policy,
         release_key=lambda key: None, release_mouse=lambda button, point: None,
+        **typed_postcondition_hooks(),
     )
     result = dispatcher.dispatch(proposal, current_observation=obs)
     assert result.error_code == "E_INPUT_MONITOR_NOT_READY"
@@ -139,13 +139,13 @@ def test_live_dispatch_consumes_l1_auto_decision_once(monkeypatch):
         mode=ExecutionMode.LIVE,
         controller=ctrl,
         backend=lambda *args: {"ok": True},
-        verifier=lambda _proposal, _output: (True, "verified"),
         approval_manager=approvals,
         input_monitor=UserInputMonitor(ctrl),
         safety_gate=gate,
         policy_gate=policy,
         release_key=lambda _key: None,
         release_mouse=lambda _button, _point: None,
+        **typed_postcondition_hooks(),
     )
     result = dispatcher.dispatch(
         proposal, approval=decision, current_observation=obs,
@@ -153,3 +153,14 @@ def test_live_dispatch_consumes_l1_auto_decision_once(monkeypatch):
     assert result.error_code == "E_POLICY_DENIED" or result.status == "executed"
     with pytest.raises(ApprovalReviewError, match="already been consumed"):
         approvals.consume_decision(proposal.proposal_id)
+
+
+def test_live_dispatch_requires_typed_postcondition_contract():
+    from orchestrator.action_contract import ExecutionMode
+
+    with pytest.raises(RuntimeControlError, match="typed postcondition"):
+        HybridActionDispatcher(
+            mode=ExecutionMode.LIVE,
+            controller=TaskController("Test typed verification"),
+            backend=lambda *args: None,
+        )
