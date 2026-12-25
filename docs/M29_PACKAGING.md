@@ -4,7 +4,7 @@ Status: M29 software implementation and hosted Windows installer acceptance are 
 
 ## Runtime and first run
 
-Skyfall V4 targets Windows 11 and Python 3.11. The guided runtime is local-first and defaults to PRIVATE privacy mode. The first-run check is run by the V4 CLI and by the installer before activation. The MCP stdio process is only a thin Gateway client and does not create a second V4 session. It checks the Python version, platform, writable per-user data directory, minimum free disk space and existing SQLite integrity. It can query only the loopback Ollama /api/tags endpoint; it never contacts a cloud endpoint.
+Skyfall V4 targets Windows 11 and Python 3.11. The guided runtime is local-first and defaults to PRIVATE privacy mode. The first-run check is run by the V4 CLI, the persistent M27 Central Host and the installer before activation. The MCP stdio process is only a thin Gateway client and does not create a second V4 session. It checks the Python version, platform, writable per-user data directory, minimum free disk space and existing SQLite integrity. It can query only the loopback Ollama /api/tags endpoint; it never contacts a cloud endpoint.
 
 A missing Ollama service or model is a warning rather than a data-loss or installer failure. Start Ollama locally and install the configured model. The default model is qwen2.5:3b; the usual setup command is ollama pull qwen2.5:3b. The installer does not silently download models or install Ollama.
 
