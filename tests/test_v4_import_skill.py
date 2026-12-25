@@ -142,8 +142,11 @@ def test_cancelled_import_does_not_copy(tmp_path):
     source.write_bytes(b"video")
     _, runtime = _runtime()
     context = _context(tmp_path, cancelled=True)
+    secret_params = bind_sensitive_values(
+        context, "workspace_import_file", source_path=str(source),
+    )
     with pytest.raises(Exception):
-        runtime.get("workspace_import_file").execute(context, {"source_path": str(source)})
+        runtime.get("workspace_import_file").execute(context, secret_params)
     assert context.workspace.list_artifacts() == ()
 
 
