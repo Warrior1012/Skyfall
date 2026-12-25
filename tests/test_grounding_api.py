@@ -45,14 +45,20 @@ def _snapshot(**kwargs):
 
 
 def test_candidate_order_and_label_normalization_are_deterministic():
-    first = _snapshot(uia_elements=[
-        _uia("  Ｓａｖｅ   now ", x=100, automation_id="b"),
-        _uia("Open", x=10, automation_id="a"),
-    ])
-    second = _snapshot(uia_elements=[
-        _uia("Open", x=10, automation_id="a"),
-        _uia("  Ｓａｖｅ   now ", x=100, automation_id="b"),
-    ])
+    first = _snapshot(
+        uia_elements=[
+            _uia("  Ｓａｖｅ   now ", x=100, automation_id="b"),
+            _uia("Open", x=10, automation_id="a"),
+        ],
+        now=lambda: 123.0,
+    )
+    second = _snapshot(
+        uia_elements=[
+            _uia("Open", x=10, automation_id="a"),
+            _uia("  Ｓａｖｅ   now ", x=100, automation_id="b"),
+        ],
+        now=lambda: 123.0,
+    )
 
     assert [item.label for item in first.candidates] == ["Open", "Save now"]
     assert [item.candidate_id for item in first.candidates] == [1, 2]
@@ -253,6 +259,10 @@ def test_snapshot_rejects_duplicate_ids_and_fingerprint_tampering():
     )
     with pytest.raises(GroundingError, match="do not match"):
         tampered.validate()
+
+    extended_ttl = replace(snapshot, ttl_seconds=snapshot.ttl_seconds + 1)
+    with pytest.raises(GroundingError, match="fingerprint"):
+        extended_ttl.validate()
 
 
 def test_snapshot_rejects_invalid_candidate_records_and_missing_transform():
