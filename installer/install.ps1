@@ -88,7 +88,7 @@ exit $LASTEXITCODE
 '@
         Set-Content -LiteralPath (Join-Path $InstallRoot "Skyfall.ps1") -Value $Launcher -Encoding UTF8
         Set-Content -LiteralPath (Join-Path $InstallRoot "Skyfall-MCP.ps1") -Value $McpLauncher -Encoding UTF8
-        Write-Host "M29_INSTALL_STAGE_APP_AND_LAUNCHERS_UPDATED"
+        Write-Output "M29_INSTALL_STAGE_APP_AND_LAUNCHERS_UPDATED"
         New-Item -ItemType Directory -Force -Path $StartMenu | Out-Null
         $Shell = New-Object -ComObject WScript.Shell
         $Shortcut = $Shell.CreateShortcut((Join-Path $StartMenu "Skyfall.lnk"))
