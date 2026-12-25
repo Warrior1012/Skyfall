@@ -69,7 +69,7 @@ def _make_som_snapshot(observation_id: str = "obs-1"):
     )
     return build_som_snapshot(
         observation_id=observation_id,
-        scope="win-1",
+        scope="123:456",
         transform=transform,
         uia_elements=[
             {
