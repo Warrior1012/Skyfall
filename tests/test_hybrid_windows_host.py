@@ -444,3 +444,110 @@ def test_local_proposer_uses_the_injected_empty_session_vault():
     proposal = proposer("Type hello into the Search field", obs, ())
     assert proposer.secret_vault is vault
     assert vault.peek(proposal.params["secret_ref"]) == "hello"
+
+
+
+def test_visible_stop_control_hosts_typed_approval_on_its_ui_thread(monkeypatch):
+    import sys
+    import threading
+    import time
+    from types import SimpleNamespace
+    import orchestrator.windows_host as windows_host
+    from orchestrator.runtime_control import TaskController
+
+    class FakeRoot:
+        def __init__(self):
+            self.destroyed = False
+            self.callback = None
+            self.button = None
+            self.approval_dialog = None
+        def title(self, value): pass
+        def attributes(self, *args): pass
+        def resizable(self, *args): pass
+        def winfo_screenwidth(self): return 1200
+        def geometry(self, value): pass
+        def protocol(self, name, callback): self.close_callback = callback
+        def after(self, milliseconds, callback): self.callback = callback
+        def update_idletasks(self): pass
+        def mainloop(self):
+            while not self.destroyed:
+                callback, self.callback = self.callback, None
+                if callback:
+                    callback()
+                time.sleep(0.005)
+        def destroy(self): self.destroyed = True
+
+    fake_root = FakeRoot()
+
+    class FakeDialog:
+        def __init__(self, root):
+            self.root = root
+            self.destroyed = False
+            root.approval_dialog = self
+        def title(self, value): pass
+        def attributes(self, *args): pass
+        def resizable(self, *args): pass
+        def protocol(self, name, callback): self.close_callback = callback
+        def destroy(self): self.destroyed = True
+
+    class FakeLabel:
+        def __init__(self, parent, **kwargs): self.parent = parent
+        def pack(self, **kwargs): pass
+
+    class FakeEntry:
+        def __init__(self, parent, **kwargs):
+            self.parent = parent
+            self.parent.entry = self
+        def pack(self, **kwargs): pass
+        def focus_set(self): pass
+        def get(self): return "YES"
+
+    class FakeButton:
+        def __init__(self, parent, **kwargs):
+            self.command = kwargs.get("command")
+            self.parent = parent
+            if isinstance(parent, FakeRoot):
+                parent.button = self
+            else:
+                if not hasattr(parent, "buttons"):
+                    parent.buttons = []
+                parent.buttons.append(self)
+        def pack(self, **kwargs): pass
+        def invoke(self): self.command()
+
+    fake_tk = SimpleNamespace(
+        Tk=lambda: fake_root,
+        Toplevel=FakeDialog,
+        Label=FakeLabel,
+        Entry=FakeEntry,
+        Button=FakeButton,
+    )
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
+
+    controller = TaskController("Click Save")
+    stop = windows_host.VisibleStopControl(controller)
+    assert stop.start(timeout=1.0)
+    proposal = SimpleNamespace(
+        action_type="click_control",
+        target_label="Save",
+        intended_result="Click the Save button",
+        risk_level=SimpleNamespace(name="L2_CONFIRM"),
+    )
+    result = []
+    worker = threading.Thread(
+        target=lambda: result.append(
+            stop.request_approval(proposal, confirmation_word="YES", timeout=2.0)
+        ),
+    )
+    worker.start()
+    deadline = time.monotonic() + 1.0
+    while fake_root.approval_dialog is None and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert fake_root.approval_dialog is not None
+    assert fake_root.approval_dialog.buttons
+    fake_root.approval_dialog.buttons[0].invoke()
+    worker.join(timeout=1.0)
+    assert not worker.is_alive()
+    assert result == ["YES"]
+    stop.stop()

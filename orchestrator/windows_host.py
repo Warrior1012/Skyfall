@@ -12,6 +12,7 @@ import hashlib
 import json
 import sys
 import threading
+import queue
 import time
 import unicodedata
 from typing import Callable
@@ -272,6 +273,8 @@ class VisibleStopControl:
         self._thread: threading.Thread | None = None
         self._root = None
         self._error: str | None = None
+        self._approval_queue = queue.Queue()
+        self._active_approval = None
 
     def start(self, *, timeout: float = 3.0) -> bool:
         if sys.platform != "win32":
@@ -296,12 +299,116 @@ class VisibleStopControl:
             self.controller.cancel("visible_stop_button")
         except Exception:
             pass
+        self._cancel_pending_approvals()
         root = self._root
         if root is not None:
             try:
                 root.destroy()
             except Exception:
                 pass
+
+    def _finish_approval(self, request, answer):
+        request["answer"] = answer
+        request["done"].set()
+        window = request.get("window")
+        if window is not None:
+            try:
+                window.destroy()
+            except Exception:
+                pass
+        if self._active_approval is request:
+            self._active_approval = None
+
+    def _cancel_pending_approvals(self):
+        active = self._active_approval
+        if active is not None:
+            self._finish_approval(active, None)
+        while True:
+            try:
+                request = self._approval_queue.get_nowait()
+            except queue.Empty:
+                break
+            self._finish_approval(request, None)
+
+    def request_approval(
+        self, proposal, *, confirmation_word: str,
+        preview_text: str | None = None, timeout: float = 120.0,
+    ) -> str | None:
+        """Show a typed approval dialog on the already visible Stop window's Tk thread.
+
+        The call blocks the MCP request thread, not the GUI thread. Closing Stop
+        cancels the dialog and the task. Approval is returned as raw user input;
+        the caller must compare it with the exact risk-specific confirmation.
+        """
+        if confirmation_word not in {"YES", "APPROVE"}:
+            raise WindowsHostError("Approval confirmation word is not in the host allowlist.")
+        if not isinstance(timeout, (int, float)) or timeout <= 0 or timeout > 300:
+            raise WindowsHostError("Approval dialog timeout must be between 0 and 300 seconds.")
+        if self._thread is None or not self._thread.is_alive() or self._shutdown.is_set():
+            raise WindowsHostError("Visible Stop window is not running.")
+        self.controller.check()
+        request = {
+            "proposal": proposal,
+            "confirmation_word": confirmation_word,
+            "preview_text": preview_text,
+            "answer": None,
+            "done": threading.Event(),
+            "cancelled": False,
+            "window": None,
+        }
+        self._approval_queue.put(request)
+        if not request["done"].wait(float(timeout)):
+            request["cancelled"] = True
+            return None
+        self.controller.check()
+        return request["answer"]
+
+    def _show_next_approval(self, root, tk):
+        if self._active_approval is not None:
+            return
+        try:
+            request = self._approval_queue.get_nowait()
+        except queue.Empty:
+            return
+        try:
+            proposal = request["proposal"]
+            risk = getattr(getattr(proposal, "risk_level", None), "name", "UNKNOWN")
+            details = (
+                "Skyfall requests permission for one desktop action.\n\n"
+                f"Action: {proposal.action_type}\n"
+                f"Target: {proposal.target_label}\n"
+                f"Intent: {proposal.intended_result}\n"
+                f"Risk: {risk}\n\n"
+                f"Type {request['confirmation_word']} exactly to approve. "
+                "Any other input denies this action."
+            )
+            if request["preview_text"] is not None:
+                details += "\n\nExact text to enter:\n" + str(request["preview_text"])
+            dialog = tk.Toplevel(root)
+            request["window"] = dialog
+            self._active_approval = request
+            dialog.title("Skyfall Action Approval")
+            dialog.attributes("-topmost", True)
+            dialog.resizable(False, False)
+            tk.Label(dialog, text=details, justify="left", wraplength=520).pack(
+                fill="both", expand=True, padx=12, pady=10,
+            )
+            entry = tk.Entry(dialog, width=48)
+            entry.pack(fill="x", padx=12, pady=(0, 8))
+            entry.focus_set()
+
+            def submit():
+                self._finish_approval(request, entry.get())
+
+            tk.Button(dialog, text="Submit decision", command=submit).pack(
+                side="left", padx=12, pady=(0, 10),
+            )
+            tk.Button(dialog, text="Cancel", command=lambda: self._finish_approval(request, None)).pack(
+                side="right", padx=12, pady=(0, 10),
+            )
+            dialog.protocol("WM_DELETE_WINDOW", lambda: self._finish_approval(request, None))
+        except Exception:
+            self._finish_approval(request, None)
 
     def _run(self):
         try:
@@ -324,8 +431,18 @@ class VisibleStopControl:
 
             def poll_shutdown():
                 if self._shutdown.is_set():
+                    self._cancel_pending_approvals()
                     root.destroy()
                     return
+                try:
+                    self.controller.check()
+                except Exception:
+                    self._cancel_pending_approvals()
+                    root.destroy()
+                    return
+                if self._active_approval is not None and self._active_approval.get("cancelled"):
+                    self._finish_approval(self._active_approval, None)
+                self._show_next_approval(root, tk)
                 root.after(75, poll_shutdown)
 
             root.after(75, poll_shutdown)
