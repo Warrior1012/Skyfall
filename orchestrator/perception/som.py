@@ -76,7 +76,6 @@ class GroundingMatch:
     desktop_bounds: tuple[int, int, int, int]
     observation_id: str
     fingerprint: str
-    actionable: bool
 
 
 @dataclass(frozen=True, repr=False)
@@ -712,7 +711,6 @@ def locate_target(
         desktop_bounds=candidate.desktop_bounds,
         observation_id=snapshot.observation_id,
         fingerprint=snapshot.fingerprint,
-        actionable=candidate.actionable,
     )
 
 
