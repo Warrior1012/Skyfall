@@ -711,6 +711,61 @@ def test_executor_redacts_legacy_output_that_becomes_sensitive_by_input_taint(tm
     executor.clear_plan_secrets("plan-001")
 
 
+def test_resume_redacts_legacy_sensitive_artifact_metadata_without_deleting_file(tmp_path):
+    import hashlib
+
+    registry = SkillRegistry([
+        SkillSpec(
+            "import_private", 1, "Import a private local artifact.",
+            outputs=(OutputSpec("artifact", ValueType.ARTIFACT, sensitive=True),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"import","skill":"import_private","params":{}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+
+    artifact_bytes = b"customer private artifact bytes"
+    artifact = workspace.write_bytes("private/legacy-customer-data.txt", artifact_bytes)
+    store.transition_node("plan-001", "import", "running")
+    store.transition_node(
+        "plan-001", "import", "completed",
+        output={"artifact": artifact.relative_path},
+    )
+    store.add_artifact(
+        "plan-001",
+        relative_path=artifact.relative_path,
+        sha256=artifact.sha256,
+        size_bytes=artifact.size_bytes,
+        node_id="import",
+    )
+    before = store.list_artifacts("plan-001")[0]
+    runtime.register("import_private", 1, execute=lambda _ctx, _params: {})
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+
+    executor._hydrate_completed_nodes(
+        validated, store.list_nodes("plan-001"), {}, workspace,
+        plan_id="plan-001",
+    )
+
+    after_rows = store.list_artifacts("plan-001")
+    assert len(after_rows) == 1
+    after = after_rows[0]
+    assert after["artifact_id"] == before["artifact_id"]
+    assert after["created_at"] == before["created_at"]
+    assert after["relative_path"] == "[redacted-sensitive-artifact-metadata]"
+    assert after["sha256"] == hashlib.sha256(
+        b"skyfall:redacted-sensitive-artifact-metadata:v1"
+    ).hexdigest()
+    assert after["size_bytes"] == 0
+    assert workspace.read_bytes("private/legacy-customer-data.txt") == artifact_bytes
+    assert store.list_nodes("plan-001")[0]["output_json"] == "{}"
+    assert any(
+        event["event_code"] == "SENSITIVE_ARTIFACT_METADATA_REDACTED"
+        for event in store.list_events("plan-001")
+    )
+
+
 def test_recovery_reclassifies_and_redacts_legacy_credential_like_output(tmp_path):
     from orchestrator.policy import TaintLabel
 

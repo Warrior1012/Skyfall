@@ -1024,6 +1024,60 @@ class StateStore:
             return removed
         return self._write(redact)
 
+    def redact_node_artifact_metadata(self, plan_id: str, node_id: str) -> tuple[str, ...]:
+        """Replace legacy sensitive artifact metadata with a durable redaction marker.
+
+        The artifact row identity and creation time are preserved, and the
+        workspace file is never deleted. Only path/hash/size metadata that a
+        newer sensitivity contract now classifies as private is overwritten.
+        """
+        if not isinstance(plan_id, str) or not plan_id or not isinstance(node_id, str) or not node_id:
+            raise StateError("A valid plan and node ID are required.")
+        redacted_path = "[redacted-sensitive-artifact-metadata]"
+        redacted_hash = hashlib.sha256(
+            b"skyfall:redacted-sensitive-artifact-metadata:v1"
+        ).hexdigest()
+        now = utc_now()
+
+        def redact(con):
+            node = con.execute(
+                "SELECT state FROM v4_plan_nodes WHERE plan_id=? AND node_id=?",
+                (plan_id, node_id),
+            ).fetchone()
+            if node is None:
+                raise StateError("Unknown artifact-producing node.")
+            rows = con.execute(
+                "SELECT artifact_id,relative_path,sha256,size_bytes FROM v4_artifacts "
+                "WHERE plan_id=? AND node_id=?",
+                (plan_id, node_id),
+            ).fetchall()
+            changed = tuple(
+                row["artifact_id"] for row in rows
+                if row["relative_path"] != redacted_path
+                or row["sha256"] != redacted_hash
+                or row["size_bytes"] != 0
+            )
+            if not changed:
+                return ()
+            for artifact_id in changed:
+                con.execute(
+                    "UPDATE v4_artifacts SET relative_path=?,sha256=?,size_bytes=0 "
+                    "WHERE artifact_id=? AND plan_id=? AND node_id=?",
+                    (redacted_path, redacted_hash, artifact_id, plan_id, node_id),
+                )
+            con.execute(
+                """INSERT INTO v4_state_events
+                   (plan_id,node_id,from_state,to_state,event_code,created_at)
+                   VALUES (?,?,?,?,?,?)""",
+                (
+                    plan_id, node_id, node["state"], node["state"],
+                    "SENSITIVE_ARTIFACT_METADATA_REDACTED", now,
+                ),
+            )
+            return changed
+
+        return self._write(redact)
+
     def add_artifact(
         self, plan_id: str, *, relative_path: str, sha256: str, size_bytes: int,
         node_id: str | None = None,

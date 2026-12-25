@@ -311,6 +311,17 @@ class Executor:
                 output.name for output in spec.outputs
                 if output.sensitive or TaintLabel.SENSITIVE in output_taints[output.name]
             }
+            # Older releases catalogued artifact path/hash/size independently
+            # from node output_json. When a current contract reclassifies an
+            # artifact as sensitive, redact that legacy metadata too while
+            # preserving the artifact row and the user's local workspace file.
+            sensitive_artifact_names = {
+                output.name for output in spec.outputs
+                if output.name in sensitive_names
+                and output.value_type in {ValueType.ARTIFACT, ValueType.ARTIFACT_REF}
+            }
+            if sensitive_artifact_names:
+                self.state_store.redact_node_artifact_metadata(plan_id, node.node_id)
 
             if node.node_id in outputs_by_node:
                 outputs = outputs_by_node[node.node_id]
