@@ -245,7 +245,7 @@ def test_tool_call_arguments_are_bounded_json_and_not_in_repr():
 def test_policy_bridge_rejects_unknown_and_replayed_tool_calls():
     controller = FakeController()
     class Manager:
-        policy_gate = object()
+        policy_gate = SimpleNamespace(assess_hybrid_action=lambda *_args, **_kwargs: None)
         def register_proposal(self, proposal):
             raise AssertionError("unknown tool must be rejected before registration")
         def request_review(self, proposal_id):
@@ -386,7 +386,7 @@ def test_policy_bridge_registers_review_only_proposal_and_rejects_replay():
     )
 
     class Manager:
-        policy_gate = object()
+        policy_gate = SimpleNamespace(assess_hybrid_action=lambda *_args, **_kwargs: None)
         def __init__(self):
             self.registered = []
         def register_proposal(self, value):
@@ -612,3 +612,27 @@ async def test_cancelled_startup_still_closes_provider_and_session():
     await session._closed_event.wait()
     assert provider.closed is True
     assert session.state == RealtimeSessionState.FAILED
+
+
+def test_tool_call_arguments_reject_nested_mutable_objects():
+    nested = {"payload": {"command": "unsafe"}}
+    with pytest.raises(ValueError, match="flat scalar"):
+        RealtimeToolCall("call-nested", "skyfall_click_control", nested)
+
+
+def test_provider_audio_response_requires_typed_pcm_format():
+    event = ProviderEvent(
+        ProviderEventKind.AUDIO_RESPONSE,
+        audio_chunk=bytearray(320),
+        audio_sample_rate=24000,
+        audio_channels=1,
+    )
+    assert event.audio_sample_rate == 24000
+    assert event.audio_channels == 1
+    with pytest.raises(ValueError, match="frame-aligned"):
+        ProviderEvent(
+            ProviderEventKind.AUDIO_RESPONSE,
+            audio_chunk=bytearray(3),
+            audio_sample_rate=24000,
+            audio_channels=1,
+        )
