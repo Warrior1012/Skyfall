@@ -219,9 +219,9 @@ def test_windows_authenticode_extracts_thumbprint_only_after_winverifytrust(monk
 
     class FakeWinTrust:
         def __init__(self):
-            def verify(_hwnd, _action, data_ptr):
-                if data_ptr.contents.dwStateAction == 1:
-                    data_ptr.contents.hWVTStateData = 0x5678
+            def verify(_hwnd, _action, _data_ptr):
+                # Model the WinVerifyTrust result only; ctypes marshaling is
+                # exercised by the production Windows integration separately.
                 return 0
             self.WinVerifyTrust = FakeFunction(verify)
             self.WTHelperProvDataFromStateData = FakeFunction(lambda _state: 0x1000)
