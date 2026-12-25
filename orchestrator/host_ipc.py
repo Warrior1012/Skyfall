@@ -29,10 +29,11 @@ ALLOWED_IPC_OPERATIONS = frozenset({
     "skyfall_propose",
     "skyfall_execute_authorized",
     "skyfall_stop",
+    "host_shutdown",
 })
 
 # Stop is routed on a high-priority control path independent of ordinary work.
-HIGH_PRIORITY_OPERATIONS = frozenset({"skyfall_stop"})
+HIGH_PRIORITY_OPERATIONS = frozenset({"skyfall_stop", "host_shutdown"})
 
 
 class HostIPCError(RuntimeError):
@@ -243,18 +244,31 @@ class LocalIPCClient:
             payload=dict(payload or {}),
         )
         raw_req = encode_frame(req.to_dict())
-        raw_resp = self._dispatch_frame(raw_req)
+        started = time.monotonic()
+        try:
+            raw_resp = self._dispatch_frame(raw_req)
+        except Exception as exc:
+            if time.monotonic() - started >= self.timeout_seconds:
+                raise HostIPCError("E_IPC_TIMEOUT", "Local IPC handler exceeded its time limit.") from None
+            raise HostIPCError("E_IPC_DISCONNECTED", f"Local IPC dispatch failed ({type(exc).__name__}).") from None
+        if time.monotonic() - started > self.timeout_seconds:
+            raise HostIPCError("E_IPC_TIMEOUT", "Local IPC handler exceeded its time limit.")
         data = decode_frame(raw_resp)
         if data.get("request_id") != rid:
             raise HostIPCError("E_IPC_CORRELATION", "IPC response request_id mismatch.")
         if data.get("protocol_version") != IPC_PROTOCOL_VERSION:
             raise HostIPCError("E_IPC_VERSION", "Unsupported IPC response version.")
+        if data.get("message_type") != "response" or data.get("status") not in {"ok", "error"}:
+            raise HostIPCError("E_IPC_SCHEMA", "IPC response has an invalid message type or status.")
+        payload_result = data.get("payload")
+        if not isinstance(payload_result, dict):
+            raise HostIPCError("E_IPC_SCHEMA", "IPC response payload must be an object.")
         return IPCResponse(
             protocol_version=IPC_PROTOCOL_VERSION,
-            message_type=str(data.get("message_type", "response")),
+            message_type="response",
             request_id=rid,
-            status=str(data.get("status", "error")),
-            payload=dict(data.get("payload") or {}),
+            status=data["status"],
+            payload=dict(payload_result),
             error_code=data.get("error_code"),
             error_message=data.get("error_message"),
         )

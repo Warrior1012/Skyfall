@@ -46,19 +46,25 @@ class SkyfallCentralHost:
 
     def __init__(
         self,
-        session,
+        session=None,
         *,
+        session_factory: Callable | None = None,
         lock_path: str | None = None,
         desktop_host_factory: Callable | None = None,
         stop_handler: Callable[[str], None] | None = None,
     ):
-        if session is None or not hasattr(session, "database") or not hasattr(session, "config"):
+        if session is not None and (not hasattr(session, "database") or not hasattr(session, "config")):
             raise CentralHostError("A configured V4Session is required.")
+        if session is None and not callable(session_factory):
+            raise CentralHostError("Provide an existing V4Session or a session_factory.")
+        if session is not None and session_factory is not None:
+            raise CentralHostError("Provide either session or session_factory, not both.")
         self.session = session
+        self._session_factory = session_factory
         self._lock_path = lock_path
-        self._instance_lock: SingleInstanceLock | None = (
-            SingleInstanceLock(lock_path) if lock_path else None
-        )
+        # Always own one per-user lock. On Windows this is a SID-derived
+        # named mutex; non-Windows development retains a file-lock fallback.
+        self._instance_lock = SingleInstanceLock(lock_path)
         self._lock_acquired = False
         self._desktop_host_factory = desktop_host_factory or SkyfallMCPDesktopHost
         self._stop_handler = stop_handler
@@ -69,6 +75,7 @@ class SkyfallCentralHost:
         self._state: HostLifecycleState = HostLifecycleState.STOPPED
         self._last_error: str | None = None
         self._stop_requested = threading.Event()
+        self._shutdown_requested = threading.Event()
         self._stop_reason: str | None = None
         self._replay_guard = ReplayGuard()
 
@@ -96,12 +103,17 @@ class SkyfallCentralHost:
             self._state = HostLifecycleState.STARTING
             self._last_error = None
             self._stop_requested.clear()
+            self._shutdown_requested.clear()
             self._stop_reason = None
 
         try:
             if self._instance_lock is not None:
                 self._instance_lock.acquire()
                 self._lock_acquired = True
+            if self.session is None:
+                self.session = self._session_factory()
+            if self.session is None or not hasattr(self.session, "database") or not hasattr(self.session, "config"):
+                raise CentralHostError("Session factory did not return a configured V4Session.")
             host = self._desktop_host_factory(self.session)
             with self._state_lock:
                 self._desktop_host = host
@@ -113,6 +125,12 @@ class SkyfallCentralHost:
             raise
         except Exception as exc:
             self._release_instance_lock()
+            failed_session = self.session
+            if failed_session is not None and hasattr(failed_session, "close"):
+                try:
+                    failed_session.close()
+                except Exception:
+                    pass
             with self._state_lock:
                 self._state = HostLifecycleState.FAILED
                 self._last_error = type(exc).__name__
@@ -134,13 +152,23 @@ class SkyfallCentralHost:
             self._stop_reason = clean_reason
             host = self._desktop_host
         if self._stop_handler is not None:
-            try:
-                self._stop_handler(clean_reason)
-            except Exception:
-                pass
+            def notify_stop_handler():
+                try:
+                    self._stop_handler(clean_reason)
+                except Exception:
+                    pass
+            threading.Thread(
+                target=notify_stop_handler,
+                name="SkyfallCentralHostStopSignal",
+                daemon=True,
+            ).start()
         if host is not None:
             try:
-                host.close()
+                stop_task = getattr(host, "request_stop", None)
+                if callable(stop_task):
+                    stop_task(clean_reason)
+                else:
+                    host.close()
             except Exception:
                 pass
         return {
@@ -148,6 +176,26 @@ class SkyfallCentralHost:
             "reason": clean_reason,
             "host_state": self.state.value,
         }
+
+    @property
+    def shutdown_requested(self) -> bool:
+        return self._shutdown_requested.is_set()
+
+    def request_shutdown(self, reason: str = "host_shutdown_request") -> dict[str, Any]:
+        """High-priority process shutdown command, separate from task Stop."""
+        result = self.request_stop(reason)
+        self._shutdown_requested.set()
+        return {
+            "shutdown_requested": True,
+            "stop": result,
+            "host_state": self.state.value,
+        }
+
+    def wait_for_shutdown(self, *, poll_seconds: float = 0.25) -> None:
+        """Block the persistent Host main thread until a shutdown request arrives."""
+        if isinstance(poll_seconds, bool) or not isinstance(poll_seconds, (int, float)) or poll_seconds <= 0:
+            raise CentralHostError("poll_seconds must be positive.")
+        self._shutdown_requested.wait(float(poll_seconds))
 
     def health(self) -> dict[str, Any]:
         """Return non-sensitive host health metadata."""
@@ -175,8 +223,11 @@ class SkyfallCentralHost:
             self._desktop_host = None
         try:
             if host is not None:
-                host.close()
-            if hasattr(self.session, "close"):
+                try:
+                    host.close()
+                except Exception:
+                    pass
+            if self.session is not None and hasattr(self.session, "close"):
                 self.session.close()
         finally:
             self._release_instance_lock()
@@ -209,9 +260,13 @@ class SkyfallCentralHost:
                 raise HostIPCError("E_IPC_REPLAY", "Duplicate IPC request_id rejected.")
 
             # High-priority Stop path: NEVER waits on _request_lock.
-            if req.operation == "skyfall_stop":
+            if req.operation in {"skyfall_stop", "host_shutdown"}:
                 reason = str(req.payload.get("reason", "ipc_stop_request"))
-                result = self.request_stop(reason)
+                result = (
+                    self.request_shutdown(reason)
+                    if req.operation == "host_shutdown"
+                    else self.request_stop(reason)
+                )
                 return encode_frame(
                     IPCResponse(
                         protocol_version=IPC_PROTOCOL_VERSION,
@@ -239,8 +294,22 @@ class SkyfallCentralHost:
             if host is None or state not in {HostLifecycleState.READY, HostLifecycleState.DEGRADED}:
                 raise HostIPCError("E_HOST_NOT_READY", "Central Host is not ready to handle requests.")
 
-            with self._request_lock:
+            if req.operation == "skyfall_propose" and not self._shutdown_requested.is_set():
+                self._stop_requested.clear()
+            acquired = self._request_lock.acquire(timeout=30.0)
+            if not acquired:
+                raise HostIPCError("E_HOST_BUSY", "Central Host ordinary request queue is busy.")
+            try:
+                if self._stop_requested.is_set() or self._shutdown_requested.is_set():
+                    raise HostIPCError("E_HOST_STOPPED", "Central Host is stopping or has received Stop.")
                 result = self._dispatch_tool(host, req.operation, req.payload)
+                if self._stop_requested.is_set() or self._shutdown_requested.is_set():
+                    raise HostIPCError(
+                        "E_HOST_STOPPED",
+                        "Central Host Stop interrupted this ordinary request.",
+                    )
+            finally:
+                self._request_lock.release()
             safe = _safe_result(result)
             return encode_frame(
                 IPCResponse(

@@ -2,7 +2,7 @@
 
 This directory contains architecture notes, feature guides, operational instructions and acceptance procedures.
 
-Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21–M29 implementation tracker.
+Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21–M29 implementation tracker. M27 is developed on `agent/m27-central-host` and reviewed in PR #23; the M27-specific usage instructions apply only when that branch is checked out.
 
 ## Current project status
 
