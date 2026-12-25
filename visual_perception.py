@@ -110,16 +110,19 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
         if stop_check:
             stop_check()
         window = capture.get("window") or {}
-        process_id, hwnd = window.get("process_id"), window.get("hwnd")
-        if type(process_id) is not int or process_id <= 0 or type(hwnd) is not int or hwnd <= 0:
-            raise DesktopAutomationError("Captured frame has no stable process/window identity.")
-        if frame_gate is not None and force_full:
-            frame_gate.reset()
-
         frame_change = None
         if frame_gate is not None:
+            process_id, hwnd = window.get("process_id"), window.get("hwnd")
+            if (
+                type(process_id) is not int or process_id <= 0
+                or type(hwnd) is not int or hwnd <= 0
+            ):
+                raise DesktopAutomationError(
+                    "Frame-gated analysis requires a stable process/window identity."
+                )
+            if force_full:
+                frame_gate.reset()
             frame_change = frame_gate.feed(frame, scope=f"{process_id}:{hwnd}")
-
         origin = capture.get("frame_origin", (0, 0))
         if frame_change is not None and frame_change.kind == "unchanged":
             # Do not replay cached OCR strings: they may contain sensitive data.
