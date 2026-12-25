@@ -26,7 +26,7 @@ def make_policy_gate(safety_gate=None):
     return PolicyGate(registry, blocklist_provider=provider if callable(provider) else None)
 
 
-def typed_postcondition_hooks(*, adapter_id="tests.hybrid_runtime_control"):
+def typed_postcondition_hooks(*, adapter_id="tests.hybrid_runtime_control", matched=True, include_observer=True):
     """Return explicit fake host hooks for LIVE dispatcher tests."""
     from orchestrator.postconditions import (
         EvaluationPolicy, PostconditionKind, PostconditionSpec, ReadbackEvidence,
@@ -51,14 +51,16 @@ def typed_postcondition_hooks(*, adapter_id="tests.hybrid_runtime_control"):
             observed_monotonic=post_observation.observed_monotonic,
             adapter_id=adapter_id,
             condition_id=spec.condition_id,
-            matched=True,
+            matched=matched,
         ),)
 
-    return {
-        "post_action_observer": observe_after_action,
+    hooks = {
         "postcondition_spec_resolver": resolve,
         "postcondition_evidence_provider": provide_evidence,
         "postcondition_policy": EvaluationPolicy(
             trusted_readback_adapters=frozenset({adapter_id}),
         ),
     }
+    if include_observer:
+        hooks["post_action_observer"] = observe_after_action
+    return hooks
