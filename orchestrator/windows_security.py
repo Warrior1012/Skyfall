@@ -213,11 +213,13 @@ def verify_named_pipe_client(pipe_handle, expected_user_sid: str) -> int:
     impersonate = advapi32.ImpersonateNamedPipeClient
     impersonate.argtypes = (wintypes.HANDLE,)
     impersonate.restype = wintypes.BOOL
-    if not impersonate(wintypes.HANDLE(_handle_value(pipe_handle))):
-        raise WindowsSecurityError("Windows refused to impersonate the Named Pipe client.")
-
     token = wintypes.HANDLE()
+    impersonated = False
     try:
+        if not impersonate(wintypes.HANDLE(_handle_value(pipe_handle))):
+            raise WindowsSecurityError("Windows refused to impersonate the Named Pipe client.")
+        impersonated = True
+
         get_thread_token = advapi32.OpenThreadToken
         get_thread_token.argtypes = (
             wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL,
@@ -236,13 +238,19 @@ def verify_named_pipe_client(pipe_handle, expected_user_sid: str) -> int:
             raise WindowsSecurityError("Named Pipe client PID token does not match its impersonated token.")
         return int(pid.value)
     finally:
-        if token:
-            kernel32.CloseHandle(token)
-        revert = advapi32.RevertToSelf
-        revert.argtypes = ()
-        revert.restype = wintypes.BOOL
-        if not revert():
-            raise WindowsSecurityError("RevertToSelf failed after Named Pipe client verification.")
+        try:
+            if token:
+                kernel32.CloseHandle(token)
+        finally:
+            # The entire impersonation operation is inside this try/finally.
+            # Even an OpenThreadToken, TokenUser or PID cross-check exception
+            # always returns the worker thread to its process security context.
+            if impersonated:
+                revert = advapi32.RevertToSelf
+                revert.argtypes = ()
+                revert.restype = wintypes.BOOL
+                if not revert():
+                    raise WindowsSecurityError("RevertToSelf failed after Named Pipe client verification.")
 
 
 def inspect_pipe_dacl_allowed_sids(pipe_handle) -> tuple[str, ...]:

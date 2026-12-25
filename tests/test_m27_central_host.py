@@ -724,6 +724,39 @@ def test_streamable_http_mcp_requires_auth_and_valid_host_origin_and_uses_real_c
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows Named Pipes")
+def test_windows_pipe_listener_failure_is_reported_to_persistent_host_supervisor(monkeypatch):
+    from orchestrator import windows_named_pipe as pipe_module
+
+    pipe = _unique_test_pipe()
+    original_create_pipe = pipe_module._create_pipe
+    fail_next_listener_recreate = threading.Event()
+
+    def create_pipe_or_fail(kernel32, pipe_name, user_sid):
+        if fail_next_listener_recreate.is_set():
+            raise HostIPCError("E_TEST_LISTENER_FAILURE", "simulated fatal listener failure")
+        return original_create_pipe(kernel32, pipe_name, user_sid)
+
+    monkeypatch.setattr(pipe_module, "_create_pipe", create_pipe_or_fail)
+    server = WindowsNamedPipeServer(_ipc_response, pipe_name=pipe)
+    server.start()
+    client = WindowsNamedPipeClient(pipe_name=pipe, timeout_seconds=3.0)
+    try:
+        assert server.running is True
+        fail_next_listener_recreate.set()
+        response = client.call("host_health")
+        assert response.status == "ok"
+
+        deadline = time.monotonic() + 2.0
+        while server.failure is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert isinstance(server.failure, HostIPCError)
+        assert server.failure.code == "E_TEST_LISTENER_FAILURE"
+        assert server.running is False
+    finally:
+        server.stop()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows Named Pipes")
 def test_windows_pipe_server_times_out_incomplete_fragment_without_poisoning_listener():
     import ctypes
     import struct

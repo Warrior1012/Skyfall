@@ -314,9 +314,35 @@ class WindowsNamedPipeServer:
         with self._state_lock:
             return self._observed_dacl_sids
 
+    @property
+    def failure(self) -> BaseException | None:
+        """Return a fatal listener failure so the persistent Host can fail closed."""
+        with self._state_lock:
+            return self._startup_error
+
+    @property
+    def running(self) -> bool:
+        """True while at least one listener is alive and no fatal error was observed."""
+        with self._state_lock:
+            return (
+                self._startup_error is None
+                and any(thread.is_alive() for thread in self._listener_threads)
+                and not self._stop_event.is_set()
+            )
+
     def start(self, *, timeout_seconds: float = 5.0) -> None:
-        if self._listener_threads:
+        if self._listener_threads and any(thread.is_alive() for thread in self._listener_threads):
             return
+        with self._state_lock:
+            if any(thread.is_alive() for thread in self._worker_threads):
+                raise HostIPCError("E_IPC_PIPE_STATE", "Cannot restart Named Pipe listeners while old workers remain active.")
+            self._listener_threads.clear()
+            self._worker_threads.clear()
+            self._worker_handles.clear()
+            self._ready.clear()
+            self._ready_count = 0
+            self._startup_error = None
+            self._observed_dacl_sids = ()
         self._stop_event.clear()
         for name, priority in ((self.pipe_name, False), (self.priority_pipe_name, True)):
             thread = threading.Thread(
@@ -475,6 +501,13 @@ class WindowsNamedPipeServer:
                     self._active_normal = max(0, self._active_normal - 1)
 
     def stop(self, *, timeout_seconds: float = 2.0) -> None:
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or timeout_seconds < 0
+        ):
+            raise HostIPCError("E_IPC_CONFIG", "stop timeout must be a non-negative number.")
+        deadline = time.monotonic() + float(timeout_seconds)
         self._stop_event.set()
         current = threading.current_thread()
         with self._state_lock:
@@ -490,10 +523,10 @@ class WindowsNamedPipeServer:
                 pass
         for thread in listeners:
             if thread is not current:
-                thread.join(timeout_seconds)
+                thread.join(max(0.0, deadline - time.monotonic()))
         for thread in workers:
             if thread is not current:
-                thread.join(timeout_seconds)
+                thread.join(max(0.0, deadline - time.monotonic()))
         with self._state_lock:
             self._listener_threads.clear()
 

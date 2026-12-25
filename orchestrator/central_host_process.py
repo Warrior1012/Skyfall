@@ -13,7 +13,7 @@ import threading
 
 from .app import build_v4_session
 from .central_host import CentralHostError, SkyfallCentralHost
-from .host_ipc import windows_pipe_name
+from .host_ipc import HostIPCError, windows_pipe_name
 from .locking import InstanceAlreadyRunning
 from .windows_named_pipe import WindowsNamedPipeClient, WindowsNamedPipeServer
 
@@ -69,8 +69,15 @@ def main(argv=None) -> int:
         )
         pipe_server.start()
         sys.stderr.write(f"Skyfall Central Host ready on {pipe_server.pipe_name}\\n")
-        while not host.shutdown_requested and not shutdown_signal.wait(0.1):
-            host.wait_for_shutdown(poll_seconds=0.1)
+        while not host.shutdown_requested and not shutdown_signal.is_set():
+            listener_failure = pipe_server.failure
+            if listener_failure is not None:
+                host.request_stop("ipc_listener_failure")
+                raise HostIPCError(
+                    "E_IPC_PIPE_LISTENER",
+                    f"Central Host Named Pipe listener failed ({type(listener_failure).__name__}).",
+                ) from None
+            shutdown_signal.wait(0.1)
         # Let the priority-pipe worker flush the shutdown acknowledgement before
         # the listener is torn down. The grace is bounded and does not gate Stop.
         if host.shutdown_requested:
