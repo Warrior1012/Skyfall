@@ -13,7 +13,7 @@ This is the working source of truth for the M21–M29 backlog. Status is based o
 - **NOT STARTED** — the milestone's main deliverable is not implemented as a usable integrated feature.
 - **COMPLETE** — all implementation deliverables are present and reviewed. This does not automatically mean physical acceptance has passed.
 
-M23, M24, M25, M26 and M28 are complete for software implementation on the current integration branch. Physical desktop acceptance is tracked separately.
+M23, M24, M25, M26 and M28 are complete for software implementation on the current integration branch. M27 integration remains in progress; physical desktop acceptance is tracked separately.
 
 ## Milestone tracker
 
@@ -94,4 +94,4 @@ The following repository-hygiene tasks are complete on the tracking branch:
 
 - **2026-12-25:** M26 cross-application TaskScope, process-incarnation-bound HWND registry, Authenticode publisher pins, policy-gated app switching, typed DAG dataflow, content-hashed artifacts, SessionVault-backed secret propagation, metadata-only checkpoints, safe resume and M25 outcome reconciliation verified on PR #22 head `3b6237a4300ffda7af552f6682daac974479c031`; hosted Windows CI #539 passed **910 passed, 19 skipped, 0 failed** (94 focused M26/adjacent tests). M26 is COMPLETE for software scope; target-machine cross-app/UIA/DPI/Stop acceptance is separate.
 
-- **2026-12-25:** M28 voice/live implementation verified on PR #24 head `ad6ee2fc4e00287e8a7e63c59fe820809c6f6ce8`; hosted Windows CI #549 passed **910 passed, 19 skipped, 0 failed**. M28 is COMPLETE for software scope; physical mic/speaker and target desktop acceptance remain separate.
+- **2026-12-25:** M28 local voice/live-interaction lifecycle verified on PR #24 implementation head `ad6ee2fc4e00287e8a7e63c59fe820809c6f6ce8`; hosted Windows CI #549 passed **910 passed, 19 skipped, 0 failed**. Includes interruptible microphone-read shutdown, TaskController-bound session cancellation, fail-closed StopWatcher and bounded exact-HWND live observation. M28 is COMPLETE for software scope; physical microphone/speaker and target-desktop checks are separate.
