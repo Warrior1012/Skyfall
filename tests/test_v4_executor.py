@@ -805,6 +805,7 @@ def test_v4_session_shutdown_clears_all_session_vaults(tmp_path):
         tmp_path, registry,
         '{"version":1,"nodes":[{"id":"safe","skill":"safe","params":{}}]}',
     )
+    runtime.freeze()
     executor = Executor(registry, store, policy, runtime)
     vault = SessionVault()
     reference = vault.put("session-close-secret")
