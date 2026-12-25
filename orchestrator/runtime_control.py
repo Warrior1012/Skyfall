@@ -15,6 +15,7 @@ from .action_contract import (
 )
 from .contracts import RiskLevel
 from .approval_review import classify_proposal_risk
+from .policy import PolicyError, PolicyGate
 from safety import SafetyGate
 
 
@@ -459,6 +460,7 @@ class HybridActionDispatcher:
         release_mouse: Callable[[str, tuple[int, int] | None], None] | None = None,
         input_monitor: UserInputMonitor | None = None,
         safety_gate: SafetyGate | None = None,
+        policy_gate: PolicyGate | None = None,
     ):
         if not isinstance(mode, ExecutionMode):
             raise RuntimeControlError("Execution mode must be ExecutionMode.")
@@ -470,6 +472,8 @@ class HybridActionDispatcher:
             raise RuntimeControlError("LIVE mode requires an armed physical-input takeover monitor.")
         if mode == ExecutionMode.LIVE and not isinstance(safety_gate, SafetyGate):
             raise RuntimeControlError("LIVE mode requires the configured V4 SafetyGate; a default policy is insufficient.")
+        if mode == ExecutionMode.LIVE and not callable(getattr(policy_gate, "assess_hybrid_action", None)):
+            raise RuntimeControlError("LIVE mode requires the session's V4 PolicyGate as the single action authority.")
         if mode == ExecutionMode.LIVE and not callable(getattr(approval_manager, "consume_decision", None)):
             raise RuntimeControlError("LIVE mode requires an ApprovalReviewManager-backed approval ledger.")
         if mode == ExecutionMode.LIVE and getattr(approval_manager, "safety_gate", None) is not safety_gate:
@@ -477,6 +481,7 @@ class HybridActionDispatcher:
         self.mode, self.controller = mode, controller
         self.backend, self.verifier = backend, verifier
         self.approval_manager = approval_manager
+        self.policy_gate = policy_gate
         self.safety_gate = safety_gate if safety_gate is not None else SafetyGate(None, "PRIVATE")
         self.audit = audit
         self.tracker = tracker or HeldInputTracker()
@@ -507,8 +512,19 @@ class HybridActionDispatcher:
             return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
                                 "physical_input_monitor_not_ready", error_code="E_INPUT_MONITOR_NOT_READY")
         try:
-            trusted_risk = classify_proposal_risk(proposal, safety_gate=self.safety_gate)
-        except Exception:
+            if self.policy_gate is not None:
+                policy_decision = self.policy_gate.assess_hybrid_action(proposal)
+                if policy_decision.blocked:
+                    return ActionResult(
+                        proposal.proposal_id, self.mode, "rejected", False, False,
+                        "blocked_by_v4_policygate", error_code="E_POLICY_HARD_BLOCK",
+                    )
+                trusted_risk = max(policy_decision.risk_level, proposal.risk_level)
+            else:
+                # DRY_RUN/test compatibility only. LIVE refuses construction
+                # without the configured V4 PolicyGate.
+                trusted_risk = classify_proposal_risk(proposal, safety_gate=self.safety_gate)
+        except (PolicyError, Exception):
             return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
                                 "risk_policy_failed_closed", error_code="E_RISK_POLICY_FAILED")
         if trusted_risk == RiskLevel.L4_NEVER or proposal.risk_level == RiskLevel.L4_NEVER:
@@ -545,34 +561,9 @@ class HybridActionDispatcher:
         if consumed.decision_id != approval.decision_id:
             return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
                                 "approval_identity_mismatch", error_code="E_APPROVAL_MISMATCH")
-        # Run the full V4 authorization path immediately before LIVE input.
-        # classify_permission() alone is not enough: authorize_action() also
-        # enforces the configured BLOCK_ALL target privacy rules.
-        action_name = {
-            "press_key": "press_keys",
-            "inspect_window": "inspect_window",
-        }.get(proposal.action_type, proposal.action_type)
-        confirmation = (
-            "APPROVE" if trusted_risk == RiskLevel.L3_EXPLICIT
-            else "YES" if trusted_risk == RiskLevel.L2_CONFIRM
-            else None
-        )
-        try:
-            self.safety_gate.authorize_action(
-                action_name,
-                instruction=f"{self.controller.objective} {proposal.intended_result}",
-                target=proposal.target_label,
-                confirmation=confirmation,
-            )
-        except Exception:
-            result = ActionResult(
-                proposal.proposal_id, self.mode, "rejected", False, False,
-                "v4_policy_denied", error_code="E_POLICY_DENIED",
-                summary="V4 safety policy denied the action; no desktop input was dispatched.",
-                duration_ms=int((time.monotonic() - started) * 1000),
-            )
-            self._emit_audit(proposal, result)
-            return result
+        # The V4 PolicyGate has already re-evaluated the exact action and
+        # target. SafetyGate remains the pre-capture privacy authority; it is
+        # not a second action-risk or approval authority in the dispatcher.
 
         entered_backend = False
         try:
