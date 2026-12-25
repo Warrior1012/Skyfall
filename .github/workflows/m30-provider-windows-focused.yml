@@ -1,0 +1,28 @@
+name: M30 provider Windows focused audit
+
+on:
+  push:
+    branches: ["audit/m30-provider-windows-focused"]
+
+permissions:
+  contents: read
+
+jobs:
+  provider-audio:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Check out combined provider/core snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: 19b876d862af8246ecee03e9ec2f15e70c6d8dbe
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install project test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      - name: Run focused M30 provider and audio tests (fakes only)
+        run: python -m pytest -q -rs tests/test_m30_provider_*.py
