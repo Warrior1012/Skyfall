@@ -25,4 +25,4 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
       - name: Run focused M30 provider and audio tests (fakes only)
-        run: python -m pytest -q -rs tests/test_m30_provider_*.py
+        run: python -m pytest -q -rs tests/test_m30_provider_local.py tests/test_m30_provider_audio.py
