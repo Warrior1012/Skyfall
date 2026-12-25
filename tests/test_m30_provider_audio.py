@@ -1,0 +1,129 @@
+"""Audio device tests use fake streams; they never open physical devices."""
+from __future__ import annotations
+
+import asyncio
+import threading
+
+import numpy as np
+import pytest
+
+from orchestrator.realtime.audio.capture import AudioCaptureError, WindowsMicrophoneCapture
+from orchestrator.realtime.audio.playback import AudioPlaybackError, WindowsAudioPlayback
+
+
+class FakeInputStream:
+    def __init__(self, **kwargs):
+        self.callback = kwargs["callback"]
+        self.started = self.stopped = self.closed = False
+    def start(self): self.started = True
+    def stop(self): self.stopped = True
+    def close(self): self.closed = True
+
+
+class FakeOutputStream:
+    def __init__(self, **kwargs):
+        self.started = self.stopped = self.closed = self.aborted = False
+        self.writes = []
+    def start(self): self.started = True
+    def write(self, samples): self.writes.append(samples.copy())
+    def abort(self): self.aborted = True
+    def stop(self): self.stopped = True
+    def close(self): self.closed = True
+
+
+class FakeBackend:
+    def __init__(self): self.inputs, self.outputs = [], []
+    def InputStream(self, **kwargs):
+        stream = FakeInputStream(**kwargs); self.inputs.append(stream); return stream
+    def OutputStream(self, **kwargs):
+        stream = FakeOutputStream(**kwargs); self.outputs.append(stream); return stream
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_microphone_does_not_activate_without_explicit_confirmation():
+    async def scenario():
+        backend = FakeBackend()
+        microphone = WindowsMicrophoneCapture(backend=backend)
+        with pytest.raises(AudioCaptureError, match="confirmation"):
+            await microphone.start()
+        assert not backend.inputs
+        await microphone.close()
+    run(scenario())
+
+
+def test_microphone_capture_is_bounded_and_close_wakes_receiver():
+    async def scenario():
+        backend = FakeBackend()
+        microphone = WindowsMicrophoneCapture(backend=backend, queue_size=1)
+        await microphone.start(confirmed=True)
+        stream = backend.inputs[0]
+        one = np.ones((512, 1), dtype=np.float32)
+        two = np.full((512, 1), 2, dtype=np.float32)
+        stream.callback(one, 512, None, None)
+        await asyncio.sleep(0.01)
+        stream.callback(two, 512, None, None)
+        await asyncio.sleep(0.01)
+        receiver = microphone.receive()
+        item = await asyncio.wait_for(anext(receiver), 1)
+        assert np.all(item["samples"] == 2)
+        await microphone.close()
+        with pytest.raises(StopAsyncIteration):
+            await anext(receiver)
+        assert stream.started and stream.stopped and stream.closed
+    run(scenario())
+
+
+def test_microphone_device_error_fails_closed_and_cleans_up():
+    async def scenario():
+        backend = FakeBackend()
+        microphone = WindowsMicrophoneCapture(backend=backend)
+        await microphone.start(confirmed=True)
+        backend.inputs[0].callback(np.ones((512, 1), dtype=np.float32), 512, None, "overflow")
+        await asyncio.sleep(0.01)
+        with pytest.raises(AudioCaptureError, match="failed"):
+            await anext(microphone.receive())
+        await microphone.close()
+        assert backend.inputs[0].closed
+    run(scenario())
+
+
+def test_speaker_streams_local_pcm_and_stop_aborts_output():
+    async def scenario():
+        backend = FakeBackend()
+        speaker = WindowsAudioPlayback(backend=backend)
+        await speaker.start(sample_rate=24_000)
+        stream = backend.outputs[0]
+        await speaker.play_chunk(np.asarray([0.1, -0.2], dtype="<f4").tobytes(), sample_rate=24_000)
+        assert len(stream.writes) == 1
+        assert np.allclose(stream.writes[0].reshape(-1), [0.1, -0.2])
+        speaker.stop_now()
+        assert stream.aborted and stream.closed and not speaker.active
+    run(scenario())
+
+
+def test_speaker_rejects_invalid_pcm_and_interrupts_inflight_write():
+    async def scenario():
+        backend = FakeBackend()
+        speaker = WindowsAudioPlayback(backend=backend)
+        await speaker.start()
+        with pytest.raises(AudioPlaybackError):
+            await speaker.play_chunk(b"not-float32", sample_rate=24_000)
+        entered, aborted = threading.Event(), threading.Event()
+        stream = backend.outputs[0]
+        def blocking(samples):
+            entered.set()
+            aborted.wait(1)
+        def abort():
+            stream.aborted = True
+            aborted.set()
+        stream.write, stream.abort = blocking, abort
+        task = asyncio.create_task(speaker.play_chunk(np.zeros(64, dtype="<f4").tobytes(), sample_rate=24_000))
+        assert await asyncio.to_thread(entered.wait, 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert stream.aborted and not speaker.active
+    run(scenario())
