@@ -135,6 +135,11 @@ class ApprovalReviewManager:
         self._pending_review: set[str] = set()
         self._receipt_ids: dict[str, str] = {}
 
+    @property
+    def policy_gate(self) -> PolicyGate | None:
+        """The exact authority instance used to assess and approve proposals."""
+        return self._policy_gate
+
     def trusted_risk(self, proposal: ActionProposal) -> RiskLevel:
         """Re-evaluate risk from V4 policy; proposal risk may only raise the floor."""
         try:
