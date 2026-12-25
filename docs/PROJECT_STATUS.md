@@ -1,0 +1,72 @@
+# Skyfall V4 implementation status
+
+**Last updated:** 2026-12-25  
+**Tracking branch:** `v4-hybrid-runtime`  
+**Review:** [Draft PR #17](https://github.com/Warrior1012/Skyfall/pull/17), targeting `v4-foundation`  
+**Release state:** Development only. This checklist tracks implementation, not physical acceptance.
+
+This is the working source of truth for the M21–M29 backlog. Status is based on the code present on the tracking branch, not on the architecture specification alone.
+
+## Status legend
+
+- **PARTIAL** — meaningful code exists, but the milestone's complete scope is not integrated.
+- **NOT STARTED** — the milestone's main deliverable is not implemented as a usable integrated feature.
+- **COMPLETE** — all implementation deliverables are present and reviewed. This does not automatically mean physical acceptance has passed.
+
+No M21–M29 milestone is marked complete yet.
+
+## Milestone tracker
+
+| Milestone | Status | Existing implementation | Remaining implementation |
+|---|---|---|---|
+| M21 — Authority and sensitive-data unification | **PARTIAL** | V4 DAG `PolicyGate` and `StateStore`; hybrid `ApprovalReviewManager`; metadata-only hybrid approval receipts; ephemeral `SessionVault`. | Make the V4 `PolicyGate` the sole authority for hybrid actions; unify the duplicate risk/approval paths; bind receipts to plan/task, step, action, target HWND/PID, evidence, risk and expiry; implement an explicit capability-based secret sink; minimize immutable plaintext copies. |
+| M22 — Scoped perception and capture | **PARTIAL** | Existing privacy-gated UIA observer/capture; RapidOCR/OpenCV pipeline; frame gate; coordinate transforms; DPI-awareness verification. | Consolidate a single typed observation/capture API; verify pre-capture privacy behavior on every capture backend; add safe target-window fallback behavior; ensure TTL, HWND/PID and crop/window/virtual-screen geometry stay consistent. |
+| M23 — Local vision and model lifecycle | **PARTIAL** | Optional local Ollama VLM selector; single-slot GPU lease abstraction; optional NVIDIA-SMI free-VRAM probe; VLM off by default. | Implement explicit model load/unload/readiness lifecycle; model exclusivity across planner and VLM; measured VRAM budget; CPU fallback policy; cancellation-safe unload; `vram_epoch` and mandatory fresh observation after model transitions. |
+| M24 — Semantic grounding | **PARTIAL** | UIA-first Set-of-Mark candidates; numbered in-memory overlay; observation/fingerprint-bound candidate IDs; OCR and geometry hints; VLM can select only a current UIA-backed candidate. | Complete read-only locate/annotate APIs; improve candidate merge and ambiguity handling; support safe weak-UIA visual targets only through a separate calibrated and policy-approved backend; never make OCR/geometry boxes directly actionable. |
+| M25 — Safe desktop interaction | **PARTIAL** | Exact UIA click; explicit text entry to eligible Edit controls; L2/L3 typed approval; visible Stop, input monitoring, takeover and postcondition verification. | Complete visual action backend; action-specific postconditions; fresh re-observation around consequential actions; unified permission checks; process-tree cancellation/cleanup; robust input release and recovery for uncertain dispatches. |
+| M26 — Cross-application DAG execution | **NOT STARTED** | V4 has a sequential DAG executor and task-scoped state/workspaces; hybrid runtime is bounded around the observed foreground window. | Add TaskScope and allowed-window registry; generic window enumeration/focus; multi-HWND/PID observation; application switching with fresh evidence; DAG dataflow across apps; secure secret references; checkpoints and outcome reconciliation. |
+| M27 — Central Host and MCP | **PARTIAL** | Restricted custom JSON-RPC MCP-style service; loopback HTTP authentication/Host/Origin checks; stdio entry point; visible approval/Stop UI; four tools. | Adopt the official Python MCP SDK and supported transports; implement the persistent Central Host; Named Pipe IPC with current-user ACL/client identity checks; single Host ownership of state/vault/policy/Stop; expand the tool catalogue only when each tool has a bounded contract. |
+| M28 — Voice and live interaction | **PARTIAL** | V3 voice modules and lazy adapters; V4 one-shot local voice task dictation; Stop and cancellation hooks. | Integrate voice session lifecycle with hybrid task controller; bounded change-gated live frame loop; CPU Whisper/VAD/TTS coordination; Hindi/English stop commands; guarantee voice cannot approve L3. |
+| M29 — Packaging and operational hardening | **NOT STARTED** | Python CLI entry points, requirements files, Windows CI workflow and setup/acceptance documentation. | Windows installer/uninstaller; first-run checks; Ollama/model setup guidance; secure configuration; clean upgrades/migrations; log rotation/redaction; crash-safe Host lifecycle; dependency lock and license inventory; release notes and supported-app matrix. |
+
+## Current implementation boundaries
+
+These details prevent the status table from being interpreted too optimistically:
+
+1. The V4 DAG `PolicyGate` is integrated with the V4 executor. The hybrid desktop adapter still performs its own risk classification through the existing `SafetyGate` path. Persisting hybrid receipt metadata in `StateStore` does not unify those authorities.
+2. Hybrid approval receipts are durable audit/replay-protection metadata. The proposal and executable evidence stay in process memory; an approval receipt cannot restore an action after restart.
+3. `SessionVault` currently stores Python strings. It is ephemeral and keeps values out of SQLite/proposals, but it does not guarantee physical memory erasure.
+4. OCR and OpenCV candidates remain non-actionable hints. The optional VLM may select only an eligible UIA-backed candidate. The current visual pipeline is not a general canvas-control clicker.
+5. `GpuLeaseManager` enforces reservations and serializes GPU-bound work. It is not yet a full Ollama model lifecycle manager and its configured reservation is not a measurement of actual VRAM usage.
+6. The current MCP implementation is custom JSON-RPC with four restricted tools. A stdio entry point exists, but the persistent Central Host and Named Pipe bridge in Rev 2.0 are not implemented.
+7. The hybrid runtime is not yet a general multi-application DAG executor. Existing V4 DAG execution and hybrid foreground-window interaction are separate capabilities.
+8. Voice adapters do not yet constitute a continuous hybrid voice-and-screen session.
+
+## Recommended implementation order
+
+1. M21 — unify PolicyGate, approval receipts and secret handling.
+2. M22 — consolidate privacy-safe capture and typed observation contracts.
+3. M23 — finish the local model/VRAM lifecycle and observation invalidation.
+4. M24 — finish grounding and read-only locate/annotation contracts.
+5. M25 — complete safe interaction and verification.
+6. M26 — implement cross-application TaskScope and DAG workflows.
+7. M27 — replace the custom MCP transport with the official SDK and central Host.
+8. M28 — integrate V3 voice and live interaction.
+9. M29 — packaging and operational hardening.
+
+Do not parallelize edits to shared policy, StateStore, approval or execution contracts. Independent documentation, adapters and isolated tests may be developed in parallel after their interfaces are fixed.
+
+## Definition of implementation complete
+
+A milestone may be changed to **COMPLETE** only after:
+
+- Its intended interfaces and error behavior are implemented in the repository.
+- Existing V1–V4 behavior is preserved.
+- The milestone's implementation checklist is reviewed against actual code.
+- The exact commit and changed files are recorded here.
+
+Automated tests, hosted CI and physical Windows acceptance are tracked separately as release evidence. A milestone being implemented does not imply that those acceptance gates have passed.
+
+## Update history
+
+- **2026-12-25:** Initial consolidated M21–M29 tracker created from the current `v4-hybrid-runtime` branch. No milestones marked complete.
