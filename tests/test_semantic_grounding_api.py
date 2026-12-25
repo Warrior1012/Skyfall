@@ -542,3 +542,20 @@ def test_annotation_rejects_expected_identity_with_wrong_fingerprint():
         annotate_snapshot(
             frame, snapshot, expected_identity=wrong_identity, now=10.1,
         )
+
+
+def test_password_flag_protects_region_even_when_sensitivity_is_false():
+    password = _uia(
+        "Password",
+        bounds=(20, 20, 100, 70),
+        automation_id="password",
+        control_type="Edit",
+        sensitive=False,
+        is_password=True,
+    )
+    snapshot = _snapshot(
+        uia=[password],
+        ocr=[{"text": "secret", "confidence": 0.99, "bounds": [30, 30, 80, 60]}],
+    )
+
+    assert snapshot.candidates == ()
