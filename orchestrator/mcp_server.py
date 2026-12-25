@@ -14,6 +14,7 @@ import math
 import threading
 import time
 from typing import Any, Callable, Mapping
+from urllib.parse import urlsplit
 
 PROTOCOL_VERSION = "2025-03-26"
 MAX_REQUEST_BYTES = 64 * 1024
@@ -46,6 +47,52 @@ def validate_loopback_host(host: str) -> str:
     if not address.is_loopback:
         raise MCPSecurityError("MCP HTTP server may bind only to a loopback IP address.")
     return str(address)
+
+
+def _is_loopback_authority(authority: str, expected_port: int) -> bool:
+    if not isinstance(authority, str) or not authority or len(authority) > 512:
+        return False
+    try:
+        parsed = urlsplit("//" + authority)
+        host = parsed.hostname
+        port = parsed.port
+        if (
+            not host or parsed.username or parsed.password
+            or parsed.path or parsed.query or parsed.fragment
+            or port != expected_port
+        ):
+            return False
+        validate_loopback_host(host)
+        return True
+    except (ValueError, MCPSecurityError):
+        return False
+
+
+def validate_http_host_header(host_header: str, *, expected_port: int) -> bool:
+    """Reject DNS-rebinding Host names; accept only explicit loopback authorities."""
+    return _is_loopback_authority(host_header, expected_port)
+
+
+def validate_http_origin_header(origin: str, *, expected_port: int) -> bool:
+    """Allow absent Origin or same-port HTTP loopback origins only."""
+    if not isinstance(origin, str) or not origin or len(origin) > 1024:
+        return False
+    try:
+        parsed = urlsplit(origin)
+        if (
+            parsed.scheme.casefold() != "http"
+            or not parsed.netloc
+            or parsed.username or parsed.password
+            or parsed.path not in {"", "/"}
+            or parsed.query or parsed.fragment
+            or parsed.port != expected_port
+            or not parsed.hostname
+        ):
+            return False
+        validate_loopback_host(parsed.hostname)
+        return True
+    except (ValueError, MCPSecurityError):
+        return False
 
 
 def validate_bearer_token(token: str) -> str:
@@ -289,6 +336,28 @@ def create_local_http_server(
                 self.send_response(404)
                 self.end_headers()
                 return
+            peer = self.client_address[0]
+            try:
+                peer_is_loopback = ipaddress.ip_address(peer).is_loopback
+            except ValueError:
+                peer_is_loopback = False
+            expected_port = int(self.server.server_address[1])
+            if (
+                not peer_is_loopback
+                or not validate_http_host_header(
+                    self.headers.get("Host", ""), expected_port=expected_port,
+                )
+            ):
+                self.send_response(421)
+                self.end_headers()
+                return
+            origin = self.headers.get("Origin")
+            if origin is not None and not validate_http_origin_header(
+                origin, expected_port=expected_port,
+            ):
+                self.send_response(403)
+                self.end_headers()
+                return
             header = self.headers.get("Authorization", "")
             supplied = header[7:] if header.startswith("Bearer ") else ""
             if not supplied or not hmac.compare_digest(supplied.encode("utf-8"), token.encode("utf-8")):
@@ -336,4 +405,5 @@ __all__ = [
     "ALLOWED_MCP_ACTIONS", "MAX_REQUEST_BYTES", "MCP_TOOLS", "MCPSecurityError",
     "PROTOCOL_VERSION", "SkyfallMCPService", "create_local_http_server",
     "validate_bearer_token", "validate_loopback_host",
+    "validate_http_host_header", "validate_http_origin_header",
 ]

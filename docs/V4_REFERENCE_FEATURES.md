@@ -120,3 +120,13 @@ and does not claim to know what the display driver or other applications
 currently consume. The target laptop's
 6 GB RTX 3050 still requires physical load/latency testing with the exact
 installed model before enabling this option for real tasks.
+
+
+## Local MCP transport hardening
+
+The loopback HTTP MCP endpoint validates the TCP peer as loopback, requires
+the Host authority to resolve syntactically to a loopback address with the
+exact bound port, and rejects Origin headers that are not same-port HTTP
+loopback origins. Missing Origin is permitted for non-browser MCP clients.
+Bearer-token authentication, request-size limits, strict JSON parsing,
+duplicate-key rejection and tool allowlisting remain in force.

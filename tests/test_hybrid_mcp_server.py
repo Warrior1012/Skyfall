@@ -85,3 +85,77 @@ def test_tool_name_must_be_string():
     svc, _ = service()
     with pytest.raises(MCPSecurityError, match="Tool name must be"):
         svc.call_tool(["skyfall_status"])
+
+
+
+def test_mcp_host_and_origin_authorities_are_loopback_and_port_bound():
+    assert validate_http_host_header("127.0.0.1:12345", expected_port=12345)
+    assert validate_http_host_header("localhost:12345", expected_port=12345)
+    assert validate_http_host_header("[::1]:12345", expected_port=12345)
+    assert not validate_http_host_header("attacker.example:12345", expected_port=12345)
+    assert not validate_http_host_header("127.0.0.1:12346", expected_port=12345)
+    assert validate_http_origin_header("http://localhost:12345", expected_port=12345)
+    assert validate_http_origin_header("http://[::1]:12345", expected_port=12345)
+    assert not validate_http_origin_header("https://localhost:12345", expected_port=12345)
+    assert not validate_http_origin_header("http://attacker.example:12345", expected_port=12345)
+    assert not validate_http_origin_header("http://127.0.0.1:12346", expected_port=12345)
+    assert not validate_http_origin_header("http://localhost:12345/evil", expected_port=12345)
+
+
+def test_local_http_server_rejects_dns_rebinding_host_and_foreign_origin():
+    svc, _ = service()
+    server = create_local_http_server(
+        svc, host="127.0.0.1", port=0, bearer_token=TOKEN,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        url = f"http://127.0.0.1:{port}/mcp"
+        body = json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "skyfall_status"},
+        }).encode("utf-8")
+
+        bad_host = urllib.request.Request(
+            url, data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {TOKEN}",
+                "Host": f"attacker.example:{port}",
+            },
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as host_error:
+            urllib.request.urlopen(bad_host, timeout=3)
+        assert host_error.value.code == 421
+
+        bad_origin = urllib.request.Request(
+            url, data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {TOKEN}",
+                "Origin": f"https://evil.example:{port}",
+            },
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as origin_error:
+            urllib.request.urlopen(bad_origin, timeout=3)
+        assert origin_error.value.code == 403
+
+        good_origin = urllib.request.Request(
+            url, data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {TOKEN}",
+                "Origin": f"http://localhost:{port}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(good_origin, timeout=3) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        assert result["result"]["content"][0]["text"].find("PRIVATE") >= 0
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
