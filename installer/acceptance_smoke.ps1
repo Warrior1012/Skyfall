@@ -55,6 +55,8 @@ try {
     Write-Host "Acceptance: failed upgrade restores the previous application"
     $PreviousAppFile = Join-Path $AppRoot "skyfall_v4.py"
     $PreviousAppHash = (Get-FileHash -LiteralPath $PreviousAppFile -Algorithm SHA256).Hash
+    $PreviousAppMarker = Join-Path $AppRoot "m29-previous-install-marker.txt"
+    "previous-install-must-be-restored" | Set-Content -LiteralPath $PreviousAppMarker -Encoding UTF8
     $LauncherPath = Join-Path $InstallRoot "Skyfall.ps1"
     "# M29 rollback sentinel" | Set-Content -LiteralPath $LauncherPath -Encoding UTF8
     Remove-Item -LiteralPath $StartMenu -Recurse -Force
@@ -76,6 +78,10 @@ try {
     $RestoredAppHash = (Get-FileHash -LiteralPath $PreviousAppFile -Algorithm SHA256).Hash
     if ($RestoredAppHash -ne $PreviousAppHash) {
         throw "Failed upgrade did not restore the previous application files."
+    }
+    if (-not (Test-Path -LiteralPath $PreviousAppMarker -PathType Leaf) -or
+        (Get-Content -LiteralPath $PreviousAppMarker -Raw).Trim() -ne "previous-install-must-be-restored") {
+        throw "Failed upgrade left the new application directory instead of restoring the previous install."
     }
     if (-not (Test-Path -LiteralPath $Marker -PathType Leaf)) {
         throw "Failed upgrade damaged existing user data."
