@@ -895,6 +895,60 @@ def test_checkable_click_uses_fresh_exact_uia_selection_evidence(monkeypatch):
     assert result.status == PostconditionStatus.VERIFIED
 
 
+def test_checkable_selection_evidence_requires_a_complete_post_action_tree(monkeypatch):
+    import orchestrator.windows_host as windows_host
+    from types import SimpleNamespace
+    from orchestrator.action_contract import ExecutionMode, ObservedElement
+    from orchestrator.postconditions import (
+        ActionBinding, PostActionObservation, PostconditionStatus, evaluate_postcondition,
+    )
+
+    snapshot = _snapshot()
+    snapshot["elements"] = [{
+        "name": "Remember", "control_type": "CheckBox", "automation_id": "remember",
+        "visible": True, "enabled": True, "sensitive": False, "selected": False,
+    }]
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(
+        "desktop_automation.observe_active_window_for_hybrid",
+        lambda *args, **kwargs: snapshot,
+    )
+    monkeypatch.setattr(windows_host, "build_v4_hybrid_runtime", lambda session, **kwargs: kwargs)
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(privacy_mode="PRIVATE", ollama_vision_model=""),
+        planner=SimpleNamespace(generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}'),
+    )
+    parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Enable Remember", mode=ExecutionMode.DRY_RUN,
+    )
+    proposal = SimpleNamespace(
+        proposal_id="remember-proposal",
+        action_type="click_control",
+        target_label="Remember",
+        params={"control_type": "CheckBox", "automation_id": "remember", "selected_before": False},
+        digest=lambda: "c" * 64,
+    )
+    spec = parts["postcondition_spec_resolver"](proposal)
+    post_observation = observation("remember-post")
+    post_observation = type(post_observation)(
+        post_observation.observation_id, post_observation.source, post_observation.window,
+        (ObservedElement("Remember", "CheckBox", "remember", True, True, selected=True),),
+        10.2, 3.0, tree_complete=False,
+    )
+    evidence = parts["postcondition_evidence_provider"](proposal, spec, post_observation, {})
+    action = ActionBinding(
+        proposal_id=proposal.proposal_id, proposal_digest=proposal.digest(),
+        window_id="123:456", pre_observation_id="remember-before",
+        pre_fingerprint="0" * 64, dispatched_monotonic=10.0,
+    )
+    result = evaluate_postcondition(
+        spec, action, PostActionObservation.from_desktop_observation(post_observation),
+        evidence, policy=parts["postcondition_policy"], now_monotonic=10.3,
+    )
+    assert result.status == PostconditionStatus.UNKNOWN
+
+
 def test_element_record_reads_checkable_uiA_state_without_guessing():
     from types import SimpleNamespace
     from desktop_automation import _element_record
