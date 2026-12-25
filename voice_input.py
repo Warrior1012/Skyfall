@@ -42,8 +42,12 @@ def _cached(key, factory):
         return _MODEL_CACHE[key]
 
 
-def _whisper_runtime():
-    """CPU/int8 by default. Opt in to CUDA with SKYFALL_WHISPER_DEVICE=cuda (needs CUDA libs)."""
+def _whisper_runtime(*, force_cpu: bool = False):
+    """CPU/int8 by default; force_cpu prevents voice competing with GPU-bound VLM work."""
+    if type(force_cpu) is not bool:
+        raise VoiceInputError("force_cpu must be a boolean.")
+    if force_cpu:
+        return "cpu", "int8"
     device = (os.getenv("SKYFALL_WHISPER_DEVICE") or "cpu").strip().casefold()
     if device not in {"cpu", "cuda"}:
         device = "cpu"
@@ -168,7 +172,8 @@ def record_utterance(
         _MICROPHONE_LOCK.release()
 
 
-def transcribe_detailed(audio, *, model_name: str | None = None, language: str | None = None) -> Transcript:
+def transcribe_detailed(audio, *, model_name: str | None = None, language: str | None = None,
+                        force_cpu: bool = False) -> Transcript:
     """Transcribe in-memory float32 audio locally and report a confidence score."""
     if audio is None:
         raise VoiceInputError("No audio was provided.")
@@ -184,7 +189,7 @@ def transcribe_detailed(audio, *, model_name: str | None = None, language: str |
         ) from exc
 
     selected_model = model_name or os.getenv("SKYFALL_WHISPER_MODEL", "base")
-    device, compute = _whisper_runtime()
+    device, compute = _whisper_runtime(force_cpu=force_cpu)
     language = language or (os.getenv("SKYFALL_VOICE_LANGUAGE") or "").strip() or None
     try:
         with _INFERENCE_LOCK:
@@ -225,17 +230,23 @@ def transcribe_detailed(audio, *, model_name: str | None = None, language: str |
     return Transcript(cleaned, round(confidence, 3), str(getattr(info, "language", "") or ""))
 
 
-def transcribe_audio(audio, *, model_name: str | None = None, language: str | None = None) -> str:
-    """Transcribe an in-memory float32 audio array using local Faster-Whisper."""
-    return transcribe_detailed(audio, model_name=model_name, language=language).text
+def transcribe_audio(audio, *, model_name: str | None = None, language: str | None = None,
+                     force_cpu: bool = False) -> str:
+    """Transcribe in-memory audio; force_cpu avoids GPU contention with VLM work."""
+    return transcribe_detailed(
+        audio, model_name=model_name, language=language, force_cpu=force_cpu
+    ).text
 
 
 def listen_detailed(*, stop_check=None, language: str | None = None, model_name: str | None = None,
-                    max_seconds: float = 15.0, silence_seconds: float = 1.0) -> Transcript:
-    """Capture one utterance and transcribe it locally with confidence; never persist audio."""
+                    max_seconds: float = 15.0, silence_seconds: float = 1.0,
+                    force_cpu: bool = False) -> Transcript:
+    """Capture one utterance locally; force_cpu avoids contention with GPU-bound work."""
     audio = record_utterance(stop_check=stop_check, max_seconds=max_seconds, silence_seconds=silence_seconds)
     try:
-        return transcribe_detailed(audio, model_name=model_name, language=language)
+        return transcribe_detailed(
+            audio, model_name=model_name, language=language, force_cpu=force_cpu
+        )
     finally:
         del audio
 
