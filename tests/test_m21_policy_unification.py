@@ -251,3 +251,68 @@ def test_hybrid_receipt_cannot_be_consumed_for_another_target_or_action(tmp_path
             target_pid=123,
             target_hwnd=999,
         )
+
+def test_schema_v3_migrates_legacy_approval_rows_without_deleting_history(tmp_path):
+    path = tmp_path / "legacy-approvals.db"
+    registry = SkillRegistry([
+        SkillSpec(
+            "safe_read", 1, "A harmless test skill.",
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    registry.freeze()
+    validated = validate_plan_json(
+        '{"version":1,"nodes":[{"id":"read","skill":"safe_read","params":{}}]}',
+        registry,
+    )
+    store = StateStore(path)
+    store.create_plan(validated, plan_id="legacy-dag", registry=registry)
+
+    from datetime import datetime, timedelta, timezone
+    from orchestrator.state import utc_now
+
+    now = datetime.now(timezone.utc)
+    expires = (now + timedelta(minutes=5)).isoformat()
+    approval_hash_value = "a" * 64
+    hybrid_digest = "b" * 64
+    evidence_digest = "c" * 64
+    with sqlite3.connect(path) as con:
+        con.execute(
+            "INSERT INTO v4_approvals "
+            "(approval_id,plan_id,node_id,approval_hash,risk_level,expires_at,used_at,approved_by,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            ("legacy-dag-approval", "legacy-dag", "read", approval_hash_value,
+             "L2_CONFIRM", expires, None, "typed:legacy-user", utc_now()),
+        )
+        con.execute(
+            "INSERT INTO v4_hybrid_approval_receipts "
+            "(approval_id,session_id,proposal_id,proposal_digest,evidence_sha256,risk_level,channel,"
+            "approved,expires_at,consumed_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            ("legacy-hybrid-approval", "legacy-session", "legacy-proposal",
+             hybrid_digest, evidence_digest, "L2_CONFIRM", "typed", 1, expires, None, utc_now()),
+        )
+        con.execute("DROP TABLE v4_approval_receipts")
+        con.execute("DELETE FROM v4_schema_migrations WHERE version=3")
+
+    migrated = StateStore(path)
+    rows = migrated.list_hybrid_approval_receipts("legacy-session")
+    assert len(rows) == 1
+    assert rows[0]["approval_id"] == "legacy-hybrid-approval"
+    with sqlite3.connect(path) as con:
+        unified = con.execute(
+            "SELECT scope,approval_id FROM v4_approval_receipts ORDER BY scope"
+        ).fetchall()
+        assert unified == [
+            ("dag", "legacy-dag-approval"),
+            ("hybrid", "legacy-hybrid-approval"),
+        ]
+        assert con.execute("SELECT COUNT(*) FROM v4_approvals").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM v4_hybrid_approval_receipts").fetchone()[0] == 1
+
+    # Re-opening is idempotent: unified receipts remain stable and historical
+    # source rows are preserved for audit/rollback compatibility.
+    StateStore(path)
+    with sqlite3.connect(path) as con:
+        assert con.execute("SELECT COUNT(*) FROM v4_approval_receipts").fetchone()[0] == 2
+        assert con.execute("SELECT COUNT(*) FROM v4_approvals").fetchone()[0] == 1
+        assert con.execute("SELECT COUNT(*) FROM v4_hybrid_approval_receipts").fetchone()[0] == 1

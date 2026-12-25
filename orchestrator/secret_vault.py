@@ -178,6 +178,15 @@ class SessionVault:
         """Direct secret previews are disabled; use a capability-bound local sink."""
         raise SecretVaultError("Direct secret previews are forbidden; use peek_for_local_sink().")
 
+    def contains(self, reference: SecretParamRef | str) -> bool:
+        """Return whether an unexpired handle is still owned by this vault."""
+        token = reference.token if isinstance(reference, SecretParamRef) else reference
+        if not isinstance(token, str) or not token.startswith("sv1:") or len(token) > 64:
+            return False
+        with self._lock:
+            self._purge_expired_locked()
+            return token in self._values
+
     def discard(self, reference: SecretParamRef | str) -> bool:
         token = reference.token if isinstance(reference, SecretParamRef) else reference
         if not isinstance(token, str):

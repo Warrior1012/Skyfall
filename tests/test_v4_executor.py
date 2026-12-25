@@ -425,6 +425,78 @@ def test_direct_sensitive_skill_input_is_replaced_before_skill_boundary(tmp_path
     assert "plan-001" not in executor._plan_vaults
 
 
+def test_sensitive_inputs_are_staged_before_policy_callbacks_and_reused_on_resume(tmp_path, monkeypatch):
+    import orchestrator.policy as policy_module
+    from orchestrator.secret_vault import SecretParamRef
+
+    literal = "POLICY-MUST-NEVER-SEE-THIS-SECRET"
+    policy_refs = []
+    blocklist_contexts = []
+
+    def risk_fn(params):
+        value = params["token"]
+        assert isinstance(value, SecretParamRef)
+        assert literal not in repr(params)
+        policy_refs.append(value)
+        return RiskLevel.L2_CONFIRM
+
+    registry = SkillRegistry([
+        SkillSpec(
+            "consume_token", 1, "Consume an approved local token.",
+            params=(ParamSpec("token", ValueType.STRING, sensitive=True),),
+            outputs=(OutputSpec("accepted", ValueType.BOOLEAN, taint_from_params=()),),
+            base_risk=RiskLevel.L2_CONFIRM, side_effect=SideEffect.NONE,
+            risk_fn=risk_fn,
+        )
+    ])
+    raw = (
+        '{"version":1,"nodes":[{"id":"consume","skill":"consume_token",'
+        '"params":{"token":"' + literal + '"}}]}'
+    )
+    validated, store, _policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    monkeypatch.setattr(
+        policy_module, "_matches_block_all",
+        lambda entries, context: blocklist_contexts.append(context) or None,
+    )
+    policy = PolicyGate(registry, store, blocklist_provider=lambda: ())
+    seen_by_skill = []
+
+    def execute(ctx, params):
+        assert isinstance(params["token"], SecretParamRef)
+        assert literal not in repr(params)
+        seen_by_skill.append(ctx.read_sensitive_param("token"))
+        return {"accepted": True}
+
+    runtime.register("consume_token", 1, execute=execute)
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+
+    first = executor.run(
+        validated, plan_id="plan-001", workspace=workspace,
+        approval_handler=lambda _decision: None,
+    )
+    assert first.status == "paused"
+    first_ref = executor._staged_secret_inputs["plan-001"][("consume", "token")]
+    vault = executor._plan_vaults["plan-001"]
+    assert vault.contains(first_ref)
+    assert literal not in repr(policy_refs)
+    assert literal not in " ".join(blocklist_contexts)
+
+    second = executor.run(
+        validated, plan_id="plan-001", workspace=workspace,
+        approval_handler=lambda decision: policy.record_human_approval(
+            decision, confirmation_channel="typed",
+        ),
+        resume=True,
+    )
+    assert second.status == "completed"
+    assert policy_refs == [first_ref, first_ref]
+    assert seen_by_skill == [literal]
+    assert literal not in " ".join(blocklist_contexts)
+    assert "plan-001" not in executor._staged_secret_inputs
+    assert "plan-001" not in executor._plan_vaults
+
+
 def test_sensitive_param_cannot_flow_to_non_sensitive_paramref_consumer(tmp_path):
     registry = SkillRegistry([
         SkillSpec(

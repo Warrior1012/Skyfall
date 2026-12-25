@@ -91,6 +91,7 @@ class Executor:
         self.gpu_manager = gpu_manager
         self._session_outputs: dict[str, dict[str, dict[str, Any]]] = {}
         self._plan_vaults: dict[str, SessionVault] = {}
+        self._staged_secret_inputs: dict[str, dict[tuple[str, str], SecretParamRef]] = {}
         self._task_scopes: dict[str, TaskScope] = {}
 
     def clear_plan_secrets(self, plan_id: str) -> None:
@@ -101,6 +102,7 @@ class Executor:
         scope = self._task_scopes.pop(plan_id, None)
         if scope is not None:
             scope.close(clear_secrets=True)
+        self._staged_secret_inputs.pop(plan_id, None)
         self._session_outputs.pop(plan_id, None)
 
     def clear_all_secrets(self) -> None:
@@ -118,18 +120,30 @@ class Executor:
         except (TypeError, ValueError, RecursionError):
             raise ExecutionError("Sensitive value could not be encoded into the ephemeral vault.") from None
 
-    def _stage_sensitive_params(self, spec, resolved, vault: SessionVault):
-        """Replace sensitive inputs with vault references immediately before skill execution."""
-        skill_params = resolved
+    def _stage_sensitive_params(
+        self, spec, resolved, vault: SessionVault, *, plan_id: str, node_id: str,
+    ):
+        """Replace sensitive values with stable vault handles before policy callbacks.
+
+        The cache is process-local and keyed by the immutable plan/node/parameter
+        identity. It lets an approval pause reuse the same unexpired handle
+        without creating orphan vault entries on each resume attempt.
+        """
+        skill_params = dict(resolved)
         secret_inputs: dict[str, SecretParamRef] = {}
+        staged = self._staged_secret_inputs.setdefault(plan_id, {})
         for param in spec.params:
             if not param.sensitive or param.name not in skill_params:
                 continue
             value = skill_params[param.name]
+            cache_key = (node_id, param.name)
             if isinstance(value, SecretParamRef):
                 reference = value
             else:
-                reference = vault.put_payload(self._encode_secret_payload(value))
+                reference = staged.get(cache_key)
+                if reference is None or not vault.contains(reference):
+                    reference = vault.put_payload(self._encode_secret_payload(value))
+            staged[cache_key] = reference
             skill_params[param.name] = reference
             secret_inputs[param.name] = reference
         return skill_params, secret_inputs
@@ -447,6 +461,11 @@ class Executor:
                 # marking the node running; a missing adapter must not strand a task.
                 binding = self.runtime.get(node.skill_name)
                 resolved = self._resolve_params(node, outputs_by_node, workspace, nodes_by_id)
+                # Sensitive plaintext must not reach risk callbacks, blocklist
+                # context construction, approval hashing, or policy diagnostics.
+                resolved, secret_inputs = self._stage_sensitive_params(
+                    spec, resolved, plan_vault, plan_id=plan_id, node_id=node.node_id,
+                )
                 decision = self.policy_gate.assess(
                     plan_digest=validated_plan.digest,
                     plan_id=plan_id,
@@ -523,7 +542,7 @@ class Executor:
                 binding_version = binding.version
                 if binding_version != spec.version:
                     raise SkillBindingError(f"Runtime version drift for {node.skill_name}.")
-                skill_params, secret_inputs = self._stage_sensitive_params(spec, resolved, plan_vault)
+                skill_params = resolved
                 secret_sink = f"v4_skill:{node.skill_name}" if secret_inputs else None
                 secret_capability = (
                     plan_vault.issue_local_sink_capability(secret_sink)
