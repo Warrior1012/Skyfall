@@ -197,9 +197,13 @@ def test_scoped_observations_are_separate_and_must_be_fresh(tmp_path):
 
 def test_switch_requires_consumed_policygate_receipt_and_explicit_switch_node(tmp_path):
     env = environment(tmp_path)
-    with pytest.raises(CrossAppError, match="human approval receipt"):
+    with pytest.raises(CrossAppError, match="not authorized"):
         env["controller"].switch(
             policy_context(env["scope"], "other-node"), "browser",
+        )
+    with pytest.raises(CrossAppError, match="human approval receipt"):
+        env["controller"].switch(
+            policy_context(env["scope"], "switch-browser", approval_id=None), "browser",
         )
     automatic = policy_context(env["scope"], "switch-browser", risk=RiskLevel.L1_AUTO, approval_id=None)
     with pytest.raises(CrossAppError, match="human approval receipt"):
@@ -630,7 +634,10 @@ def test_executor_refuses_to_resume_uncertain_desktop_action(tmp_path):
     assert recovery["outcome_unknown"] == 1
     policy = PolicyGate(registry, state)
     runtime = SkillRuntimeRegistry(registry)
-    runtime.register("desktop_action", 1, execute=lambda _ctx, _params: {})
+    runtime.register(
+        "desktop_action", 1, execute=lambda _ctx, _params: {},
+        verify=lambda _ctx, _params, _outputs: True,
+    )
     runtime.freeze()
     executor = Executor(registry, state, policy, runtime)
     with pytest.raises(ExecutionError, match="uncertain desktop outcome"):
