@@ -74,7 +74,7 @@ def _check_ollama(config: AppConfig, timeout: float) -> CheckResult:
     url = config.ollama_base_url.rstrip("/") + "/api/tags"
     request = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
-        opener = urllib.request.build_opener(_NoRedirectHandler())
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirectHandler())
         with opener.open(request, timeout=timeout) as response:
             if response.status != 200:
                 return CheckResult("Ollama", "WARN", "Local Ollama is not ready.")
