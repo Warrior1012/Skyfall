@@ -14,6 +14,8 @@ import math
 import threading
 import time
 from typing import Any, Callable, Mapping
+
+from .secret_vault import contains_credential_material
 from urllib.parse import urlsplit
 
 PROTOCOL_VERSION = "2025-03-26"
@@ -132,6 +134,8 @@ def _assert_privacy_filtered(value: Any, *, depth: int = 0) -> None:
     """Reject unfiltered visual/text/user-data fields before MCP serialization."""
     if depth > 12:
         raise MCPSecurityError("Service response nesting exceeds the supported limit.")
+    if contains_credential_material(value):
+        raise MCPSecurityError("Service response contains credential-like material that must remain local/private.")
     if isinstance(value, Mapping):
         for key, child in value.items():
             if not isinstance(key, str):

@@ -583,6 +583,8 @@ class StateStore:
             old = row["state"]
             if new_state not in _NODE_TRANSITIONS[old]:
                 raise StateError(f"Invalid node transition: {old} -> {new_state}.")
+            if output is not None and contains_credential_material(output):
+                raise StateError("Credential-like node output cannot be written to durable history.")
             output_json = _json_dump(output) if output is not None and self._history_enabled(con, plan_id) else None
             attempt_delta = 1 if new_state == "running" else 0
             started = now if new_state == "running" else None

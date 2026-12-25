@@ -12,7 +12,7 @@ from orchestrator.registry import SkillRegistry
 from orchestrator.skills.base import (
     CancellationToken, SkillBindingError, SkillRuntimeRegistry,
 )
-from orchestrator.state import StateStore
+from orchestrator.state import StateError, StateStore
 from orchestrator.workspace import Workspace
 
 
@@ -464,6 +464,56 @@ def test_credential_like_value_on_plain_skill_param_is_rejected_before_skill_cal
     assert objective == "[redacted]"
     assert credential not in params_json
     assert "[redacted]" in params_json
+
+
+def test_credential_like_skill_output_is_tainted_and_never_persisted(tmp_path):
+    from orchestrator.policy import TaintLabel
+
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    registry = SkillRegistry([
+        SkillSpec(
+            "produce_text", 1, "Return a string output.",
+            outputs=(OutputSpec("summary", ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"producer","skill":"produce_text","params":{}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    runtime.register("produce_text", 1, execute=lambda _ctx, _params: {"summary": credential})
+    runtime.freeze()
+
+    result = Executor(registry, store, policy, runtime).run(
+        validated, plan_id="plan-001", workspace=workspace,
+    )
+
+    assert result.status == "completed"
+    assert TaintLabel.SENSITIVE in policy.taint_ledger.get("producer", "summary")
+    with sqlite3.connect(store.path) as con:
+        output_json = con.execute(
+            "SELECT output_json FROM v4_plan_nodes WHERE plan_id='plan-001' AND node_id='producer'"
+        ).fetchone()[0]
+    assert output_json == "{}"
+
+
+def test_state_store_rejects_credential_like_output_even_when_called_directly(tmp_path):
+    credential = "ghp_abcdefghijklmnopqrstuvwxyz1234567890"
+    registry = SkillRegistry([
+        SkillSpec(
+            "plain", 1, "Test output persistence.",
+            outputs=(OutputSpec("summary", ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    validated, store, _policy, _runtime, _workspace = setup_plan(
+        tmp_path, registry,
+        '{"version":1,"nodes":[{"id":"plain","skill":"plain","params":{}}]}',
+    )
+    store.transition_node("plan-001", "plain", "running")
+    with pytest.raises(StateError, match="Credential-like node output"):
+        store.transition_node(
+            "plan-001", "plain", "completed",
+            output={"summary": credential},
+        )
 
 
 def test_sensitive_inputs_are_staged_before_policy_callbacks_and_reused_on_resume(tmp_path, monkeypatch):
