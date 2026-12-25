@@ -199,3 +199,58 @@ def test_speaker_serializes_concurrent_chunk_writes_in_submission_order():
         assert [values.tolist() for values in writes] == [[1, 2], [3, 4]]
         await speaker.close()
     run(scenario())
+
+
+
+def test_playback_worker_buffer_remains_valid_until_native_write_returns():
+    async def scenario():
+        backend = FakeBackend()
+        speaker = WindowsAudioPlayback(backend=backend, write_timeout_seconds=5)
+        await speaker.start(sample_rate=24_000)
+        stream = backend.outputs[0]
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+        observed = []
+
+        def delayed_write(samples):
+            entered.set()
+            release.wait(3)
+            observed.append(samples.copy())
+            finished.set()
+
+        stream.write = delayed_write
+        pcm = np.asarray([120, -120, 240, -240], dtype="<i2").tobytes()
+        task = asyncio.create_task(speaker.play_chunk(pcm, sample_rate=24_000))
+        assert await asyncio.to_thread(entered.wait, 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 2)
+        assert observed and np.any(observed[0])
+        assert stream.aborted and not speaker.active
+        await speaker.close()
+    run(scenario())
+
+
+def test_playback_write_timeout_aborts_stream_and_reports_failure():
+    async def scenario():
+        backend = FakeBackend()
+        speaker = WindowsAudioPlayback(
+            backend=backend, write_timeout_seconds=0.1,
+        )
+        await speaker.start(sample_rate=24_000)
+        stream = backend.outputs[0]
+        release = threading.Event()
+        def delayed_write(samples):
+            release.wait(2)
+        def abort():
+            stream.aborted = True
+            release.set()
+        stream.write = delayed_write
+        stream.abort = abort
+        pcm = np.asarray([120, -120], dtype="<i2").tobytes()
+        with pytest.raises(AudioPlaybackError, match="timed out"):
+            await speaker.play_chunk(pcm, sample_rate=24_000)
+        assert stream.aborted and not speaker.active
+        await speaker.close()
+    run(scenario())
