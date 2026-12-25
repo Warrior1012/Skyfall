@@ -13,6 +13,8 @@ from safety import SafetyGate
 
 from .contracts import ValidatedPlan
 from .executor import ExecutionResult, Executor
+from .gpu import GpuLeaseManager
+from .gpu_probe import optional_nvidia_smi_measurement_probe
 from .planner_llm import ConstrainedPlanner
 from .policy import PolicyGate
 from .recovery import RecoveryManager, RecoveryScan
@@ -73,6 +75,7 @@ class V4Session:
         skill_system: SkillSystem, policy: PolicyGate, executor: Executor,
         planner: ConstrainedPlanner, recovery: RecoveryManager,
         workspace_root: str | Path,
+        gpu_manager: GpuLeaseManager | None = None,
     ):
         self.config = config
         self.database = database
@@ -84,6 +87,7 @@ class V4Session:
         self.planner = planner
         self.recovery = recovery
         self.workspace_root = Path(workspace_root).expanduser().absolute()
+        self.gpu_manager = gpu_manager
 
     def propose(
         self, objective: str, *, cancellation: CancellationToken | None = None,
@@ -144,11 +148,15 @@ def build_v4_session(
     database_path: str | Path | None = None,
     workspace_root: str | Path | None = None,
     ollama_generate: Callable[..., str] | None = None,
+    gpu_manager: GpuLeaseManager | None = None,
+    readiness_probe: Callable[..., bool] | None = None,
+    unloader: Callable[[str], object] | None = None,
 ) -> V4Session:
     """Build the default session with local Ollama and no cloud provider path.
 
     ollama_generate is a test injection point. Production uses
     LLMProvider.ollama_generate and its localhost-only endpoint validation.
+    A single shared GpuLeaseManager owns all local planner/vision GPU leases.
     """
     config = config or load_config()
     db = database or Database(
@@ -158,22 +166,53 @@ def build_v4_session(
     if ollama_generate is None:
         provider = LLMProvider(config, safety_gate, db=db)
         local_generator = provider.ollama_generate
+        planner_readiness_probe = readiness_probe or provider.ollama_probe_ready
+        planner_unloader = unloader or provider.ollama_unload_model
     else:
         local_generator = ollama_generate
+        planner_readiness_probe = readiness_probe
+        planner_unloader = unloader
+
+    shared_gpu_manager = gpu_manager if gpu_manager is not None else GpuLeaseManager(
+        max_reserved_vram_mb=4608,
+        vram_probe=optional_nvidia_smi_measurement_probe(),
+    )
+    if not isinstance(shared_gpu_manager, GpuLeaseManager):
+        raise V4AppError("gpu_manager must be a GpuLeaseManager.")
+
+    planner_model = str(getattr(config, "ollama_model", "") or "").strip()
+    planner_gpu_manager = shared_gpu_manager if planner_readiness_probe is not None else None
+    if ollama_generate is None and not planner_model:
+        raise V4AppError("Configured ollama_model is required for local planning.")
 
     skill_system = build_skill_system(safety_gate, ollama_generate=local_generator)
     state_store = StateStore(db, save_history=config.save_history)
     policy = PolicyGate(
         skill_system.registry, state_store, blocklist_provider=db.get_blocklist,
     )
-    executor = Executor(skill_system.registry, state_store, policy, skill_system.runtime)
-    planner = ConstrainedPlanner(skill_system.registry, local_generator)
+    executor = Executor(
+        skill_system.registry, state_store, policy, skill_system.runtime,
+        gpu_manager=shared_gpu_manager,
+    )
+    planner = ConstrainedPlanner(
+        skill_system.registry,
+        local_generator,
+        gpu_manager=planner_gpu_manager,
+        model_name=planner_model if planner_gpu_manager is not None else None,
+        reserved_vram_mb=min(
+            int(getattr(config, "ollama_planner_reserved_vram_mb", 4096)),
+            shared_gpu_manager.max_reserved_vram_mb,
+        ),
+        readiness_probe=planner_readiness_probe,
+        unloader=planner_unloader,
+    )
     recovery = RecoveryManager(state_store, skill_system.registry)
     return V4Session(
         config=config, database=db, state_store=state_store,
         skill_system=skill_system, policy=policy, executor=executor,
         planner=planner, recovery=recovery,
         workspace_root=workspace_root or (DATA_DIR / "v4_workspaces"),
+        gpu_manager=shared_gpu_manager,
     )
 
 

@@ -490,27 +490,22 @@ def build_windows_hybrid_runtime(
         try:
             from llm_provider import LLMProvider
             from .gpu import GpuLeaseManager
-            from .gpu_probe import optional_nvidia_smi_probe
             from .vision import LocalVisionCandidateSelector
 
             vision_provider = LLMProvider(session.config, safety_gate, db=session.database)
-            executor = getattr(session, "executor", None)
-            vision_gpu_manager = getattr(executor, "gpu_manager", None)
-            if vision_gpu_manager is None:
-                vision_gpu_manager = GpuLeaseManager(
-                    max_reserved_vram_mb=4608,
-                    vram_probe=optional_nvidia_smi_probe(),
-                )
-                if executor is not None:
-                    executor.gpu_manager = vision_gpu_manager
+            vision_gpu_manager = getattr(session, "gpu_manager", None)
             if not isinstance(vision_gpu_manager, GpuLeaseManager):
-                raise WindowsHostError("The V4 executor GPU manager is not compatible with local vision.")
+                raise WindowsHostError(
+                    "V4Session must supply a single shared GpuLeaseManager for local vision."
+                )
             vision_selector = LocalVisionCandidateSelector(
                 vision_provider.ollama_generate_vision,
                 model_name=vision_model,
                 gpu_manager=vision_gpu_manager,
                 reserved_vram_mb=int(getattr(session.config, "ollama_vision_reserved_vram_mb", 4096)),
                 stop_check=controller.check,
+                readiness_probe=vision_provider.ollama_probe_ready,
+                unloader=vision_provider.ollama_unload_model,
             )
         except Exception as exc:
             raise WindowsHostError(
@@ -582,14 +577,18 @@ def build_windows_hybrid_runtime(
                 ttl_seconds=30.0,
                 max_candidates=80,
             )
+            observation_vram_epoch = vision_selector.gpu_manager.vram_epoch
             selection = vision_selector.select(
                 task_objective,
                 frame,
                 som_snapshot,
                 task_id=observation.observation_id,
+                observation_vram_epoch=observation_vram_epoch,
             )
             if selection is None:
                 return None
+            if type(selection.vram_epoch) is not int:
+                raise WindowsHostError("Vision selection is missing a verified VRAM epoch.")
             candidate = selection.candidate
             if candidate.source != "uia" or not candidate.actionable:
                 raise WindowsHostError("Vision selected a non-actionable OCR/geometry hint.")

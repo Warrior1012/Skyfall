@@ -389,6 +389,95 @@ class LLMProvider:
         except Exception:
             return False
 
+    def ollama_check_installed(self, model: str, *, stop_check=None) -> bool:
+        """Check whether a model appears in localhost Ollama /api/tags.
+
+        IMPORTANT: /api/tags only proves the model is installed on disk; it does
+        NOT prove the model is resident in VRAM or ready to generate.
+        """
+        base_url = _validate_local_url(self.config.ollama_base_url)
+        model_id = str(model or "").strip()
+        if (
+            not model_id or len(model_id) > 200
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", model_id)
+        ):
+            raise ProviderError("E_API_02", "Ollama model name is invalid.")
+        if stop_check is not None:
+            stop_check()
+        req = urllib.request.Request(f"{base_url}/api/tags", method="GET")
+        try:
+            with self._open_no_redirect(req) as response:
+                raw = _read_limited(response, 512 * 1024, stop_check=stop_check)
+        except SafetyError:
+            raise
+        except urllib.error.HTTPError as exc:
+            raise ProviderError("E_API_05", f"Ollama /api/tags returned HTTP {exc.code}.", http_status=exc.code) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ProviderError("E_API_05", f"Ollama /api/tags unreachable: {type(exc).__name__}.") from None
+        try:
+            data = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            raise ProviderError("E_API_03", "Malformed JSON payload from Ollama /api/tags.") from None
+        if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+            raise ProviderError("E_API_03", "Ollama /api/tags payload is missing a valid 'models' list.")
+        for entry in data["models"]:
+            if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+                raise ProviderError("E_API_03", "Ollama /api/tags payload contains a malformed model entry.")
+            if entry["name"].strip() == model_id:
+                return True
+        return False
+
+    def ollama_probe_ready(self, model: str, *, stop_check=None, keep_alive: str = "2m") -> bool:
+        """Verify local Ollama generation readiness using a bounded 1-token probe.
+
+        Unlike /api/tags, this sends a minimal generation request to localhost
+        Ollama and only returns True when a valid JSON response string arrives.
+        """
+        base_url = _validate_local_url(self.config.ollama_base_url)
+        model_id = str(model or "").strip()
+        if (
+            not model_id or len(model_id) > 200
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", model_id)
+        ):
+            raise ProviderError("E_API_02", "Ollama model name is invalid for readiness probe.")
+        if stop_check is not None:
+            stop_check()
+        body = json.dumps({
+            "model": model_id,
+            "prompt": "ping",
+            "stream": False,
+            "keep_alive": keep_alive,
+            "options": {"num_predict": 1},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}/api/generate",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with self._open_no_redirect(req) as response:
+                raw = _read_limited(response, 64 * 1024, stop_check=stop_check)
+        except SafetyError:
+            raise
+        except urllib.error.HTTPError as exc:
+            raise ProviderError(
+                "E_API_02" if exc.code == 404 else "E_API_05",
+                f"Ollama readiness probe returned HTTP {exc.code}.",
+                http_status=exc.code,
+            ) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise ProviderError("E_API_05", f"Ollama readiness probe unreachable: {type(exc).__name__}.") from None
+        try:
+            data = json.loads(raw)
+            content = data["response"]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            raise ProviderError("E_API_03", "Malformed JSON response from Ollama readiness probe.") from None
+        if not isinstance(content, str):
+            raise ProviderError("E_API_03", "Ollama readiness probe returned a non-text response.")
+        return True
+
+
     def cloud_chat(
         self,
         messages,

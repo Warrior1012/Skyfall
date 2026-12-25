@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from typing import Callable
 
+from .gpu import GpuError, GpuLeaseManager, ModelReadinessLevel
 from .planning import MAX_PLAN_BYTES, PlanValidationError, validate_plan_json
 from .registry import SkillRegistry
 from .contracts import ValidatedPlan
@@ -31,6 +32,11 @@ class ConstrainedPlanner:
         ollama_generate: Callable[..., str],
         *,
         max_output_tokens: int = 1024,
+        gpu_manager: GpuLeaseManager | None = None,
+        model_name: str | None = None,
+        reserved_vram_mb: int = 4096,
+        readiness_probe: Callable[..., bool] | None = None,
+        unloader: Callable[[str], object] | None = None,
     ):
         if not isinstance(registry, SkillRegistry) or not registry.frozen:
             raise PlannerError("Planner requires a frozen SkillRegistry.")
@@ -40,10 +46,94 @@ class ConstrainedPlanner:
             raise PlannerError(
                 f"max_output_tokens must be an integer from 1 to {MAX_PLANNER_OUTPUT_TOKENS}."
             )
+        if gpu_manager is not None and not isinstance(gpu_manager, GpuLeaseManager):
+            raise PlannerError("gpu_manager must be a GpuLeaseManager when supplied.")
+        cleaned_model = str(model_name or "").strip() if model_name is not None else None
+        if gpu_manager is not None:
+            if not cleaned_model or cleaned_model.casefold() == "planner":
+                raise PlannerError(
+                    "Planner requires the configured ollama_model name, not a placeholder."
+                )
+            if not callable(readiness_probe):
+                raise PlannerError(
+                    "GPU-managed planner requires a real local readiness_probe callable."
+                )
+            if type(reserved_vram_mb) is not int or not 128 <= reserved_vram_mb <= gpu_manager.max_reserved_vram_mb:
+                raise PlannerError("Planner VRAM reservation exceeds the configured GPU budget.")
         self.registry = registry
         # Bind this only to LLMProvider.ollama_generate, never cloud_chat.
         self._ollama_generate = ollama_generate
         self.max_output_tokens = max_output_tokens
+        self.gpu_manager = gpu_manager
+        self.model_name = cleaned_model
+        self.reserved_vram_mb = reserved_vram_mb
+        self._readiness_probe = readiness_probe
+        self._unloader = unloader
+
+    def _run_with_gpu_lease(
+        self,
+        prompt: str,
+        *,
+        task_id: str | None,
+        stop_check: Callable[[], None] | None,
+        max_tokens: int,
+    ) -> str:
+        if stop_check is not None:
+            stop_check()
+        if self.gpu_manager is None:
+            raw = self._ollama_generate(
+                prompt,
+                task_id=task_id,
+                stop_check=stop_check,
+                max_tokens=max_tokens,
+            )
+            if stop_check is not None:
+                stop_check()
+            return raw
+
+        lease_task_id = task_id or "planner-task"
+        try:
+            with self.gpu_manager.acquire(
+                lease_task_id,
+                "planner",
+                requested_vram_mb=self.reserved_vram_mb,
+                model_name=self.model_name,
+            ) as lease:
+                if self._unloader is not None:
+                    unloader = self._unloader
+                    model = self.model_name
+                    lease.register_unloader(
+                        f"planner:{model}",
+                        lambda: unloader(model),
+                    )
+                self.gpu_manager.transition_to_loading(self.model_name, lease=lease)
+                if stop_check is not None:
+                    stop_check()
+                if self._readiness_probe is None:
+                    raise PlannerError("GPU-managed planner cannot reach READY without a readiness probe.")
+                ready = self._readiness_probe(self.model_name, stop_check=stop_check)
+                if ready is not True:
+                    raise PlannerError("Local planner model failed readiness verification.")
+                self.gpu_manager.mark_model_ready(
+                    self.model_name,
+                    lease=lease,
+                    readiness_level=ModelReadinessLevel.GENERATION_READY,
+                )
+                if stop_check is not None:
+                    stop_check()
+                raw = self._ollama_generate(
+                    prompt,
+                    task_id=task_id,
+                    stop_check=stop_check,
+                    max_tokens=max_tokens,
+                )
+                if stop_check is not None:
+                    stop_check()
+                return raw
+        except GpuError as exc:
+            if stop_check is not None:
+                stop_check()
+            raise PlannerError(f"Local planner GPU lease failed ({type(exc).__name__}).") from None
 
     def _catalog(self) -> list[dict]:
         catalog = []
@@ -118,13 +208,9 @@ class ConstrainedPlanner:
             raise PlannerError("Bounded local prompt exceeds the planner size limit.")
         if type(max_tokens) is not int or not 1 <= max_tokens <= 512:
             raise PlannerError("Bounded local output is limited to 1–512 tokens.")
-        if stop_check is not None:
-            stop_check()
-        raw = self._ollama_generate(
+        raw = self._run_with_gpu_lease(
             prompt, task_id=None, stop_check=stop_check, max_tokens=max_tokens,
         )
-        if stop_check is not None:
-            stop_check()
         if not isinstance(raw, str) or not raw.strip():
             raise PlannerError("Local model returned an empty bounded response.")
         if len(raw.encode("utf-8")) > 4096:
@@ -144,16 +230,12 @@ class ConstrainedPlanner:
         deliberately propagated unchanged to the host. No repair or retry occurs.
         """
         prompt = self.build_prompt(objective)
-        if stop_check is not None:
-            stop_check()
-        raw = self._ollama_generate(
+        raw = self._run_with_gpu_lease(
             prompt,
             task_id=task_id,
             stop_check=stop_check,
             max_tokens=self.max_output_tokens,
         )
-        if stop_check is not None:
-            stop_check()
         if not isinstance(raw, str) or not raw.strip():
             raise PlannerError("Local model returned an empty or non-text plan.")
         if len(raw.encode("utf-8")) > MAX_PLAN_BYTES:
