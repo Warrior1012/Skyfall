@@ -64,7 +64,7 @@ def test_v4_schema_migration_is_versioned_and_idempotent(tmp_path):
     StateStore(path)
     StateStore(path)
     with sqlite3.connect(path) as con:
-        assert con.execute("SELECT version FROM v4_schema_migrations ORDER BY version").fetchall() == [(1,), (2,)]
+        assert con.execute("SELECT version FROM v4_schema_migrations ORDER BY version").fetchall() == [(1,), (2,), (3,)]
         assert con.execute("SELECT name FROM sqlite_master WHERE name='v4_plans'").fetchone()
 
 
