@@ -291,8 +291,59 @@ def _assert_no_password_fields(window, stop_check=None):
                 "Screen capture blocked because a password field is present.",
             )
 
+def _selected_state(control, control_type):
+    """Return a trusted UIA Toggle/SelectionItem state, or None when unavailable."""
+    kind = str(control_type or "").casefold()
+
+    def as_bool(value):
+        if type(value) is bool:
+            return value
+        if type(value) is int and value in (0, 1):
+            return bool(value)
+        return None
+
+    if kind == "checkbox":
+        probe = getattr(control, "get_toggle_state", None)
+        if callable(probe):
+            try:
+                state = as_bool(probe())
+                if state is not None:
+                    return state
+            except Exception:
+                pass
+        pattern = getattr(control, "iface_toggle", None)
+        if pattern is not None:
+            try:
+                state = as_bool(getattr(pattern, "CurrentToggleState", None))
+                if state is not None:
+                    return state
+            except Exception:
+                pass
+        return None
+
+    if kind in {"radiobutton", "tabitem"}:
+        probe = getattr(control, "is_selected", None)
+        if callable(probe):
+            try:
+                state = as_bool(probe())
+                if state is not None:
+                    return state
+            except Exception:
+                pass
+        pattern = getattr(control, "iface_selection_item", None)
+        if pattern is not None:
+            try:
+                state = as_bool(getattr(pattern, "CurrentIsSelected", None))
+                if state is not None:
+                    return state
+            except Exception:
+                pass
+    return None
+
+
 def _element_record(control):
     info = control.element_info
+    control_type = (getattr(info, "control_type", "") or "").strip()
     try:
         rect = control.rectangle()
         bounds = [int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)]
@@ -308,13 +359,20 @@ def _element_record(control):
         visible = False
     return {
         "name": (getattr(info, "name", "") or "").strip(),
-        "control_type": (getattr(info, "control_type", "") or "").strip(),
+        "control_type": control_type,
         "automation_id": (getattr(info, "automation_id", "") or "").strip(),
-        "enabled": enabled, "visible": visible, "bounds": bounds,
+        "enabled": enabled,
+        "visible": visible,
+        "selected": _selected_state(control, control_type),
+        "bounds": bounds,
     }
 
 def _fingerprint(records):
-    stable = [(r["name"], r["control_type"], r["automation_id"], r["enabled"], r["visible"]) for r in records]
+    stable = [
+        (r["name"], r["control_type"], r["automation_id"], r["enabled"],
+         r["visible"], r.get("selected"))
+        for r in records
+    ]
     return hashlib.sha256(repr(stable).encode("utf-8")).hexdigest()
 
 def _observe_window(window, context, *, max_elements: int = 80, stop_check=None):
@@ -379,6 +437,7 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
                         "enabled": record["enabled"],
                         "visible": record["visible"],
                         "sensitive": sensitive,
+                        "selected": record.get("selected"),
                         "bounds": record.get("bounds"),
                     })
             except SafetyError:
