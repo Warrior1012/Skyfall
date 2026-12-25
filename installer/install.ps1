@@ -14,6 +14,15 @@ $BackupApp = Join-Path $InstallRoot "app-backup-$Timestamp"
 $RuntimeRoot = Join-Path $InstallRoot "runtimes"
 $RuntimePath = Join-Path $RuntimeRoot "py311-$Timestamp"
 $StartMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Skyfall"
+$LauncherPath = Join-Path $InstallRoot "Skyfall.ps1"
+$McpLauncherPath = Join-Path $InstallRoot "Skyfall-MCP.ps1"
+$InstallationInfoPath = Join-Path $InstallRoot "INSTALLATION.txt"
+$HadPreviousLauncher = $false
+$HadPreviousMcpLauncher = $false
+$HadPreviousInstallationInfo = $false
+$PreviousLauncherContent = $null
+$PreviousMcpLauncherContent = $null
+$PreviousInstallationInfoContent = $null
 $Running = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
     $_.Name -match '^python(w)?\.exe$' -and $_.CommandLine -match '(skyfall_v4\.py|orchestrator\.mcp_stdio|orchestrator\.central_host)'
 }
@@ -50,9 +59,6 @@ try {
         Pop-Location
         Remove-Item Env:\PYTHONPATH -ErrorAction SilentlyContinue
     }
-    $LauncherPath = Join-Path $InstallRoot "Skyfall.ps1"
-    $McpLauncherPath = Join-Path $InstallRoot "Skyfall-MCP.ps1"
-    $InstallationInfoPath = Join-Path $InstallRoot "INSTALLATION.txt"
     $HadPreviousLauncher = Test-Path -LiteralPath $LauncherPath -PathType Leaf
     $HadPreviousMcpLauncher = Test-Path -LiteralPath $McpLauncherPath -PathType Leaf
     $HadPreviousInstallationInfo = Test-Path -LiteralPath $InstallationInfoPath -PathType Leaf
