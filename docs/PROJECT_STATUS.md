@@ -67,6 +67,20 @@ A milestone may be changed to **COMPLETE** only after:
 
 Automated tests, hosted CI and physical Windows acceptance are tracked separately as release evidence. A milestone being implemented does not imply that those acceptance gates have passed.
 
+## Repository maintenance baseline
+
+The following repository-hygiene tasks are complete on the tracking branch:
+
+- **DONE:** Replaced the 830-line, branch-mixed root README with a concise current-branch guide and explicit capability limitations.
+- **DONE:** Added this M21–M29 tracker as the single implementation-status source.
+- **DONE:** Added a documentation index and verified that its relative document links resolve.
+- **DONE:** Expanded `.gitignore` for local secrets, databases, Python caches, test output, packaging artifacts and temporary files.
+- **DONE:** Added `.editorconfig` for consistent UTF-8/LF/indentation defaults.
+- **DONE:** Updated Windows CI pull-request triggers to include `v3-*` and `v4-*` target branches.
+- **DONE:** Corrected stale PolicyGate/hybrid authority claims in the architecture docs and refreshed the PR description.
+- **PRESERVED:** No application source files, test fixtures, historical audit evidence or Git history were deleted.
+
 ## Update history
 
 - **2026-12-25:** Initial consolidated M21–M29 tracker created from the current `v4-hybrid-runtime` branch. No milestones marked complete.
+- **2026-12-25:** Repository README/docs/ignore/CI hygiene pass completed; M21–M29 statuses remain unchanged.
