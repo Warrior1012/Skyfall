@@ -325,11 +325,6 @@ def test_wake_word_ignores_ambient_speech_and_routes_command_through_v4(monkeypa
     runtimes = []
     watchers = []
 
-    def runtime_factory(objective):
-        runtime = FakeRuntime(gate)
-        runtimes.append((objective, runtime))
-        return runtime
-
     def watcher_factory(controller, speaker, **kwargs):
         watcher = FakeWatcher(controller, speaker, **kwargs)
         watchers.append(watcher)
