@@ -11,6 +11,11 @@ Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21�
 - [V4_FOUNDATION_PLAN.md](V4_FOUNDATION_PLAN.md) — V4 M0–M20 foundation history and original roadmap.
 - [V4_REFERENCE_FEATURES.md](V4_REFERENCE_FEATURES.md) — native Skyfall implementations inspired by Open Skydive and Freefall patterns; documents what is and is not actionable.
 
+## Packaging and releases
+
+- [M29 packaging](M29_PACKAGING.md) — per-user install/upgrade/uninstall, first-run checks, credential handling, logs, DB backup and release limitations.
+- [Supported applications](SUPPORTED_APPS.md) — conservative application/workflow compatibility matrix and certification criteria.
+
 ## Architecture and security
 
 - [V4_POLICY_MODEL.md](V4_POLICY_MODEL.md) — V4 DAG PolicyGate, monotonic risk floors, approvals and taint/provenance.
