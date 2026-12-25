@@ -263,7 +263,10 @@ def inspect_pipe_dacl_allowed_sids(pipe_handle) -> tuple[str, ...]:
         ctypes.byref(descriptor),
     )
     if result != 0 or not dacl.value:
-        raise WindowsSecurityError("Could not read the actual Named Pipe DACL.")
+        raise WindowsSecurityError(
+            f"Could not read the actual Named Pipe DACL (GetSecurityInfo={result}, "
+            f"winerror={ctypes.get_last_error()})."
+        )
     try:
         acl_info = _ACL_SIZE_INFORMATION()
         get_acl_info = advapi32.GetAclInformation
@@ -272,7 +275,9 @@ def inspect_pipe_dacl_allowed_sids(pipe_handle) -> tuple[str, ...]:
         if not get_acl_info(
             dacl, ctypes.byref(acl_info), ctypes.sizeof(acl_info), ACL_SIZE_INFORMATION_CLASS,
         ):
-            raise WindowsSecurityError("Could not inspect the Named Pipe ACL entries.")
+            raise WindowsSecurityError(
+                f"Could not inspect the Named Pipe ACL entries (winerror={ctypes.get_last_error()})."
+            )
         get_ace = advapi32.GetAce
         get_ace.argtypes = (ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p))
         get_ace.restype = wintypes.BOOL
@@ -283,14 +288,18 @@ def inspect_pipe_dacl_allowed_sids(pipe_handle) -> tuple[str, ...]:
         for index in range(acl_info.AceCount):
             ace_ptr = ctypes.c_void_p()
             if not get_ace(dacl, index, ctypes.byref(ace_ptr)):
-                raise WindowsSecurityError("Could not read a Named Pipe ACL entry.")
+                raise WindowsSecurityError(
+                    f"Could not read Named Pipe ACL entry {index} (winerror={ctypes.get_last_error()})."
+                )
             header = ctypes.cast(ace_ptr, ctypes.POINTER(_ACE_HEADER)).contents
             if header.AceType != 0:  # ACCESS_ALLOWED_ACE only; deny/object ACEs are not grants.
                 continue
             sid_ptr = ctypes.c_void_p(ace_ptr.value + 8)
             text = wintypes.LPWSTR()
             if not convert(sid_ptr, ctypes.byref(text)):
-                raise WindowsSecurityError("Could not decode a Named Pipe ACL SID.")
+                raise WindowsSecurityError(
+                    f"Could not decode Named Pipe ACL SID at entry {index} (winerror={ctypes.get_last_error()})."
+                )
             try:
                 values.append(ctypes.wstring_at(text))
             finally:

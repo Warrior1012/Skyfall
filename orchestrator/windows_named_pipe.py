@@ -319,7 +319,10 @@ class WindowsNamedPipeServer:
         if self._startup_error is not None:
             error = self._startup_error
             self.stop()
-            raise HostIPCError("E_IPC_PIPE_START", f"Named Pipe listener startup failed ({type(error).__name__}).")
+            raise HostIPCError(
+                "E_IPC_PIPE_START",
+                f"Named Pipe listener startup failed ({type(error).__name__}): {error}",
+            )
 
     def _mark_ready(self, handle) -> None:
         try:
@@ -327,7 +330,7 @@ class WindowsNamedPipeServer:
             if set(dacl) != {self.expected_user_sid, "S-1-5-18"}:
                 raise HostIPCError(
                     "E_IPC_DACL",
-                    "Created Named Pipe DACL must grant access only to the intended user SID and SYSTEM.",
+                    f"Created Named Pipe DACL SID set mismatch: {dacl!r}.",
                 )
             with self._state_lock:
                 self._observed_dacl_sids = dacl
