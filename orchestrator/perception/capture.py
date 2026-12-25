@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import hashlib
 import time
 from typing import Callable
+from uuid import uuid4
 
 import numpy as np
 
@@ -83,6 +84,10 @@ class ScopedDesktopObservation:
                 raise CaptureContractError("Captured frame requires a validated CoordinateTransform.")
             if self.frame.shape[1::-1] != self.transform.crop_size:
                 raise CaptureContractError("Captured frame dimensions do not match the coordinate transform.")
+            try:
+                self.frame.setflags(write=False)
+            except Exception:
+                raise CaptureContractError("Captured frame could not be made read-only.") from None
             if not isinstance(self.captured_monotonic, (int, float)):
                 raise CaptureContractError("Capture timestamp is missing.")
             if self.captured_window_id != self.observation.window.window_id:
@@ -165,7 +170,10 @@ def _make_observation(raw: dict, *, ttl_seconds: float) -> DesktopObservation:
                 automation_id=item.get("automation_id") or "",
                 visible=item.get("visible"),
                 enabled=item.get("enabled"),
-                bounds=tuple(item["bounds"]) if item.get("bounds") is not None else None,
+                # UIA labels are semantic anchors. Geometry is carried separately
+                # by CoordinateTransform; do not force negative secondary-monitor
+                # desktop coordinates through the older non-negative bounds contract.
+                bounds=None,
                 sensitive=item.get("sensitive"),
             ))
         except Exception as exc:
@@ -173,7 +181,7 @@ def _make_observation(raw: dict, *, ttl_seconds: float) -> DesktopObservation:
                 f"UIA observer returned an invalid control record ({type(exc).__name__})."
             ) from None
     return DesktopObservation(
-        observation_id=__import__("uuid").uuid4().hex,
+        observation_id=uuid4().hex,
         source=EvidenceSource.UIA,
         window=WindowIdentity(
             pid=pid,
@@ -296,7 +304,10 @@ def observe_desktop(
         except Exception:
             # Do not keep a rejected screenshot alive after identity/drift failure.
             if isinstance(frame, np.ndarray):
-                frame.fill(0)
+                try:
+                    frame.fill(0)
+                except Exception:
+                    pass
             raise
     except CaptureContractError:
         raise
