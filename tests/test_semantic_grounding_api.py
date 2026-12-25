@@ -291,16 +291,29 @@ def test_observation_id_fingerprint_pid_hwnd_and_ttl_are_identity_bound():
 
 
 def test_candidate_identity_and_fingerprint_tampering_fail_closed():
-    snapshot = _snapshot(uia=[_uia()])
+    snapshot = _snapshot(
+        uia=[_uia()],
+        ocr=[{"text": "Status", "confidence": 0.8, "bounds": [80, 70, 140, 90]}],
+    )
     duplicate_ids = replace(
         snapshot,
         candidates=(
             snapshot.candidates[0],
-            replace(snapshot.candidates[0], candidate_id=2),
+            replace(snapshot.candidates[1], candidate_id=1),
         ),
     )
-    with pytest.raises(GroundingError, match="fingerprint|contiguous"):
+    with pytest.raises(GroundingError, match="duplicate candidate IDs"):
         duplicate_ids.validate()
+
+    tampered_candidate = replace(
+        snapshot,
+        candidates=(
+            replace(snapshot.candidates[0], desktop_bounds=(11, 10, 61, 40)),
+            snapshot.candidates[1],
+        ),
+    )
+    with pytest.raises(GroundingError, match="coordinates|fingerprint"):
+        tampered_candidate.validate()
 
     changed_ttl = replace(snapshot, ttl_seconds=snapshot.ttl_seconds + 1)
     with pytest.raises(GroundingError, match="fingerprint"):
