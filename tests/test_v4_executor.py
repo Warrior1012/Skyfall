@@ -1,4 +1,5 @@
 """M5 tests for sequential DAG execution, approvals, verification and cancellation."""
+import sqlite3
 import pytest
 
 from orchestrator.contracts import (

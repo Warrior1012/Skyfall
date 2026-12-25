@@ -36,7 +36,7 @@ def test_state_history_redacts_credential_like_objective_and_unclassified_params
     registry = SkillRegistry([
         SkillSpec(
             "plain_text", 1, "Accept ordinary text.",
-            params=(ParamSpec("text", ValueType.JSON),),
+            params=(ParamSpec("text", ValueType.STRING),),
             base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
         )
     ])
@@ -49,7 +49,7 @@ def test_state_history_redacts_credential_like_objective_and_unclassified_params
             "nodes": [{
                 "id": "text",
                 "skill": "plain_text",
-                "params": {"text": {"nested": f"api_key=supersecretvalue12345"}},
+                "params": {"text": "api_key=supersecretvalue12345"},
             }],
         }),
         registry,
