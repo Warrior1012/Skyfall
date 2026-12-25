@@ -53,6 +53,9 @@ def observation_from_uia_snapshot(snapshot: dict, *, ttl_seconds: float = 5.0) -
     ):
         raise WindowsHostError("V4 UIA snapshot does not contain a valid window identity.")
     raw_elements = snapshot.get("elements")
+    tree_complete = snapshot.get("tree_complete", False)
+    if type(tree_complete) is not bool:
+        raise WindowsHostError("V4 UIA snapshot tree completeness flag is invalid.")
     if not isinstance(raw_elements, list) or len(raw_elements) > 80:
         raise WindowsHostError("V4 UIA snapshot control list is invalid or oversized.")
     elements = []
@@ -83,6 +86,7 @@ def observation_from_uia_snapshot(snapshot: dict, *, ttl_seconds: float = 5.0) -
         observed_monotonic=time.monotonic(),
         ttl_seconds=ttl_seconds,
         host_fingerprint=host_fingerprint,
+        tree_complete=tree_complete,
     )
 
 
@@ -207,11 +211,21 @@ class LocalHybridStepProposer:
             params = {"control_type": control_type}
             if automation_id:
                 params["automation_id"] = automation_id
-            if control_type in {"CheckBox", "RadioButton", "TabItem"} and target.selected is not None:
+            if control_type == "CheckBox":
+                if target.selected is None:
+                    raise WindowsHostError("A CheckBox click requires a trusted pre-action UIA toggle state.")
                 params["selected_before"] = target.selected
+                postcondition = "The exact CheckBox UIA selected state toggles from its observed pre-action state."
+            elif control_type in {"RadioButton", "TabItem"}:
+                if target.selected is not None:
+                    params["selected_before"] = target.selected
+                postcondition = f"The exact {control_type} UIA selection state is selected after the click."
+            elif control_type in {"Button", "Hyperlink", "MenuItem"}:
+                postcondition = "The exact target becomes absent in a complete UIA tree, disabled, or hidden."
+            else:
+                raise WindowsHostError("No bounded postcondition is supported for this clickable control type.")
             action_type = "click_control"
             intended = f"Click the visible UIA {control_type} control '{label}'."
-            postcondition = "The UIA tree or visible UI state changes after the click."
         else:
             text_value = item["text"]
             if control_type.casefold() != "edit" or not isinstance(text_value, str) or not text_value or len(text_value) > 2000:
@@ -620,11 +634,21 @@ def build_windows_hybrid_runtime(
                 params = {"control_type": target.control_type}
                 if target.automation_id:
                     params["automation_id"] = target.automation_id
-                if target.control_type in {"CheckBox", "RadioButton", "TabItem"} and target.selected is not None:
+                if target.control_type == "CheckBox":
+                    if target.selected is None:
+                        raise WindowsHostError("A CheckBox click requires a trusted pre-action UIA toggle state.")
                     params["selected_before"] = target.selected
+                    postcondition = "The exact CheckBox UIA selected state toggles from its observed pre-action state."
+                elif target.control_type in {"RadioButton", "TabItem"}:
+                    if target.selected is not None:
+                        params["selected_before"] = target.selected
+                    postcondition = f"The exact {target.control_type} UIA selection state is selected after the click."
+                elif target.control_type in {"Button", "Hyperlink", "MenuItem"}:
+                    postcondition = "The exact target becomes absent in a complete UIA tree, disabled, or hidden."
+                else:
+                    raise WindowsHostError("No bounded postcondition is supported for this clickable control type.")
                 action_type = "click_control"
                 intended = f"Click the visible UIA {target.control_type} control '{target.label}'."
-                postcondition = "The UIA tree or visible UI state changes after the click."
             elif selection.action_type == "type_text":
                 text_value = selection.text_value
                 if target.control_type.casefold() != "edit" or not isinstance(text_value, str):
@@ -733,13 +757,12 @@ def build_windows_hybrid_runtime(
                 params = {}
             control_type = str(params.get("control_type", ""))
             selected_before = params.get("selected_before")
-            if control_type in {"CheckBox", "RadioButton", "TabItem"} and type(selected_before) is bool:
-                # CheckBox activation toggles the prior state. RadioButton and
-                # TabItem activation select the target. The expected state is
-                # derived from the pre-action UIA observation, never model text.
-                expected_selected = (
-                    not selected_before if control_type == "CheckBox" else True
-                )
+            if control_type in {"CheckBox", "RadioButton", "TabItem"}:
+                if control_type == "CheckBox" and type(selected_before) is not bool:
+                    raise WindowsHostError("A CheckBox postcondition requires its bound pre-action selected state.")
+                # CheckBox activation toggles the observed state. RadioButton
+                # and TabItem activation must leave the exact target selected.
+                expected_selected = not selected_before if control_type == "CheckBox" else True
                 kind = (
                     PostconditionKind.CONTROL_SELECTED
                     if expected_selected else PostconditionKind.CONTROL_UNSELECTED
@@ -750,10 +773,14 @@ def build_windows_hybrid_runtime(
                     target_control_id=_uia_postcondition_target_id(proposal),
                     target_control_type=control_type,
                 )
-            return PostconditionSpec(
-                condition_id="uia_tree_changed",
-                kind=PostconditionKind.READBACK_MATCH,
-            )
+            if control_type in {"Button", "Hyperlink", "MenuItem"}:
+                return PostconditionSpec(
+                    condition_id="uia_target_inactive",
+                    kind=PostconditionKind.CONTROL_INACTIVE,
+                    target_control_id=_uia_postcondition_target_id(proposal),
+                    target_control_type=control_type,
+                )
+            raise WindowsHostError("No trusted postcondition is defined for this clickable control type.")
         if proposal.action_type == "type_text":
             return PostconditionSpec(
                 condition_id="edit_value_matches",
@@ -761,16 +788,23 @@ def build_windows_hybrid_runtime(
             )
         raise WindowsHostError("No trusted M25 postcondition mapping exists for this action type.")
 
-    _click_adapter_id = "windows_host.uia_tree_change.v1"
     _uia_selection_adapter_id = "windows_host.uia_selection.v1"
+    _uia_inactive_adapter_id = "windows_host.uia_inactive.v1"
     _edit_adapter_id = "windows_host.edit_readback.v1"
 
     def postcondition_evidence_provider(proposal, spec, post_observation, output):
-        if spec.kind in {PostconditionKind.CONTROL_SELECTED, PostconditionKind.CONTROL_UNSELECTED}:
+        if spec.kind in {
+            PostconditionKind.CONTROL_SELECTED,
+            PostconditionKind.CONTROL_UNSELECTED,
+            PostconditionKind.CONTROL_INACTIVE,
+        }:
             if proposal.action_type != "click_control" or spec.condition_id != "uia_target_selection":
                 raise WindowsHostError("Windows host received an unsupported UIA selection postcondition.")
-            control_type = str(proposal.params.get("control_type", ""))
-            automation_id = str(proposal.params.get("automation_id", ""))
+            params = getattr(proposal, "params", None)
+            if not callable(getattr(params, "get", None)):
+                params = {}
+            control_type = str(params.get("control_type", ""))
+            automation_id = str(params.get("automation_id", ""))
             matches = [
                 element for element in post_observation.elements
                 if element.label == proposal.target_label
@@ -792,16 +826,14 @@ def build_windows_hybrid_runtime(
                 control_type=control_type,
                 present=target is not None,
                 enabled=target.enabled if target is not None else None,
+                visible=target.visible if target is not None else None,
                 selected=target.selected if target is not None else None,
-                tree_complete=False,
+                tree_complete=post_observation.tree_complete,
             ),)
 
         if spec.kind != PostconditionKind.READBACK_MATCH:
             raise WindowsHostError("Windows host received an unsupported postcondition kind.")
-        if proposal.action_type == "click_control" and spec.condition_id == "uia_tree_changed":
-            adapter_id = _click_adapter_id
-            matched = post_observation.fingerprint != proposal.fingerprint
-        elif proposal.action_type == "type_text" and spec.condition_id == "edit_value_matches":
+        if proposal.action_type == "type_text" and spec.condition_id == "edit_value_matches":
             adapter_id = _edit_adapter_id
             matched = isinstance(output, dict) and output.get("edit_readback_matched") is True
             readback_time = output.get("edit_readback_observed_monotonic") if isinstance(output, dict) else None
@@ -815,19 +847,15 @@ def build_windows_hybrid_runtime(
             window_id=post_observation.window.window_id,
             observation_id=post_observation.observation_id,
             observation_fingerprint=post_observation.fingerprint,
-            observed_monotonic=(
-                readback_time
-                if proposal.action_type == "type_text"
-                else post_observation.observed_monotonic
-            ),
+            observed_monotonic=readback_time,
             adapter_id=adapter_id,
             condition_id=spec.condition_id,
             matched=matched,
         ),)
 
     postcondition_policy = EvaluationPolicy(
-        trusted_uia_adapters=frozenset({_uia_selection_adapter_id}),
-        trusted_readback_adapters=frozenset({_click_adapter_id, _edit_adapter_id}),
+        trusted_uia_adapters=frozenset({_uia_selection_adapter_id, _uia_inactive_adapter_id}),
+        trusted_readback_adapters=frozenset({_edit_adapter_id}),
     )
 
     return build_v4_hybrid_runtime(
