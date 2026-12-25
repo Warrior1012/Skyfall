@@ -78,6 +78,7 @@ class RealtimeSession:
         )
         self._state = RealtimeSessionState.CREATED
         self._lock = asyncio.Lock()
+        self._closed_event = asyncio.Event()
         self._worker_task = None
         self._deadline_task = None
         self._latest_observation: DesktopObservation | None = None
@@ -136,15 +137,27 @@ class RealtimeSession:
             raise RealtimeSessionError("Cloud consent is not accepted in PRIVATE/local mode.")
 
         try:
+            if self._state != RealtimeSessionState.STARTING or self._closing:
+                raise RealtimeSessionError("Realtime session was stopped before provider connection.")
             await asyncio.wait_for(self.provider.connect(self.config), timeout=10.0)
-            self._state = RealtimeSessionState.RUNNING
-            self._worker_task = asyncio.create_task(
-                self._run_workers(), name="skyfall-m30-provider-workers",
-            )
-            self._deadline_task = asyncio.create_task(
-                self._duration_guard(), name="skyfall-m30-duration-guard",
-            )
+            async with self._lock:
+                if self._state != RealtimeSessionState.STARTING or self._closing:
+                    startup_cancelled = True
+                else:
+                    startup_cancelled = False
+                    self._state = RealtimeSessionState.RUNNING
+                    self._worker_task = asyncio.create_task(
+                        self._run_workers(), name="skyfall-m30-provider-workers",
+                    )
+                    self._deadline_task = asyncio.create_task(
+                        self._duration_guard(), name="skyfall-m30-duration-guard",
+                    )
+            if startup_cancelled:
+                raise RealtimeSessionError("Realtime session was stopped during provider connection.")
         except Exception:
+            if self._closing:
+                await self._closed_event.wait()
+                raise RealtimeSessionError("Realtime session was stopped during startup.") from None
             self._failed = True
             self._failure_code = "provider_connect_failed"
             await self.stop(reason=self._failure_code, preserve_failure=True)
@@ -238,44 +251,61 @@ class RealtimeSession:
 
     async def stop(self, *, reason: str = "user_stop", preserve_failure: bool = False) -> None:
         """Stop transport, wipe queued media and cancel the linked active task."""
+        current = asyncio.current_task()
+        wait_for_existing_stop = False
         async with self._lock:
-            if self._state == RealtimeSessionState.STOPPED:
+            if self._closed_event.is_set():
                 return
             if self._state == RealtimeSessionState.STOPPING:
-                return
-            was_failed = self._failed or self._state == RealtimeSessionState.FAILED or preserve_failure
-            self._state = RealtimeSessionState.STOPPING
-            self._closing = True
-        current = asyncio.current_task()
+                # A worker/deadline that is already part of cleanup must not
+                # wait on the external stop caller that is awaiting that worker.
+                wait_for_existing_stop = current not in {
+                    self._worker_task, self._deadline_task,
+                }
+            else:
+                was_failed = self._failed or self._state == RealtimeSessionState.FAILED or preserve_failure
+                self._state = RealtimeSessionState.STOPPING
+                self._closing = True
+        if wait_for_existing_stop:
+            await self._closed_event.wait()
+            return
+        if self._state == RealtimeSessionState.STOPPING and current not in {
+            self._worker_task, self._deadline_task,
+        } and self._closed_event.is_set():
+            return
+        was_failed = self._failed or self._state == RealtimeSessionState.STOPPING and preserve_failure
         for task in (self._deadline_task, self._worker_task):
             if task is not None and task is not current and not task.done():
                 task.cancel()
-        await self.frame_queue.close()
-        await self.audio_queue.close()
-        if self._worker_task is not None and self._worker_task is not current:
-            await asyncio.gather(self._worker_task, return_exceptions=True)
-        if self._deadline_task is not None and self._deadline_task is not current:
-            await asyncio.gather(self._deadline_task, return_exceptions=True)
         try:
-            await asyncio.wait_for(self.provider.close(), timeout=5.0)
-        except Exception:
-            if not was_failed:
-                was_failed = True
-                self._failure_code = "provider_close_failed"
-        self._latest_observation = None
-        self._provider_text_tail = ""
-        state_value = getattr(getattr(self.task_controller, "state", None), "value", None)
-        terminal = {
-            TaskState.CANCELLED.value, TaskState.COMPLETED.value,
-            TaskState.OUTCOME_UNKNOWN.value, TaskState.FAILED.value,
-        }
-        if state_value not in terminal:
+            await self.frame_queue.close()
+            await self.audio_queue.close()
+            if self._worker_task is not None and self._worker_task is not current:
+                await asyncio.gather(self._worker_task, return_exceptions=True)
+            if self._deadline_task is not None and self._deadline_task is not current:
+                await asyncio.gather(self._deadline_task, return_exceptions=True)
             try:
-                self.task_controller.cancel(reason[:200])
+                await asyncio.wait_for(self.provider.close(), timeout=5.0)
             except Exception:
-                was_failed = True
-        self._state = RealtimeSessionState.FAILED if was_failed else RealtimeSessionState.STOPPED
-        self._failed = was_failed
+                if not was_failed:
+                    was_failed = True
+                    self._failure_code = "provider_close_failed"
+            self._latest_observation = None
+            self._provider_text_tail = ""
+            state_value = getattr(getattr(self.task_controller, "state", None), "value", None)
+            terminal = {
+                TaskState.CANCELLED.value, TaskState.COMPLETED.value,
+                TaskState.OUTCOME_UNKNOWN.value, TaskState.FAILED.value,
+            }
+            if state_value not in terminal:
+                try:
+                    self.task_controller.cancel(reason[:200])
+                except Exception:
+                    was_failed = True
+        finally:
+            self._failed = was_failed
+            self._state = RealtimeSessionState.FAILED if was_failed else RealtimeSessionState.STOPPED
+            self._closed_event.set()
 
     async def _duration_guard(self) -> None:
         await asyncio.sleep(self.config.max_duration_seconds)
