@@ -434,7 +434,7 @@ On the review branch `v4-hybrid-runtime`, the V4 CLI includes an opt-in one-task
 :hybrid Save the current Notepad document
 ```
 
-The CLI asks whether to use `LIVE`; anything other than the exact word `LIVE` uses `DRY_RUN`. LIVE requires the native Windows keyboard/mouse takeover hooks to install successfully. Each click or text-entry action needs its own typed approval (`YES` for L2, `APPROVE` for L3). Double-tap Esc cancels; physical input during a dispatched action takes control away from the agent. When the local planner proposes no further action, a person must inspect the application and type `DONE` before the task is reported complete.
+The CLI asks whether to use `LIVE`; anything other than the exact word `LIVE` uses `DRY_RUN`. LIVE requires the native Windows keyboard/mouse takeover hooks to install successfully. Each click or text-entry action needs its own typed approval (`YES` for L2, `APPROVE` for L3). The always-on-top `STOP SKYFALL` window, double-tap Esc, or Ctrl+Alt+Esc cancels; Ctrl+C stops the CLI. Physical input during a dispatched action takes control away from the agent. When the local planner proposes no further action, a person must inspect the application and type `DONE` before the task is reported complete.
 
 The Windows host uses the existing V4 privacy-gated UIA observer. It does not send screenshots or raw screen frames to the local planner. It supports only exact visible UIA control clicks and explicitly approved text entry into a non-sensitive Edit control. It does not expose shell commands, arbitrary coordinates, general keyboard shortcuts, browser navigation or arbitrary filesystem access. A failed or uncertain action is never retried automatically.
 

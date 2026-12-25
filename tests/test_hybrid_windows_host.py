@@ -112,3 +112,69 @@ def test_local_proposer_allows_only_literal_text_from_user_objective():
 
     with pytest.raises(WindowsHostError, match="exact substring"):
         proposer("Type the account name into the Search field", obs, ())
+
+
+
+def test_local_proposer_propagates_task_stop_into_generation():
+    from orchestrator.runtime_control import TaskController, RuntimeControlError
+    obs = observation_from_uia_snapshot(_snapshot())
+    controller = TaskController("Click Save")
+    controller.cancel("stop_during_planning")
+    called = []
+    def generate(prompt, *, max_tokens, stop_check):
+        called.append(True)
+        stop_check()
+        return '{"action":"complete"}'
+    proposer = LocalHybridStepProposer(generate, _gate(), stop_check=controller.check)
+    with pytest.raises(RuntimeControlError):
+        proposer("Click Save", obs, ())
+    assert called == []
+
+
+
+def test_visible_stop_control_cancels_task(monkeypatch):
+    import sys
+    import time
+    from types import SimpleNamespace
+    import orchestrator.windows_host as windows_host
+    from orchestrator.runtime_control import TaskController, TaskState
+
+    class FakeRoot:
+        def __init__(self):
+            self.destroyed = False
+            self.callback = None
+            self.button = None
+        def title(self, value): pass
+        def attributes(self, *args): pass
+        def resizable(self, *args): pass
+        def winfo_screenwidth(self): return 1200
+        def geometry(self, value): self.geometry_value = value
+        def protocol(self, name, callback): self.close_callback = callback
+        def after(self, milliseconds, callback): self.callback = callback
+        def update_idletasks(self): pass
+        def mainloop(self):
+            while not self.destroyed:
+                callback, self.callback = self.callback, None
+                if callback:
+                    callback()
+                time.sleep(0.005)
+        def destroy(self): self.destroyed = True
+
+    fake_root = FakeRoot()
+    class FakeButton:
+        def __init__(self, root, **kwargs):
+            self.command = kwargs["command"]
+            root.button = self
+        def pack(self, **kwargs): pass
+        def invoke(self): self.command()
+
+    fake_tk = SimpleNamespace(Tk=lambda: fake_root, Button=FakeButton)
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "tkinter", fake_tk)
+    controller = TaskController("Save document")
+    stop = windows_host.VisibleStopControl(controller)
+    assert stop.start(timeout=1.0) is True
+    assert fake_root.button is not None
+    fake_root.button.invoke()
+    assert controller.state == TaskState.CANCELLED
+    stop.stop()

@@ -83,3 +83,26 @@ def test_held_input_release_failure_is_retained_for_cleanup_retry():
     )
     assert retried == ("key:CTRL",)
     assert tracker.last_release_errors == ()
+
+
+
+def test_ctrl_alt_escape_cancels_even_when_monitor_is_not_armed():
+    ctrl = TaskController("Edit a document")
+    cancelled = []
+    mon = UserInputMonitor(ctrl, on_cancel=lambda: cancelled.append(True))
+    assert mon.handle_event("key_down", 0x11, now_monotonic=1.0) is False
+    assert mon.handle_event("key_down", 0x12, now_monotonic=1.1) is False
+    assert mon.handle_event("key_down", 0x1B, now_monotonic=1.2) is True
+    assert ctrl.state == TaskState.CANCELLED
+    assert cancelled == [True]
+
+
+def test_agent_tagged_ctrl_alt_escape_does_not_cancel():
+    ctrl = TaskController("Edit a document")
+    mon = UserInputMonitor(ctrl)
+    assert mon.handle_event("key_down", 0x11, tagged=True) is False
+    assert mon.handle_event("key_down", 0x12, tagged=True) is False
+    assert mon.handle_event("key_down", 0x1B, tagged=True) is False
+    assert ctrl.state == TaskState.PENDING
+    assert mon.handle_event("key_down", 0x1B, now_monotonic=2.0) is False
+    assert ctrl.state == TaskState.PENDING

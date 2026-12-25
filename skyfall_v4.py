@@ -10,7 +10,7 @@ from llm_provider import ProviderError
 from orchestrator.app import V4AppError, build_v4_session
 from orchestrator.action_contract import ExecutionMode
 from orchestrator.contracts import ParamRef, RiskLevel
-from orchestrator.windows_host import WindowsHostError, build_windows_hybrid_runtime
+from orchestrator.windows_host import VisibleStopControl, WindowsHostError, build_windows_hybrid_runtime
 from orchestrator.locking import InstanceAlreadyRunning, SingleInstanceLock
 from orchestrator.memory import MemoryStore, MemoryStoreError
 from orchestrator.planner_llm import PlannerError
@@ -245,12 +245,20 @@ def _run_hybrid_task(session, objective: str) -> None:
         completion_verifier=verify_completion,
         proposal_preview=preview,
     )
+    stop_window = None
     if mode == ExecutionMode.LIVE:
-        print("\\nLIVE mode: double-tap Esc to cancel. Physical input during an action pauses control for you.")
+        print("\\nLIVE mode: use the visible STOP SKYFALL window, double-tap Esc, or Ctrl+Alt+Esc to cancel.")
+        print("Ctrl+C also stops the CLI. Physical input during a dispatched action takes control away.")
         print("Keep the target app visible and do not use a window containing secrets.")
         if not runtime.start_windows_controls():
             runtime.stop_windows_controls()
             print("LIVE refused: native keyboard/mouse takeover hooks could not be installed.")
+            return
+        stop_window = VisibleStopControl(runtime.controller)
+        if not stop_window.start():
+            stop_window.stop()
+            runtime.stop_windows_controls()
+            print("LIVE refused: the visible STOP SKYFALL window could not be created.")
             return
     try:
         result = runtime.loop.run()
@@ -263,6 +271,8 @@ def _run_hybrid_task(session, objective: str) -> None:
         if result.status == "outcome_unknown":
             print("The action may have run. Inspect the application before taking any further action; Skyfall did not retry.")
     finally:
+        if stop_window is not None:
+            stop_window.stop()
         runtime.stop_windows_controls()
 
 

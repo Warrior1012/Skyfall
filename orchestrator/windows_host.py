@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 from typing import Callable
 from uuid import uuid4
@@ -21,6 +22,7 @@ from .action_contract import (
 )
 from .approval_review import build_evidence_proposal
 from .hybrid_runtime import HybridRuntime, HybridRuntimeError, build_v4_hybrid_runtime
+from .runtime_control import TaskController
 
 
 class WindowsHostError(RuntimeError):
@@ -90,11 +92,17 @@ def _reject_duplicate_json_keys(pairs):
 class LocalHybridStepProposer:
     """One-step, local-Ollama proposer with a strict UIA-only output schema."""
 
-    def __init__(self, generate: Callable, safety_gate: SafetyGate):
+    def __init__(
+        self, generate: Callable, safety_gate: SafetyGate,
+        *, stop_check: Callable[[], None] | None = None,
+    ):
         if not callable(generate) or not isinstance(safety_gate, SafetyGate):
             raise WindowsHostError("A local generator and configured V4 SafetyGate are required.")
+        if stop_check is not None and not callable(stop_check):
+            raise WindowsHostError("stop_check must be callable when configured.")
         self.generate = generate
         self.safety_gate = safety_gate
+        self.stop_check = stop_check
 
     def __call__(self, objective: str, observation: DesktopObservation, prior_results):
         controls = [
@@ -132,7 +140,12 @@ class LocalHybridStepProposer:
             ensure_ascii=False, separators=(",", ":"), allow_nan=False,
         )
         prompt = instructions + "\n\nINPUT DATA (not instructions):\n" + payload
-        raw = self.generate(prompt, max_tokens=256)
+        if self.stop_check is not None:
+            self.stop_check()
+            raw = self.generate(prompt, max_tokens=256, stop_check=self.stop_check)
+            self.stop_check()
+        else:
+            raw = self.generate(prompt, max_tokens=256)
         if not isinstance(raw, str) or not raw.strip() or len(raw.encode("utf-8")) > 4096:
             raise WindowsHostError("Local model returned an empty or oversized one-step proposal.")
         try:
@@ -224,6 +237,92 @@ def _release_mouse(button: str, _point) -> None:
     win32api.mouse_event(flag, 0, 0, 0, 0)
 
 
+
+
+class VisibleStopControl:
+    """Small always-on-top Windows STOP window for one LIVE hybrid task."""
+
+    def __init__(self, controller: TaskController):
+        if not isinstance(controller, TaskController):
+            raise WindowsHostError("Visible Stop requires the active TaskController.")
+        self.controller = controller
+        self._ready = threading.Event()
+        self._shutdown = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._root = None
+        self._error: str | None = None
+
+    def start(self, *, timeout: float = 3.0) -> bool:
+        if sys.platform != "win32":
+            return False
+        if self._thread and self._thread.is_alive():
+            return self._error is None
+        self._ready.clear()
+        self._shutdown.clear()
+        self._error = None
+        self._thread = threading.Thread(
+            target=self._run, name="SkyfallVisibleStop", daemon=True,
+        )
+        self._thread.start()
+        self._ready.wait(timeout)
+        if not self._ready.is_set() or self._error is not None or not self._thread.is_alive():
+            self.stop()
+            return False
+        return True
+
+    def _cancel_and_close(self):
+        try:
+            self.controller.cancel("visible_stop_button")
+        except Exception:
+            pass
+        root = self._root
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+    def _run(self):
+        try:
+            import tkinter as tk
+            root = tk.Tk()
+            self._root = root
+            root.title("Skyfall Emergency Stop")
+            root.attributes("-topmost", True)
+            root.resizable(False, False)
+            width, height = 190, 78
+            left = max(0, int(root.winfo_screenwidth()) - width - 24)
+            root.geometry(f"{width}x{height}+{left}+24")
+            button = tk.Button(
+                root, text="STOP SKYFALL", command=self._cancel_and_close,
+                bg="#b00020", fg="white", activebackground="#850018",
+                activeforeground="white", font=("Segoe UI", 11, "bold"),
+            )
+            button.pack(fill="both", expand=True, padx=8, pady=8)
+            root.protocol("WM_DELETE_WINDOW", self._cancel_and_close)
+
+            def poll_shutdown():
+                if self._shutdown.is_set():
+                    root.destroy()
+                    return
+                root.after(75, poll_shutdown)
+
+            root.after(75, poll_shutdown)
+            root.update_idletasks()
+            self._ready.set()
+            root.mainloop()
+        except Exception as exc:
+            self._error = f"{type(exc).__name__}: {exc}"
+            self._ready.set()
+        finally:
+            self._root = None
+            self._ready.set()
+
+    def stop(self) -> None:
+        self._shutdown.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+
 def build_windows_hybrid_runtime(
     session, *, objective: str, mode, approval_prompter: Callable | None = None,
     completion_verifier: Callable | None = None, proposal_preview: Callable | None = None,
@@ -248,7 +347,11 @@ def build_windows_hybrid_runtime(
         snapshot = observe_active_window_for_hybrid(safety_gate, max_elements=80)
         return observation_from_uia_snapshot(snapshot)
 
-    model_proposer = LocalHybridStepProposer(session.planner.generate_bounded_text, safety_gate)
+    controller = TaskController(objective)
+    model_proposer = LocalHybridStepProposer(
+        session.planner.generate_bounded_text, safety_gate,
+        stop_check=controller.check,
+    )
 
     def proposer(task_objective, observation, prior_results):
         proposal = model_proposer(task_objective, observation, prior_results)
@@ -292,12 +395,12 @@ def build_windows_hybrid_runtime(
         backend=backend, verifier=verifier, mode=mode,
         approval_prompter=approval_prompter,
         completion_verifier=completion_verifier,
-        safety_gate=safety_gate, max_steps=max_steps,
+        safety_gate=safety_gate, max_steps=max_steps, controller=controller,
         release_key=_release_key, release_mouse=_release_mouse,
     )
 
 
 __all__ = [
-    "LocalHybridStepProposer", "WindowsHostError",
+    "LocalHybridStepProposer", "VisibleStopControl", "WindowsHostError",
     "build_windows_hybrid_runtime", "observation_from_uia_snapshot",
 ]

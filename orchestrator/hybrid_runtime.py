@@ -69,6 +69,7 @@ def build_v4_hybrid_runtime(
     max_replans: int = 1,
     completion_verifier: Callable | None = None,
     safety_gate: SafetyGate | None = None,
+    controller: TaskController | None = None,
 ) -> HybridRuntime:
     """Compose the runtime around an existing V4Session without enabling LIVE by default.
 
@@ -92,7 +93,10 @@ def build_v4_hybrid_runtime(
         raise HybridRuntimeError("safety_gate must be the configured V4 SafetyGate.")
     elif getattr(safety_gate, "db", None) is not session.database:
         raise HybridRuntimeError("Hybrid runtime SafetyGate must use the same V4 database as the session.")
-    controller = TaskController(objective)
+    if controller is None:
+        controller = TaskController(objective)
+    elif not isinstance(controller, TaskController) or controller.objective != objective:
+        raise HybridRuntimeError("Injected controller must be a TaskController for this exact objective.")
     approvals = ApprovalReviewManager(safety_gate=safety_gate)
     monitor = UserInputMonitor(controller)
     dispatcher = HybridActionDispatcher(

@@ -262,6 +262,8 @@ class UserInputMonitor:
         self.on_cancel = on_cancel
         self._armed = threading.Event()
         self._last_esc = 0.0
+        self._pressed_keys: set[int] = set()
+        self._key_lock = threading.RLock()
         self._hook_thread: threading.Thread | None = None
         self._hook_thread_id: int | None = None
         self._hooks: list[int] = []
@@ -287,11 +289,30 @@ class UserInputMonitor:
         if tagged:
             return False
         now = time.monotonic() if now_monotonic is None else now_monotonic
+        active_states = {
+            TaskState.PENDING, TaskState.PROPOSED, TaskState.AWAITING_APPROVAL,
+            TaskState.RUNNING, TaskState.PAUSED, TaskState.TAKEN_OVER,
+        }
+        if kind == "key_up" and key_code is not None:
+            with self._key_lock:
+                self._pressed_keys.discard(int(key_code))
+            return False
+        if kind == "key_down" and key_code is not None:
+            with self._key_lock:
+                self._pressed_keys.add(int(key_code))
+                control_down = bool(self._pressed_keys & {0x11, 0xA2, 0xA3})
+                alt_down = bool(self._pressed_keys & {0x12, 0xA4, 0xA5})
+            if key_code == 0x1B and control_down and alt_down:
+                self._last_esc = 0.0
+                if self.controller.state in active_states:
+                    self.controller.cancel("global_hotkey_ctrl_alt_escape")
+                    if self.on_cancel:
+                        try:
+                            self.on_cancel()
+                        except Exception:
+                            pass
+                return True
         if kind == "key_down" and key_code == 0x1B:
-            active_states = {
-                TaskState.PENDING, TaskState.PROPOSED, TaskState.AWAITING_APPROVAL,
-                TaskState.RUNNING, TaskState.PAUSED, TaskState.TAKEN_OVER,
-            }
             if self._last_esc and 0 <= now - self._last_esc <= 0.55:
                 self._last_esc = 0.0
                 if self.controller.state in active_states:
@@ -331,7 +352,7 @@ class UserInputMonitor:
             user32 = ctypes.WinDLL("user32", use_last_error=True)
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             WH_KEYBOARD_LL, WH_MOUSE_LL = 13, 14
-            WM_QUIT, WM_KEYDOWN, WM_SYSKEYDOWN = 0x0012, 0x0100, 0x0104
+            WM_QUIT, WM_KEYDOWN, WM_SYSKEYDOWN, WM_KEYUP, WM_SYSKEYUP = 0x0012, 0x0100, 0x0104, 0x0101, 0x0105
             WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN = 0x0201, 0x0204, 0x0207
             ULONG_PTR = ctypes.c_size_t
 
@@ -355,10 +376,11 @@ class UserInputMonitor:
             self._hook_thread_id = int(thread_id)
 
             def keyboard_proc(code, message, data):
-                if code >= 0 and message in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                if code >= 0 and message in (WM_KEYDOWN, WM_SYSKEYDOWN, WM_KEYUP, WM_SYSKEYUP):
                     event = ctypes.cast(data, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
                     tagged = int(event.dwExtraInfo) == AGENT_INPUT_TAG
-                    self.handle_event("key_down", int(event.vkCode), tagged=tagged)
+                    kind = "key_up" if message in (WM_KEYUP, WM_SYSKEYUP) else "key_down"
+                    self.handle_event(kind, int(event.vkCode), tagged=tagged)
                 return user32.CallNextHookEx(None, code, message, data)
 
             def mouse_proc(code, message, data):
@@ -392,6 +414,8 @@ class UserInputMonitor:
                 pass
             self._hooks.clear()
             self._callbacks.clear()
+            with self._key_lock:
+                self._pressed_keys.clear()
 
     def stop_windows_hooks(self) -> None:
         if sys.platform != "win32" or not self._hook_thread_id:

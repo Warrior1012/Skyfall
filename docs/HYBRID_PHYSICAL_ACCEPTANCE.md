@@ -12,7 +12,8 @@ unavailable until this checklist is completed and reviewed.
   production repositories, or any window containing secrets or personal data.
 - Keep the machine unlocked and supervised. Do not elevate Skyfall unless a
   specific acceptance case requires it; record the elevation state.
-- Confirm a visible Stop path is available before any test that can send input.
+- Confirm the always-on-top `STOP SKYFALL` window is visible before any LIVE test. Confirm its button and window-close both cancel the task.
+- Confirm double-Esc and `Ctrl+Alt+Esc` cancel even between actions; confirm `Ctrl+C` interrupts the CLI.
 - Stop immediately if the active window or selected control differs from the test target.
 
 ## Runtime and desktop evidence
