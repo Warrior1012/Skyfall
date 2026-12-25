@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Callable
 from uuid import uuid4
 
-from config import DB_PATH, DATA_DIR, load_config
+from config import DB_PATH, DATA_DIR, load_config, validate_app_config
 from db import Database
 from llm_provider import LLMProvider
 from safety import SafetyGate
@@ -25,6 +25,7 @@ from .skills.desktop import desktop_skill_specs, register_desktop_skills
 from .skills.imports import import_skill_specs, register_import_skill
 from .skills.research import research_skill_specs, register_research_skill
 from .state import StateStore
+from .upgrade import UpgradeSafetyError, backup_sqlite_database
 from .workspace import Workspace
 
 
@@ -149,11 +150,22 @@ def build_v4_session(
 
     ollama_generate is a test injection point. Production uses
     LLMProvider.ollama_generate and its localhost-only endpoint validation.
+    Existing SQLite data is backed up and verified before Database/StateStore
+    constructors can apply schema migrations.
     """
-    config = config or load_config()
-    db = database or Database(
-        database_path or DB_PATH, retention_days=config.retention_days,
-    )
+    config = validate_app_config(config or load_config())
+    resolved_database_path = Path(database_path or DB_PATH).expanduser().absolute()
+    db = database
+    if db is None:
+        try:
+            backup_sqlite_database(resolved_database_path)
+        except UpgradeSafetyError:
+            raise V4AppError(
+                "The existing database could not be backed up safely; no migration was started."
+            ) from None
+        db = Database(
+            resolved_database_path, retention_days=config.retention_days,
+        )
     safety_gate = SafetyGate(db, config.privacy_mode)
     if ollama_generate is None:
         provider = LLMProvider(config, safety_gate, db=db)

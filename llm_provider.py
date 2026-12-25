@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlparse
-import keyring
+from orchestrator.secure_store import get_secret, set_secret
 from safety import PrivacyMode, SafetyError
 
 SERVICE_NAME = "Skydive-Lite"
@@ -157,7 +157,7 @@ class LLMProvider:
         self._opener = urllib.request.build_opener(_NoRedirectHandler())
 
     def _credential(self, account: str) -> str:
-        value = keyring.get_password(SERVICE_NAME, account)
+        value = get_secret(account)
         if not value:
             raise ProviderError("E_API_00", f"No credential stored for {account}.")
         return value
@@ -587,4 +587,4 @@ class LLMProvider:
             raise ValueError("Invalid credential slot.")
         if not api_key.strip():
             raise ValueError("API key cannot be empty.")
-        keyring.set_password(SERVICE_NAME, account, api_key.strip())
+        set_secret(account, api_key.strip())
