@@ -42,3 +42,9 @@ jobs:
       - name: Build and validate Windows release archive
         shell: pwsh
         run: .\installer\build_release.ps1 -OutputDirectory "$env:RUNNER_TEMP\skyfall-release-check"
+      - name: Smoke test clean install, upgrade and data-preserving uninstall
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem "$env:RUNNER_TEMP\skyfall-release-check" -Filter "Skyfall-V4-Windows-Python311-*.zip" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $archive) { throw "Release archive was not produced." }
+          .\installer\acceptance_smoke.ps1 -ArchivePath $archive.FullName
