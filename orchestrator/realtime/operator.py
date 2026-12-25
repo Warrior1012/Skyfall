@@ -117,6 +117,18 @@ class _ReviewedTool:
     tool_name: str
     call_id: str
     created_monotonic: float
+    discard_staged_secret: Callable[[ActionProposal], Any] | None = field(
+        default=None, repr=False, compare=False,
+    )
+
+    def discard_secret(self) -> None:
+        if self.discard_staged_secret is None:
+            return
+        try:
+            self.discard_staged_secret(self.proposal)
+        except Exception:
+            # Never turn cleanup errors into a payload that could contain text.
+            return
 
 
 class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
@@ -139,14 +151,20 @@ class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
                 raise RealtimeOperatorError("Realtime proposal factory returned an invalid action.")
             with self._review_lock:
                 self._prune_reviewed_locked()
-                if len(self._reviewed) >= self._max_pending:
-                    raise RealtimeOperatorError("Too many unconsumed realtime proposals.")
+                discard_secret = getattr(proposal_factory, "discard_staged_secret", None)
+                if not callable(discard_secret):
+                    discard_secret = None
+                if len(self._reviewed) >= self._max_pending or proposal.proposal_id in self._reviewed:
+                    if discard_secret is not None:
+                        discard_secret(proposal)
+                    raise RealtimeOperatorError("Realtime proposal queue is full or proposal ID was reused.")
                 self._reviewed[proposal.proposal_id] = _ReviewedTool(
                     proposal=proposal,
                     observation=observation,
                     tool_name=tool_call.name,
                     call_id=tool_call.call_id,
                     created_monotonic=time.monotonic(),
+                    discard_staged_secret=discard_secret,
                 )
             return proposal
 
@@ -181,7 +199,9 @@ class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
                     if item.call_id == getattr(tool_call, "call_id", None)
                 ]
                 for proposal_id in stale:
-                    self._reviewed.pop(proposal_id, None)
+                    item = self._reviewed.pop(proposal_id, None)
+                    if item is not None:
+                        item.discard_secret()
             raise
 
     @classmethod
@@ -208,6 +228,7 @@ class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
             or not item.observation.is_fresh()
             or item.proposal.expires_at_utc <= datetime.now(timezone.utc)
         ):
+            item.discard_secret()
             raise RealtimeOperatorError("M30 review metadata or evidence does not match its retained proposal.")
         return item
 
@@ -291,15 +312,19 @@ def build_realtime_proposal_factory(
             params = {"secret_ref": secret_ref.token}
             if target.automation_id:
                 params["automation_id"] = target.automation_id
-            return build_evidence_proposal(
-                observation,
-                action_type="type_text",
-                target_label=target.label,
-                intended_result=f"Enter the user-authorized text in UIA Edit '{target.label}'.",
-                postcondition="The exact Edit value is read back and matched in memory.",
-                params=params,
-                safety_gate=safety_gate,
-            )
+            try:
+                return build_evidence_proposal(
+                    observation,
+                    action_type="type_text",
+                    target_label=target.label,
+                    intended_result=f"Enter the user-authorized text in UIA Edit '{target.label}'.",
+                    postcondition="The exact Edit value is read back and matched in memory.",
+                    params=params,
+                    safety_gate=safety_gate,
+                )
+            except Exception:
+                secret_vault.discard(secret_ref)
+                raise
 
         raise RealtimeOperatorError("Tool is outside the M32 executable action contract.")
 
@@ -321,7 +346,16 @@ def build_realtime_proposal_factory(
 
     # Keep the callable backwards-compatible while exposing a typed host-only
     # preview helper. The capability itself stays inside this closure.
+    def discard_staged_secret(proposal: ActionProposal) -> bool:
+        if not isinstance(proposal, ActionProposal) or proposal.action_type != "type_text":
+            return False
+        reference = proposal.params.get("secret_ref")
+        if not isinstance(reference, str):
+            return False
+        return secret_vault.discard(reference)
+
     factory.preview_text = preview_text
+    factory.discard_staged_secret = discard_staged_secret
     return factory
 
 
@@ -443,6 +477,7 @@ class RealtimeActionCoordinator:
 
     def _execute_review(self, review: ToolCallReview) -> RealtimeToolExecutionResult:
         started = time.monotonic()
+        retained = None
         with self._execution_lock:
             try:
                 self.controller.check()
@@ -543,6 +578,9 @@ class RealtimeActionCoordinator:
                 )
             except Exception:
                 return self._tool_result(review, "failed", error_code="E_REALTIME_COORDINATOR", started=started)
+            finally:
+                if retained is not None:
+                    retained.discard_secret()
 
 
 class RealtimeOperator:
