@@ -15,6 +15,7 @@ from .contracts import (
     RealtimeBudgetGuard, RealtimeFramePacket, RealtimeProvider,
     RealtimeSessionConfig, RealtimeSessionState,
 )
+from .context import RealtimeContextError, RealtimeContextSnapshot
 from .policy_bridge import RealtimePolicyBridge, RealtimePolicyBridgeError
 from .queues import BoundedPacketQueue, RealtimeQueueError
 
@@ -43,6 +44,7 @@ class RealtimeSession:
         budget_guard: RealtimeBudgetGuard | None = None,
         cloud_frame_authorizer: Callable[[ScopedDesktopObservation], bool] | None = None,
         cloud_audio_authorizer: Callable[[RealtimeAudioPacket], bool] | None = None,
+        cloud_context_authorizer: Callable[[RealtimeContextSnapshot], bool] | None = None,
         on_event: Callable | None = None,
     ):
         if not isinstance(config, RealtimeSessionConfig):
@@ -73,8 +75,14 @@ class RealtimeSession:
                 raise RealtimeSessionError("Cloud microphone streaming requires a trusted non-sensitive-audio authorizer.")
             if not config.audio_enabled and cloud_audio_authorizer is not None:
                 raise RealtimeSessionError("Cloud audio authorization is unnecessary when microphone streaming is disabled.")
-        elif cloud_frame_authorizer is not None or cloud_audio_authorizer is not None:
-            raise RealtimeSessionError("Cloud media authorization is not used in PRIVATE/local mode.")
+        elif (
+            cloud_frame_authorizer is not None
+            or cloud_audio_authorizer is not None
+            or cloud_context_authorizer is not None
+        ):
+            raise RealtimeSessionError("Cloud media/context authorization is not used in PRIVATE/local mode.")
+        if cloud_context_authorizer is not None and not callable(cloud_context_authorizer):
+            raise RealtimeSessionError("Cloud context authorizer must be a trusted callable.")
         self.config = config
         self.session_id = uuid4().hex
         self._budget_reserved = False
@@ -84,6 +92,7 @@ class RealtimeSession:
         self.budget_guard = budget_guard
         self.cloud_frame_authorizer = cloud_frame_authorizer
         self.cloud_audio_authorizer = cloud_audio_authorizer
+        self.cloud_context_authorizer = cloud_context_authorizer
         self.on_event = on_event
         self._frame_queue = BoundedPacketQueue(
             max_items=config.frame_queue_items, max_bytes=config.frame_queue_bytes,
@@ -196,8 +205,12 @@ class RealtimeSession:
             await self.stop(reason=self._failure_code, preserve_failure=True)
             raise RealtimeSessionError("Realtime provider connection failed; session stopped.") from None
 
-    async def submit_scoped_frame(self, scoped: ScopedDesktopObservation) -> bool:
-        """Copy one approved scoped frame into a bounded wipeable transport packet."""
+    async def submit_scoped_frame(
+        self, scoped: ScopedDesktopObservation, *,
+        context_snapshot: RealtimeContextSnapshot | None = None,
+    ) -> bool:
+        """Copy one approved scoped frame plus optional same-observation M31 context."""
+
         if self._state != RealtimeSessionState.RUNNING or self._closing:
             raise RealtimeSessionError("Realtime session is not running.")
         try:
@@ -240,6 +253,27 @@ class RealtimeSession:
         )
         if expires <= time.monotonic():
             raise RealtimeSessionError("Scoped frame expired before it could be queued.")
+        context_payload = None
+        if context_snapshot is not None:
+            if isinstance(context_snapshot, RealtimeContextSnapshot):
+                try:
+                    context_snapshot.validate_against(observation)
+                    if context_snapshot.expires_monotonic <= expires:
+                        context_payload = context_snapshot.prompt_payload()
+                        if self.config.provider_mode == ProviderMode.CLOUD:
+                            # Cloud UIA/OCR labels are a separate export surface
+                            # from frame pixels and need their own trusted gate.
+                            context_payload = context_snapshot.prompt_payload(
+                                external=True,
+                                external_authorizer=self.cloud_context_authorizer,
+                            )
+                except Exception:
+                    # Stale/mismatched/unauthorized context is dropped. The
+                    # independently authorized scoped frame may still proceed.
+                    context_payload = None
+            else:
+                raise RealtimeSessionError("M31 context must be a typed RealtimeContextSnapshot.")
+
         payload = None
         try:
             payload = bytearray(memoryview(frame).cast("B"))
@@ -250,6 +284,7 @@ class RealtimeSession:
                 fingerprint=observation.fingerprint,
                 captured_monotonic=captured,
                 expires_monotonic=expires,
+                context_payload=context_payload,
             )
             await self._frame_queue.put(packet, drop_oldest=True)
         except asyncio.CancelledError:
