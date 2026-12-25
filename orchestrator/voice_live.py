@@ -317,9 +317,12 @@ class HybridVoiceSession:
                     self._awaiting_command = True
                     self.speaker.speak("Yes?")
                     continue
-            if is_exit_voice(phrase) or to_command(phrase) == EXIT_VOICE_COMMAND:
+            normalized_phrase = to_command(phrase)
+            if normalized_phrase.casefold() == "stop":
+                return "stop"
+            if is_exit_voice(phrase) or normalized_phrase == EXIT_VOICE_COMMAND:
                 return None
-            command = to_command(phrase)
+            command = normalized_phrase
             if not command:
                 continue
             if len(command) > self.config.max_command_chars:
