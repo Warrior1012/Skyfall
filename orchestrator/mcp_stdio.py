@@ -10,8 +10,10 @@ import json
 import sys
 from typing import TextIO
 
-from config import DATA_DIR
+from config import DATA_DIR, load_config
 from orchestrator.app import build_v4_session
+from orchestrator.first_run import run_first_run_checks
+from orchestrator.logging_setup import configure_logging
 from orchestrator.locking import InstanceAlreadyRunning, SingleInstanceLock
 from orchestrator.mcp_host import SkyfallMCPDesktopHost
 
@@ -42,15 +44,30 @@ def main() -> int:
     if sys.platform != "win32":
         sys.stderr.write("Skyfall stdio MCP Host requires Windows 10/11.\n")
         return 2
+    try:
+        configure_logging(DATA_DIR)
+        config = load_config()
+        report = run_first_run_checks(config=config)
+    except Exception as exc:
+        sys.stderr.write(f"Skyfall preflight failed safely ({type(exc).__name__}).\n")
+        return 1
+    sys.stderr.write(report.render() + "\n")
+    if not report.ok:
+        sys.stderr.write("Startup blocked: resolve failed local checks before continuing.\n")
+        return 1
+
     lock = SingleInstanceLock(DATA_DIR / "skyfall-v4.lock")
     try:
         with lock:
-            session = build_v4_session()
-            host = SkyfallMCPDesktopHost(session)
+            session = build_v4_session(config=config)
+            host = None
             try:
+                host = SkyfallMCPDesktopHost(session)
                 return serve_stdio(host.service)
             finally:
-                host.close()
+                if host is not None:
+                    host.close()
+                session.close()
     except InstanceAlreadyRunning:
         sys.stderr.write(
             "Another Skyfall V4 desktop Host is already running. Close it before starting the MCP stdio Host.\n"
