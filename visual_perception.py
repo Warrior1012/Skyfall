@@ -14,12 +14,8 @@ from orchestrator.perception.coordinate_transform import CoordinateTransform, Co
 from orchestrator.perception.frame_gate import FrameGate
 from orchestrator.perception.som import GroundingError, build_som_snapshot, render_som_overlay
 
-from desktop_automation import (
-    DesktopAutomationError,
-    capture_screen,
-    observe_active_window,
-    observe_active_window_for_hybrid,
-)
+from desktop_automation import DesktopAutomationError
+from orchestrator.perception.capture import CaptureRequest, observe_desktop
 
 _OCR_ENGINE = None
 _OCR_LOCK = threading.RLock()
@@ -96,11 +92,10 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
                    max_ui_elements=120, max_visual_candidates=80,
                    frame_gate: FrameGate | None = None, force_full: bool = False,
                    include_grounding: bool = False, include_som_overlay: bool = False):
-    """Capture one privacy-approved window and combine OCR with UIA metadata.
+    """Capture one pinned, privacy-gated window and combine OCR with fresh UIA metadata.
 
-    Frame-change gating is opt-in and session-scoped. When enabled, unchanged
-    frames skip OCR/OpenCV work, but UIA is refreshed on every call. Callers
-    must reset the gate after input or any event requiring guaranteed re-analysis.
+    The typed capture contract performs UIA -> exact-HWND crop -> UIA verification.
+    OCR/OpenCV remain read-only hints. No frame or OCR data is persisted here.
     """
     if frame_gate is not None and not isinstance(frame_gate, FrameGate):
         raise DesktopAutomationError("frame_gate must be a FrameGate instance.")
@@ -110,32 +105,45 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
         raise DesktopAutomationError("Grounding and overlay options must be booleans.")
     if include_som_overlay and not include_grounding:
         raise DesktopAutomationError("include_som_overlay requires include_grounding=True.")
+    if type(max_ui_elements) is not int or not 1 <= max_ui_elements <= 120:
+        raise DesktopAutomationError("UIA element limit must be between 1 and 120.")
     if stop_check:
         stop_check()
-    frame, capture = capture_screen(
-        safety_gate, target=target, stop_check=stop_check
-    )
+
+    scoped = None
     try:
-        if stop_check:
-            stop_check()
-        window = capture.get("window") or {}
-        process_id, hwnd = window.get("process_id"), window.get("hwnd")
+        scoped = observe_desktop(
+            safety_gate,
+            CaptureRequest(
+                target=target,
+                include_frame=True,
+                max_elements=min(max_ui_elements, 80),
+                ttl_seconds=5.0,
+            ),
+            stop_check=stop_check,
+        )
+        observation = scoped.observation
+        frame = scoped.frame
+        transform = scoped.transform
+        if frame is None or transform is None:
+            raise DesktopAutomationError("Typed capture did not return a verified in-memory frame.")
+        if not scoped.is_fresh():
+            raise DesktopAutomationError("Scoped desktop observation expired before analysis.")
+
+        window = {
+            "process_id": observation.window.pid,
+            "hwnd": observation.window.handle,
+            "process_name": observation.window.process_name,
+            "title_sha256": observation.window.title_sha256,
+        }
         frame_change = None
         if frame_gate is not None:
-            if (
-                type(process_id) is not int or process_id <= 0
-                or type(hwnd) is not int or hwnd <= 0
-            ):
-                raise DesktopAutomationError(
-                    "Frame-gated analysis requires a stable process/window identity."
-                )
             if force_full:
                 frame_gate.reset()
-            frame_change = frame_gate.feed(frame, scope=f"{process_id}:{hwnd}")
-        origin = capture.get("frame_origin", (0, 0))
+            frame_change = frame_gate.feed(frame, scope=observation.window.window_id)
+        origin = transform.crop_origin
         if frame_change is not None and frame_change.kind == "unchanged":
             # Do not replay cached OCR strings: they may contain sensitive data.
-            # A fresh UIA tree is still requested below.
             ocr = {
                 "texts": [], "text_count": 0,
                 "engine": "RapidOCR/ONNX Runtime CPU", "skipped": True,
@@ -157,38 +165,44 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
             )
         if stop_check:
             stop_check()
-        observed_target = target
-        if observed_target is None:
-            hwnd_value = window.get("hwnd")
-            if type(hwnd_value) is int and hwnd_value > 0:
-                observed_target = f"hwnd:{hwnd_value}"
 
+        # Re-read the bounded, password-aware UIA tree after OCR/OpenCV work.
+        # Any scope/fingerprint drift means the crop and hints no longer refer
+        # to the same desktop state, so reject the complete analysis.
+        observed_target = f"hwnd:{observation.window.handle}"
+        hybrid_ui = observe_active_window_for_hybrid(
+            safety_gate,
+            target=observed_target,
+            max_elements=min(max_ui_elements, 80),
+            stop_check=stop_check,
+        )
+        fresh_window = hybrid_ui.get("window") or {}
+        if (
+            fresh_window.get("process_id") != observation.window.pid
+            or fresh_window.get("hwnd") != observation.window.handle
+            or str(fresh_window.get("process_name") or "").casefold()
+               != observation.window.process_name.casefold()
+            or hybrid_ui.get("uia_fingerprint") != observation.host_fingerprint
+        ):
+            raise DesktopAutomationError(
+                "UIA identity or control tree changed during visual analysis; evidence discarded."
+            )
+        if not scoped.is_fresh():
+            raise DesktopAutomationError("Scoped desktop observation expired during visual analysis.")
+
+        ui_elements = hybrid_ui.get("elements", [])
+        ui = {
+            "elements": ui_elements,
+            "element_count": len(ui_elements),
+            "fingerprint": hybrid_ui["uia_fingerprint"],
+        }
         grounding = None
         som_overlay = None
         if include_grounding:
             try:
-                if (
-                    type(process_id) is not int or process_id <= 0
-                    or type(hwnd) is not int or hwnd <= 0
-                ):
-                    raise DesktopAutomationError(
-                        "Visual grounding requires a stable process/window identity."
-                    )
-                transform = CoordinateTransform.from_capture(capture)
-                hybrid_ui = observe_active_window_for_hybrid(
-                    safety_gate, target=observed_target,
-                    max_elements=min(max_ui_elements, 80),
-                    stop_check=stop_check,
-                )
-                ui_elements = hybrid_ui["elements"]
-                ui = {
-                    "elements": ui_elements,
-                    "element_count": len(ui_elements),
-                    "fingerprint": hybrid_ui["uia_fingerprint"],
-                }
                 snapshot = build_som_snapshot(
-                    observation_id=uuid4().hex,
-                    scope=f"{process_id}:{hwnd}",
+                    observation_id=observation.observation_id,
+                    scope=observation.window.window_id,
                     transform=transform,
                     uia_elements=ui_elements,
                     ocr_texts=ocr.get("texts", []),
@@ -202,17 +216,15 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
                 if include_som_overlay:
                     som_overlay = render_som_overlay(frame, snapshot)
             except (CoordinateTransformError, GroundingError) as exc:
-                raise DesktopAutomationError(f"Visual grounding failed closed ({type(exc).__name__}).") from None
-        else:
-            ui = observe_active_window(
-                safety_gate, target=observed_target, max_elements=max_ui_elements,
-                stop_check=stop_check,
-            )
+                raise DesktopAutomationError(
+                    f"Visual grounding failed closed ({type(exc).__name__})."
+                ) from None
+
         result = {
-            "window": capture["window"],
+            "window": window,
             "capture": {
-                "width": capture["width"],
-                "height": capture["height"],
+                "width": int(frame.shape[1]),
+                "height": int(frame.shape[0]),
                 "stored": False,
                 "cropped": True,
             },
@@ -244,8 +256,9 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
             frame_gate.reset()
         raise
     finally:
-        del frame
-
+        if scoped is not None:
+            scoped.release()
+            scoped = None
 
 
 def expected_text_present(observation, expected_text):
