@@ -105,7 +105,12 @@ def test_local_proposer_allows_only_literal_text_from_user_objective():
     assert "text" not in proposal.params
     assert proposal.params["secret_ref"].startswith("sv1:")
     assert "hello" not in repr(dict(proposal.params))
-    assert proposer.secret_vault.take(proposal.params["secret_ref"]) == "hello"
+    capability = proposer.secret_vault.issue_local_sink_capability("windows_host.text_entry")
+    assert proposer.secret_vault.take_for_local_sink(
+        proposal.params["secret_ref"],
+        caller_skill="windows_host.text_entry",
+        capability=capability,
+    ) == "hello"
     assert proposal.risk_level.name == "L3_EXPLICIT"
 
     with pytest.raises(WindowsHostError, match="exact substring"):
@@ -443,7 +448,13 @@ def test_local_proposer_uses_the_injected_empty_session_vault():
 
     proposal = proposer("Type hello into the Search field", obs, ())
     assert proposer.secret_vault is vault
-    assert vault.peek(proposal.params["secret_ref"]) == "hello"
+    capability = vault.issue_local_sink_capability("windows_host.text_entry")
+    assert vault.take_for_local_sink(
+        proposal.params["secret_ref"],
+        caller_skill="windows_host.text_entry",
+        capability=capability,
+    ) == "hello"
+    assert len(vault) == 0
 
 
 
