@@ -7,6 +7,7 @@ Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21�
 ## Current project status
 
 - [PROJECT_STATUS.md](PROJECT_STATUS.md) — authoritative implementation status for M21–M29. It distinguishes implemented foundations from incomplete integration.
+- [M25_POSTCONDITIONS.md](M25_POSTCONDITIONS.md) — typed LIVE action postconditions, exact-target UIA evidence, complete-tree requirements, fail-closed verification and recovery.
 - [hybrid_integration.md](hybrid_integration.md) — current hybrid runtime architecture, module responsibilities, authority boundaries and limitations.
 - [V4_FOUNDATION_PLAN.md](V4_FOUNDATION_PLAN.md) — V4 M0–M20 foundation history and original roadmap.
 - [V4_REFERENCE_FEATURES.md](V4_REFERENCE_FEATURES.md) — native Skyfall implementations inspired by Open Skydive and Freefall patterns; documents what is and is not actionable.
