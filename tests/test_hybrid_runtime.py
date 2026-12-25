@@ -33,7 +33,7 @@ def test_live_composition_requires_typed_postconditions_and_release_callbacks():
         build_v4_hybrid_runtime(
             _session(), objective="Click Save", observer=lambda: obs,
             proposer=lambda objective, current, prior: None, mode=ExecutionMode.LIVE,
-            backend=lambda *args: None, **typed_postcondition_hooks(),
+            backend=lambda *args: None, **typed_postcondition_hooks(include_observer=False),
         )
     with pytest.raises(HybridRuntimeError, match="typed postcondition"):
         build_v4_hybrid_runtime(
