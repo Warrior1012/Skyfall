@@ -88,12 +88,12 @@ def test_visual_duplicates_merge_into_higher_trust_candidates():
     snapshot = _snapshot(
         uia_elements=[_uia("Save")],
         ocr_texts=[
-            {"text": "Ｓａｖｅ", "confidence": 0.99, "bounds": [-100, 50, -40, 80]},
-            {"text": "Save", "confidence": 0.80, "bounds": [-99, 51, -39, 81]},
+            {"text": "Ｓａｖｅ", "confidence": 0.99, "bounds": [-90, 70, -30, 100]},
+            {"text": "Save", "confidence": 0.80, "bounds": [-90, 70, -30, 100]},
             {"text": "Customer", "confidence": 0.90, "bounds": [0, 120, 100, 145]},
         ],
         visual_candidates=[
-            {"heuristic_score": 0.9, "bounds": [-99, 51, -39, 81]},
+            {"heuristic_score": 0.9, "bounds": [-90, 70, -30, 100]},
             {"heuristic_score": 0.7, "bounds": [120, 180, 180, 215]},
         ],
     )
