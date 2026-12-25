@@ -408,21 +408,48 @@ def test_windows_per_user_mutex_contention_and_abandoned_owner_recovery():
     second.acquire()
     second.release()
 
+    # Keep a non-owning kernel handle open in the parent. Otherwise the
+    # named mutex object may be destroyed after the child exits, before the
+    # parent can observe WAIT_ABANDONED on a newly created object.
+    import ctypes
+    from ctypes import wintypes
+    from orchestrator.windows_security import (
+        build_restricted_security_attributes, free_security_descriptor,
+    )
+    mutex_observer = SingleInstanceLock()
+    sid = current_user_sid()
+    attributes, descriptor, _sddl = build_restricted_security_attributes(sid)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    try:
+        observed_handle = kernel32.CreateMutexW(
+            ctypes.byref(attributes), False, mutex_observer.mutex_name,
+        )
+    finally:
+        free_security_descriptor(descriptor)
+    assert observed_handle
+
     # The child exits without ReleaseMutex. Windows must report WAIT_ABANDONED
-    # to the next owner, which can recover rather than treating it as stale.
+    # to the parent waiting on the same still-live kernel mutex object.
     script = (
         "import os; from orchestrator.locking import SingleInstanceLock; "
         "lock=SingleInstanceLock(); lock.acquire(); print('held', flush=True); os._exit(0)"
     )
-    child = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=15)
-    assert child.returncode == 0
-    assert child.stdout.strip() == "held"
-    recovered = SingleInstanceLock()
-    recovered.acquire()
     try:
-        assert recovered.abandoned is True
+        child = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=15)
+        assert child.returncode == 0
+        assert child.stdout.strip() == "held"
+        recovered = SingleInstanceLock()
+        recovered.acquire()
+        try:
+            assert recovered.abandoned is True
+        finally:
+            recovered.release()
     finally:
-        recovered.release()
+        kernel32.CloseHandle(observed_handle)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows Named Pipes and token APIs")

@@ -117,8 +117,8 @@ def _create_pipe(kernel32, pipe_name: str, user_sid: str):
     try:
         handle = kernel32.CreateNamedPipeW(
             pipe_name,
-            _PIPE_ACCESS_DUPLEX | _PIPE_REJECT_REMOTE_CLIENTS,
-            _PIPE_TYPE_BYTE | _PIPE_READMODE_BYTE | _PIPE_NOWAIT,
+            _PIPE_ACCESS_DUPLEX,
+            _PIPE_TYPE_BYTE | _PIPE_READMODE_BYTE | _PIPE_NOWAIT | _PIPE_REJECT_REMOTE_CLIENTS,
             _PIPE_UNLIMITED_INSTANCES,
             MAX_IPC_MESSAGE_BYTES + _HEADER_STRUCT.size,
             MAX_IPC_MESSAGE_BYTES + _HEADER_STRUCT.size,
