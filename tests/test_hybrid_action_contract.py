@@ -73,3 +73,43 @@ def test_action_params_are_flat_scalars_and_sensitive_fields_are_rejected():
             private_obs, action_type="type_text", target_label="Editor",
             intended_result="Enter text", postcondition="Text appears", params={"text":"secret"},
         )
+
+
+
+def test_type_text_accepts_opaque_session_secret_reference_without_plaintext():
+    obs = observation(control_type="Edit")
+    proposal = make_proposal(
+        obs,
+        action="type_text",
+        risk=RiskLevel.L3_EXPLICIT,
+        params={"secret_ref":"sv1:" + "a" * 32},
+    )
+    assert validate_action_proposal(
+        proposal, current_observation=obs, require_approval=False,
+    ) == []
+    assert "text" not in proposal.params
+    assert "private" not in repr(dict(proposal.params))
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"secret_ref":"sv1:short"},
+        {"secret_ref":"sv1:" + "a" * 32, "text":"also-present"},
+        {},
+    ],
+)
+def test_type_text_rejects_malformed_or_ambiguous_secret_parameter_refs(params):
+    obs = observation(control_type="Edit")
+    proposal = make_proposal(
+        obs,
+        action="type_text",
+        risk=RiskLevel.L3_EXPLICIT,
+        params=params,
+    )
+    errors = validate_action_proposal(
+        proposal, current_observation=obs, require_approval=False,
+    )
+    assert any(code in errors for code in {
+        "E_SECRET_REF_INVALID", "E_TEXT_PARAM_INVALID", "E_TEXT_EXCEEDS_BOUNDS",
+    })

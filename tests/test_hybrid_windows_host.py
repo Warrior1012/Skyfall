@@ -551,3 +551,33 @@ def test_visible_stop_control_hosts_typed_approval_on_its_ui_thread(monkeypatch)
     assert not worker.is_alive()
     assert result == ["YES"]
     stop.stop()
+
+
+
+def test_windows_hybrid_observer_has_approval_compatible_evidence_ttl(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+    import orchestrator.windows_host as windows_host
+    from orchestrator.action_contract import ExecutionMode
+    import desktop_automation
+
+    snapshot = {
+        "window": {
+            "title_sha256": hashlib.sha256(b"untitled").hexdigest(),
+            "process_name": "notepad.exe", "process_id": 123, "hwnd": 456,
+        },
+        "elements": [],
+        "uia_fingerprint": hashlib.sha256(b"empty").hexdigest(),
+    }
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(desktop_automation, "observe_active_window_for_hybrid", lambda *a, **k: snapshot)
+    monkeypatch.setattr(windows_host, "build_v4_hybrid_runtime", lambda session, **kwargs: kwargs)
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(privacy_mode="PRIVATE", ollama_vision_model=""),
+        planner=SimpleNamespace(generate_bounded_text=lambda *a, **k: '{"action":"complete"}'),
+    )
+    parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Inspect this window", mode=ExecutionMode.DRY_RUN,
+    )
+    assert parts["observer"]().ttl_seconds == 45.0

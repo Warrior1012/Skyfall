@@ -423,16 +423,25 @@ def validate_action_proposal(
     allowed_params = {
         "inspect_window": {"target"},
         "click_control": {"control_type", "automation_id"},
-        "type_text": {"text", "automation_id"},
+        "type_text": {"text", "secret_ref", "automation_id"},
         "press_key": {"key"},
         "scroll": {"direction", "amount"},
     }[proposal.action_type]
     if not set(proposal.params).issubset(allowed_params):
         errors.append("E_ACTION_PARAM_NOT_ALLOWED")
     if proposal.action_type == "type_text":
-        text_value = proposal.params.get("text")
-        if not isinstance(text_value, str) or not text_value or len(text_value) > proposal.bounds.max_chars:
-            errors.append("E_TEXT_EXCEEDS_BOUNDS")
+        has_text = "text" in proposal.params
+        has_secret_ref = "secret_ref" in proposal.params
+        if has_text == has_secret_ref:
+            errors.append("E_TEXT_PARAM_INVALID")
+        elif has_secret_ref:
+            secret_ref = proposal.params.get("secret_ref")
+            if not isinstance(secret_ref, str) or not re.fullmatch(r"sv1:[0-9a-f]{32}", secret_ref):
+                errors.append("E_SECRET_REF_INVALID")
+        else:
+            text_value = proposal.params.get("text")
+            if not isinstance(text_value, str) or not text_value or len(text_value) > proposal.bounds.max_chars:
+                errors.append("E_TEXT_EXCEEDS_BOUNDS")
     if proposal.action_type == "click_control":
         if proposal.bounds.max_clicks != 1:
             errors.append("E_CLICK_BOUNDS_INVALID")

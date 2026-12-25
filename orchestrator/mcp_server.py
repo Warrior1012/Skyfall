@@ -229,7 +229,8 @@ class SkyfallMCPService:
             risk_level = getattr(getattr(proposal, "risk_level", None), "name", None)
             if not isinstance(proposal_id, str) or not isinstance(risk_level, str):
                 raise MCPSecurityError("Host proposer returned an invalid proposal.")
-            return {"proposal_id": proposal_id, "risk_level": risk_level, "status": "awaiting_host_review"}
+            state = "ready_for_execution" if risk_level == "L1_AUTO" else "awaiting_host_review"
+            return {"proposal_id": proposal_id, "risk_level": risk_level, "status": state}
         if set(args) != {"proposal_id"}:
             raise MCPSecurityError("skyfall_execute_authorized requires only proposal_id.")
         proposal_id = args.get("proposal_id")

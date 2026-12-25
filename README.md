@@ -1,5 +1,6 @@
 # Skyfall
 
+
 **Windows-first · Local-first · Safety-first desktop automation**
 
 Skyfall is an early-stage Windows desktop automation project. It is being built toward a desktop operator that can discover applications, inspect their state, perform bounded actions, verify outcomes, and accept user corrections.
@@ -28,6 +29,7 @@ Skyfall is **not yet a general autonomous agent**. The command router is determi
 - [Requirements and installation](#requirements-and-installation)
 - [Run Skyfall](#run-skyfall)
 - [Hybrid UIA runtime](#hybrid-uia-runtime)
+- [Local stdio MCP Host](#local-stdio-mcp-host-windows)
 - [Command reference](#command-reference)
 - [Voice input setup](#voice-input-setup)
 - [Testing and acceptance](#testing-and-acceptance)
@@ -673,6 +675,10 @@ See `tests/V3_ACCEPTANCE.md`. The automated V3 tests use real FFmpeg where insta
 - Do not claim microphone acceptance until it has been tested with a real microphone on the target machine.
 
 ---
+
+## Local stdio MCP Host (Windows)
+
+Run the interactive MCP Host with `python -m orchestrator.mcp_stdio`. It owns the Windows desktop session, visible Stop window and typed approval UI. The MCP client can propose one bounded action and request execution, but cannot approve actions itself. See [docs/V4_MCP_HOST.md](docs/V4_MCP_HOST.md) for setup, tools and safety limits.
 
 ## Known limitations
 

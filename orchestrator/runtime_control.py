@@ -534,18 +534,17 @@ class HybridActionDispatcher:
                                   duration_ms=int((time.monotonic() - started) * 1000))
             self._emit_audit(proposal, result)
             return result
-        if proposal.risk_level >= RiskLevel.L2_CONFIRM:
-            if self.approval_manager is None:
-                return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
-                                    "approval_manager_missing", error_code="E_APPROVAL_MANAGER_MISSING")
-            try:
-                consumed = self.approval_manager.consume_decision(proposal.proposal_id)
-            except Exception:
-                return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
-                                    "approval_not_consumable", error_code="E_APPROVAL_INVALID")
-            if consumed.decision_id != approval.decision_id:
-                return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
-                                    "approval_identity_mismatch", error_code="E_APPROVAL_MISMATCH")
+        if self.approval_manager is None:
+            return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
+                                "approval_manager_missing", error_code="E_APPROVAL_MANAGER_MISSING")
+        try:
+            consumed = self.approval_manager.consume_decision(proposal.proposal_id)
+        except Exception:
+            return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
+                                "approval_not_consumable", error_code="E_APPROVAL_INVALID")
+        if consumed.decision_id != approval.decision_id:
+            return ActionResult(proposal.proposal_id, self.mode, "rejected", False, False,
+                                "approval_identity_mismatch", error_code="E_APPROVAL_MISMATCH")
         # Run the full V4 authorization path immediately before LIVE input.
         # classify_permission() alone is not enough: authorize_action() also
         # enforces the configured BLOCK_ALL target privacy rules.

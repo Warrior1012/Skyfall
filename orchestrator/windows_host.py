@@ -370,6 +370,9 @@ class VisibleStopControl:
             request = self._approval_queue.get_nowait()
         except queue.Empty:
             return
+        if request.get("cancelled"):
+            self._finish_approval(request, None)
+            return
         try:
             proposal = request["proposal"]
             risk = getattr(getattr(proposal, "risk_level", None), "name", "UNKNOWN")
@@ -480,6 +483,7 @@ def build_windows_hybrid_runtime(
     if not isinstance(mode, ExecutionMode):
         raise WindowsHostError("An explicit ExecutionMode is required.")
     safety_gate = SafetyGate(session.database, session.config.privacy_mode)
+    controller = TaskController(objective)
     vision_model = str(getattr(session.config, "ollama_vision_model", "") or "").strip()
     vision_selector = None
     if vision_model:
@@ -516,10 +520,9 @@ def build_windows_hybrid_runtime(
     def observe():
         snapshot = observe_active_window_for_hybrid(safety_gate, max_elements=80)
         return observation_from_uia_snapshot(
-            snapshot, ttl_seconds=45.0 if vision_selector is not None else 5.0,
+            snapshot, ttl_seconds=45.0,
         )
 
-    controller = TaskController(objective)
     session_vault = SessionVault()
     model_proposer = LocalHybridStepProposer(
         session.planner.generate_bounded_text, safety_gate,
@@ -664,6 +667,8 @@ def build_windows_hybrid_runtime(
             except Exception:
                 raise WindowsHostError("Approved text is unavailable in the active session vault.") from None
             try:
+                if len(text_value) > proposal.bounds.max_chars:
+                    raise WindowsHostError("Approved text exceeds the proposal's bounded character limit.")
                 result = set_edit_text_exact(
                     proposal.target_label, text_value, safety_gate,
                     window_target=window_target,

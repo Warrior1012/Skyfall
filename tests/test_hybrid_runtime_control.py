@@ -106,3 +106,47 @@ def test_agent_tagged_ctrl_alt_escape_does_not_cancel():
     assert ctrl.state == TaskState.PENDING
     assert mon.handle_event("key_down", 0x1B, now_monotonic=2.0) is False
     assert ctrl.state == TaskState.PENDING
+
+
+
+def test_live_dispatch_consumes_l1_auto_decision_once(monkeypatch):
+    import orchestrator.runtime_control as runtime_control
+    monkeypatch.setattr(runtime_control.sys, "platform", "linux")
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.approval_review import ApprovalReviewManager, build_evidence_proposal, ApprovalReviewError
+    from safety import SafetyGate
+
+    class EmptyDB:
+        def get_blocklist(self):
+            return []
+
+    gate = SafetyGate(EmptyDB(), "PRIVATE")
+    obs = observation()
+    proposal = build_evidence_proposal(
+        obs, action_type="inspect_window", target_label="Current window",
+        intended_result="Inspect current window",
+        postcondition="Current window metadata was inspected",
+        safety_gate=gate,
+    )
+    ctrl = TaskController("Inspect current window")
+    approvals = ApprovalReviewManager(safety_gate=gate)
+    approvals.register_proposal(proposal)
+    approvals.request_review(proposal.proposal_id)
+    decision = approvals.auto_decision_if_allowed(proposal.proposal_id)
+    dispatcher = HybridActionDispatcher(
+        mode=ExecutionMode.LIVE,
+        controller=ctrl,
+        backend=lambda *args: {"ok": True},
+        verifier=lambda _proposal, _output: (True, "verified"),
+        approval_manager=approvals,
+        input_monitor=UserInputMonitor(ctrl),
+        safety_gate=gate,
+        release_key=lambda _key: None,
+        release_mouse=lambda _button, _point: None,
+    )
+    result = dispatcher.dispatch(
+        proposal, approval=decision, current_observation=obs,
+    )
+    assert result.error_code == "E_POLICY_DENIED" or result.status == "executed"
+    with pytest.raises(ApprovalReviewError, match="already been consumed"):
+        approvals.consume_decision(proposal.proposal_id)
