@@ -676,6 +676,35 @@ def test_windows_host_exposes_only_typed_action_local_evidence(monkeypatch):
     })
 
 
+
+
+def test_hybrid_uia_observation_reports_whether_tree_was_truncated(monkeypatch):
+    import desktop_automation
+
+    window = object()
+    context = {
+        "title": "Untitled - Notepad",
+        "process_name": "notepad.exe",
+        "process_id": 123,
+        "hwnd": 456,
+    }
+    monkeypatch.setattr(desktop_automation, "_context", lambda *a, **k: (window, context))
+    monkeypatch.setattr(desktop_automation, "_element_record", lambda node: {
+        "name": str(node), "control_type": "Button", "automation_id": "",
+        "enabled": True, "visible": True, "selected": None, "bounds": None,
+    })
+
+    monkeypatch.setattr(desktop_automation, "_iter_controls", lambda *a, **k: iter(["one"]))
+    complete = desktop_automation.observe_active_window_for_hybrid(_gate(), max_elements=1)
+    assert complete["tree_complete"] is True
+    assert complete["element_count"] == 1
+
+    monkeypatch.setattr(desktop_automation, "_iter_controls", lambda *a, **k: iter(["one", "two"]))
+    truncated = desktop_automation.observe_active_window_for_hybrid(_gate(), max_elements=1)
+    assert truncated["tree_complete"] is False
+    assert truncated["element_count"] == 1
+
+
 def test_local_proposer_binds_checkable_control_pre_action_state():
     snap = _snapshot()
     snap["elements"] = [{
