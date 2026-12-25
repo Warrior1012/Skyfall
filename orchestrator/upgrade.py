@@ -20,7 +20,7 @@ def verify_sqlite_database(path: str | os.PathLike) -> bool:
     if database.is_symlink() or not database.is_file():
         raise UpgradeSafetyError("Database path must be a regular, non-symlink file.")
     try:
-        connection = sqlite3.connect(f"file:{database.as_posix()}?mode=ro", uri=True, timeout=5.0)
+        connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=5.0)
         try:
             row = connection.execute("PRAGMA quick_check").fetchone()
             return bool(row and row[0] == "ok")
