@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 
 
@@ -12,10 +13,13 @@ class AudioPlaybackError(RuntimeError):
 class WindowsAudioPlayback:
     """Local int16 PCM output stream; no audio file is created."""
 
-    def __init__(self, *, device=None, backend=None, max_pending_chunks=4):
+    def __init__(self, *, device=None, backend=None, max_pending_chunks=4, write_timeout_seconds=5.0):
         if type(max_pending_chunks) is not int or not 1 <= max_pending_chunks <= 16:
             raise AudioPlaybackError("Playback bound must be between 1 and 16.")
+        if type(write_timeout_seconds) not in {int, float} or not math.isfinite(write_timeout_seconds) or not 0.1 <= write_timeout_seconds <= 30:
+            raise AudioPlaybackError("Speaker write timeout must be between 0.1 and 30 seconds.")
         self.device, self._backend = device, backend
+        self._write_timeout = float(write_timeout_seconds)
         self._slots = asyncio.Semaphore(max_pending_chunks)
         self._write_lock = asyncio.Lock()
         self._stream = None
@@ -53,6 +57,24 @@ class WindowsAudioPlayback:
         self._sample_rate, self._channels = sample_rate, channels
         self._closing, self._active = False, True
 
+    @staticmethod
+    def _write_and_wipe(stream, samples):
+        """Keep a private buffer until the device driver has finished reading it."""
+        try:
+            stream.write(samples)
+        finally:
+            samples.fill(0)
+
+    @staticmethod
+    def _consume_late_write(task):
+        """Retrieve an exception if a non-cancellable native write finishes later."""
+        if task.cancelled():
+            return
+        try:
+            task.exception()
+        except BaseException:
+            pass
+
     async def play_chunk(self, pcm, *, sample_rate, channels=1):
         if not self._active or self._closing or self._stream is None:
             raise AudioPlaybackError("Start speaker playback before sending audio.")
@@ -76,16 +98,30 @@ class WindowsAudioPlayback:
             async with self._write_lock:
                 if self._closing or not self._active or self._stream is None:
                     raise AudioPlaybackError("Speaker playback was interrupted.")
-                work = asyncio.create_task(asyncio.to_thread(self._stream.write, samples))
-                await asyncio.shield(work)
+                # The driver receives a separate buffer. If the caller is
+                # cancelled or the write times out, the coroutine can wipe its
+                # own array without racing a native thread still using the PCM.
+                worker_samples = samples.copy()
+                work = asyncio.create_task(
+                    asyncio.to_thread(self._write_and_wipe, self._stream, worker_samples)
+                )
+                await asyncio.wait_for(asyncio.shield(work), timeout=self._write_timeout)
         except asyncio.CancelledError:
             self.stop_now()
             if work is not None:
                 try:
                     await asyncio.wait_for(asyncio.shield(work), timeout=2)
                 except Exception:
-                    pass
+                    work.add_done_callback(self._consume_late_write)
             raise
+        except asyncio.TimeoutError:
+            self.stop_now()
+            if work is not None:
+                try:
+                    await asyncio.wait_for(asyncio.shield(work), timeout=2)
+                except Exception:
+                    work.add_done_callback(self._consume_late_write)
+            raise AudioPlaybackError("Speaker device write timed out.") from None
         except AudioPlaybackError:
             raise
         except Exception as exc:
