@@ -226,7 +226,7 @@ class RealtimeToolCall:
     arguments: Mapping[str, Any] = field(repr=False)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.call_id, str) or not 1 <= len(self.call_id) <= 128:
+        if not isinstance(self.call_id, str) or not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", self.call_id):
             raise RealtimeContractError("Tool-call ID is invalid.")
         if not isinstance(self.name, str) or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,63}", self.name):
             raise RealtimeContractError("Tool-call name is invalid.")
@@ -284,8 +284,8 @@ class ProviderEvent:
                 raise RealtimeContractError("USAGE event requires a finite non-negative Decimal cost.")
         elif self.cost_usd is not None:
             raise RealtimeContractError("Only USAGE events may contain cost.")
-        if not isinstance(self.error_code, str) or len(self.error_code) > 80:
-            raise RealtimeContractError("Provider error code is invalid.")
+        if not isinstance(self.error_code, str) or (self.error_code and not re.fullmatch(r"[A-Z0-9_]{1,80}", self.error_code)):
+            raise RealtimeContractError("Provider error code must be a bounded uppercase code.")
 
     def wipe(self) -> None:
         if self.audio_chunk is not None:
