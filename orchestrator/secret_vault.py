@@ -9,6 +9,7 @@ be reliably zeroized; this is best-effort process-memory hygiene, not encryption
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hmac
 import threading
 import time
 from uuid import uuid4
@@ -32,6 +33,17 @@ class SecretParamRef:
         return "SecretParamRef(<redacted>)"
 
 
+@dataclass(frozen=True, repr=False)
+class SecretSinkCapability:
+    """Unforgeable-in-process capability for one named local secret sink."""
+
+    token: str
+    caller_skill: str
+
+    def __repr__(self) -> str:
+        return f"SecretSinkCapability(caller_skill={self.caller_skill!r}, token=<redacted>)"
+
+
 class SessionVault:
     """Thread-safe, memory-only, expiring vault with one-time value consumption."""
 
@@ -42,6 +54,7 @@ class SessionVault:
         self._now = now or time.monotonic
         self._lock = threading.RLock()
         self._values: dict[str, tuple[bytearray, float]] = {}
+        self._sink_capabilities: dict[str, str] = {}
 
     @staticmethod
     def _wipe(buffer: bytearray) -> None:
@@ -62,12 +75,61 @@ class SessionVault:
             self._values[token] = (buffer, expires_at)
         return SecretParamRef(token)
 
-    def peek(self, reference: SecretParamRef | str) -> str:
-        """Return a transient copy for a trusted approval preview; do not persist it."""
+    def issue_local_sink_capability(self, caller_skill: str) -> SecretSinkCapability:
+        """Issue a capability only for a narrow, explicitly supported local sink."""
+        if caller_skill != "windows_host.text_entry":
+            raise SecretVaultError("This caller is not an approved local secret sink.")
+        with self._lock:
+            token = self._sink_capabilities.get(caller_skill)
+            if token is None:
+                token = uuid4().hex
+                self._sink_capabilities[caller_skill] = token
+            return SecretSinkCapability(token=token, caller_skill=caller_skill)
+
+    def _authorize_sink(self, caller_skill: str, capability: SecretSinkCapability) -> None:
+        if not isinstance(capability, SecretSinkCapability) or capability.caller_skill != caller_skill:
+            raise SecretVaultError("A matching local secret-sink capability is required.")
+        expected = self._sink_capabilities.get(caller_skill)
+        if not isinstance(expected, str) or not hmac.compare_digest(expected, capability.token):
+            raise SecretVaultError("Local secret-sink capability is invalid or revoked.")
+
+    def take_for_local_sink(
+        self,
+        reference: SecretParamRef | str,
+        *,
+        caller_skill: str,
+        capability: SecretSinkCapability,
+    ) -> str:
+        """Consume a secret exactly once for the explicitly authorized local sink."""
         token = reference.token if isinstance(reference, SecretParamRef) else reference
         if not isinstance(token, str) or not token.startswith("sv1:") or len(token) > 64:
             raise SecretVaultError("Secret parameter reference is invalid.")
         with self._lock:
+            self._authorize_sink(caller_skill, capability)
+            item = self._values.pop(token, None)
+            if item is None:
+                raise SecretVaultError("Secret parameter is missing, expired, or already consumed.")
+            buffer, expires_at = item
+            if self._now() >= expires_at:
+                self._wipe(buffer)
+                raise SecretVaultError("Secret parameter has expired.")
+            raw = bytes(buffer)
+            self._wipe(buffer)
+        return raw.decode("utf-8")
+
+    def peek_for_local_sink(
+        self,
+        reference: SecretParamRef | str,
+        *,
+        caller_skill: str,
+        capability: SecretSinkCapability,
+    ) -> str:
+        """Return a transient preview copy only to the explicitly authorized local sink."""
+        token = reference.token if isinstance(reference, SecretParamRef) else reference
+        if not isinstance(token, str) or not token.startswith("sv1:") or len(token) > 64:
+            raise SecretVaultError("Secret parameter reference is invalid.")
+        with self._lock:
+            self._authorize_sink(caller_skill, capability)
             item = self._values.get(token)
             if item is None:
                 raise SecretVaultError("Secret parameter is missing or expired.")
@@ -79,21 +141,12 @@ class SessionVault:
             return bytes(buffer).decode("utf-8")
 
     def take(self, reference: SecretParamRef | str) -> str:
-        """Consume once, wiping the vault-owned byte buffer before returning a sink copy."""
-        token = reference.token if isinstance(reference, SecretParamRef) else reference
-        if not isinstance(token, str) or not token.startswith("sv1:") or len(token) > 64:
-            raise SecretVaultError("Secret parameter reference is invalid.")
-        with self._lock:
-            item = self._values.pop(token, None)
-            if item is None:
-                raise SecretVaultError("Secret parameter is missing, expired, or already consumed.")
-            buffer, expires_at = item
-            if self._now() >= expires_at:
-                self._wipe(buffer)
-                raise SecretVaultError("Secret parameter has expired.")
-            raw = bytes(buffer)
-            self._wipe(buffer)
-        return raw.decode("utf-8")
+        """Direct secret reads are disabled; use a capability-bound local sink."""
+        raise SecretVaultError("Direct secret reads are forbidden; use take_for_local_sink().")
+
+    def peek(self, reference: SecretParamRef | str) -> str:
+        """Direct secret previews are disabled; use a capability-bound local sink."""
+        raise SecretVaultError("Direct secret previews are forbidden; use peek_for_local_sink().")
 
     def discard(self, reference: SecretParamRef | str) -> bool:
         token = reference.token if isinstance(reference, SecretParamRef) else reference
@@ -112,6 +165,7 @@ class SessionVault:
             for buffer, _expires_at in self._values.values():
                 self._wipe(buffer)
             self._values.clear()
+            self._sink_capabilities.clear()
 
     def _purge_expired_locked(self) -> None:
         now = self._now()
@@ -129,4 +183,4 @@ class SessionVault:
         return f"SessionVault(entries={len(self)})"
 
 
-__all__ = ["SecretParamRef", "SecretVaultError", "SessionVault"]
+__all__ = ["SecretParamRef", "SecretSinkCapability", "SecretVaultError", "SessionVault"]
