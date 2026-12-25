@@ -283,13 +283,25 @@ class Executor:
                 continue
             spec = self.registry.get(node.skill_name)
 
+            persisted_candidate = None
+            if node.node_id not in outputs_by_node and row["output_json"]:
+                try:
+                    persisted_candidate = json.loads(row["output_json"])
+                except (TypeError, json.JSONDecodeError):
+                    raise ExecutionError("Persisted node outputs are corrupt; refusing resume.") from None
+                if not isinstance(persisted_candidate, dict):
+                    raise ExecutionError("Persisted node outputs have an invalid shape.")
+            candidate_values = outputs_by_node.get(node.node_id, persisted_candidate or {})
+
             known = self.policy_gate.taint_ledger.snapshot()
             provenance_keys = {(node.node_id, output.name) for output in spec.outputs}
             present = provenance_keys & set(known)
             if present and present != provenance_keys:
                 raise ExecutionError("Completed node has incomplete output provenance; safe resume is unavailable.")
             if not present:
-                output_taints = self.policy_gate.record_node_outputs(node)
+                output_taints = self.policy_gate.record_node_outputs(
+                    node, output_values=candidate_values,
+                )
             else:
                 output_taints = {
                     output.name: self.policy_gate.taint_ledger.get(node.node_id, output.name)
@@ -305,13 +317,8 @@ class Executor:
                 for name in sensitive_names:
                     if name in outputs and not isinstance(outputs[name], SecretParamRef):
                         raise ExecutionError("Sensitive output remained in plain executor memory; refusing resume.")
-            elif row["output_json"]:
-                try:
-                    outputs = json.loads(row["output_json"])
-                except (TypeError, json.JSONDecodeError):
-                    raise ExecutionError("Persisted node outputs are corrupt; refusing resume.") from None
-                if not isinstance(outputs, dict):
-                    raise ExecutionError("Persisted node outputs have an invalid shape.")
+            elif persisted_candidate is not None:
+                outputs = persisted_candidate
                 # Remove output values written by older versions before the
                 # current taint metadata classified them as sensitive.
                 legacy_sensitive = sensitive_names & set(outputs)
@@ -585,6 +592,14 @@ class Executor:
                 if task_scope is not None:
                     task_scope.validate_after_node(node.node_id)
                 outputs = self._validate_outputs(node.node_id, spec, raw_outputs, workspace)
+                output_taints = self.policy_gate.record_node_outputs(
+                    node, output_values=outputs,
+                )
+                sensitive_output_names = {
+                    output_spec.name for output_spec in spec.outputs
+                    if output_spec.sensitive
+                    or TaintLabel.SENSITIVE in output_taints[output_spec.name]
+                }
                 if binding.verify is not None:
                     verified = binding.verify(context, immutable_params, MappingProxyType(outputs))
                     if verified is not True:
@@ -614,12 +629,6 @@ class Executor:
                             size_bytes=artifact.size_bytes,
                             node_id=node.node_id,
                         )
-                output_taints = self.policy_gate.record_node_outputs(node)
-                sensitive_output_names = {
-                    output_spec.name for output_spec in spec.outputs
-                    if output_spec.sensitive
-                    or TaintLabel.SENSITIVE in output_taints[output_spec.name]
-                }
                 durable_outputs = {
                     output_spec.name: outputs[output_spec.name]
                     for output_spec in spec.outputs
