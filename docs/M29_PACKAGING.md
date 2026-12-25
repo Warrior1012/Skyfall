@@ -42,6 +42,8 @@ Runtime configuration is supplied by environment variables and validated when lo
 
 Provider credentials use the existing Skydive-Lite service namespace, but are now accessed through a helper that accepts only the Windows Credential Manager backend. If another keyring backend is active, Skyfall refuses to read or write provider secrets rather than silently using a plaintext fallback. Python environment variables may still be visible to other processes or diagnostic tools running as the same user; avoid putting long-lived secrets in shell history or shared machine configuration.
 
+Manage saved credentials using the hidden-input utility: `python -m release_tools.manage_credentials store --account free_cloud_api_key` or `paid_byok_api_key`. The key is entered with terminal echo disabled and confirmation; it is never accepted as a command-line argument. Delete a stored key with the matching `delete` subcommand and its typed confirmation.
+
 ## Logs and recovery
 
 The rotating UTF-8 log is stored under %LOCALAPPDATA%\Skydive-Lite\logs. Default rotation is 2 MiB per file with five backups. A redaction filter masks common password, API-key, bearer-token, authorization-header and URL query-token patterns before records are written. Redaction is best effort; do not log screenshots, OCR output, task content, typed values or secrets.
