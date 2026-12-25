@@ -247,3 +247,36 @@ def test_stop_during_typed_postcondition_verification_remains_authoritative(monk
     assert ctrl.uncertain_proposal_id == proposal.proposal_id
     with pytest.raises(RuntimeControlError, match="No matching uncertain proposal"):
         ctrl.reconcile_uncertain("another-proposal", resolution="safe_to_replan")
+
+
+
+def test_held_mouse_release_failure_retains_only_the_exact_failed_item():
+    tracker = HeldInputTracker()
+    tracker.mouse_down("left", (10, 10))
+    tracker.mouse_down("left", (20, 20))
+
+    first_attempts = []
+
+    def first_release(button, point):
+        first_attempts.append(point)
+        if point == (20, 20):
+            raise OSError("release failed for the second point")
+
+    released = tracker.release_all(
+        release_key=lambda key: None,
+        release_mouse=first_release,
+    )
+
+    # Reverse release order: (20, 20) fails, while (10, 10) succeeds.
+    assert first_attempts == [(20, 20), (10, 10)]
+    assert released == ("mouse:left",)
+    assert tracker.last_release_errors == ("mouse:OSError",)
+
+    retry_attempts = []
+    retried = tracker.release_all(
+        release_key=lambda key: None,
+        release_mouse=lambda button, point: retry_attempts.append(point),
+    )
+    assert retry_attempts == [(20, 20)]
+    assert retried == ("mouse:left",)
+    assert tracker.last_release_errors == ()
