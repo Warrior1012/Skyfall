@@ -1,6 +1,6 @@
 # M33 and M34 — Realtime Windows host and durable cloud budget
 
-**Branch:** agent/m33-m34-context-host  
+**Branch:** agent/m33-m34-host-budget  
 **Base:** agent/m31-context-pipeline (M31 completion PR #34)  
 **Status:** dependent feature branch. It does not merge or replace PRs #30, #31, #32 or #34.
 
@@ -113,7 +113,15 @@ tests/test_m33_m34_realtime_host_budget.py covers:
 - M33 rejection of missing/split V4 PolicyGate and SafetyGate, mismatched LIVE UserInputMonitor, and attempts to replace the exact retained V4 observer.
 - Allowlisted provider feedback and audio/text output callbacks.
 
-Hosted Windows evidence for the earlier M33/M34 code is recorded on PR #33. The rebased M31+M33/M34 context-host branch adds three host integration tests and runs the M31 same-frame pipeline, M30 core, M31/M32 operator, M33/M34 tests, the full Windows repository suite and `pip check`. The exact rebased-head workflow is pending; no new full-suite count is claimed until that run finishes.
+Hosted Windows/Python 3.11 run #51849615081 passed on rebased head `0a39eb8ff14012b05e7a82be38fbb88e425690fe`:
+- M31/M32: **21 passed**
+- M31 same-frame context pipeline: **10 passed**
+- M30 core: **40 passed**
+- M33/M34 host and budget: **24 passed**
+- Full repository suite: **1,219 passed, 19 skipped**
+- `pip check`: **No broken requirements found**
+
+The three added M33 host integration tests verify the default provider-owned result sink, M31 context publication from the M28 live frame loop, and the separate cloud UI-context authorizer.
 
 Hosted CI uses fake providers/devices. It is not physical Windows 11 microphone/speaker acceptance. The current LocalOllamaProvider tool-result continuation gap remains open. Target laptop frame timing, hardware audio, RTX 3050 resource use, Stop takeover and real provider continuation still require physical integration acceptance.
 
