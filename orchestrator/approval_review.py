@@ -6,7 +6,9 @@ import hmac
 from threading import RLock
 from uuid import uuid4
 
-from safety import PermissionLevel, SafetyGate
+from safety import SafetyGate
+
+from .policy import PolicyError, PolicyGate
 
 from .action_contract import (
     ActionContractError, ActionProposal, ApprovalDecision, DesktopObservation,
@@ -30,34 +32,12 @@ class VerificationOutcome:
 
 
 def classify_proposal_risk(proposal_or_action, target_label: str = "", *, safety_gate: SafetyGate | None = None) -> RiskLevel:
-    """Delegate ordinary classification to SafetyGate and keep text entry L3."""
+    """Compatibility adapter to the risk map owned by the V4 PolicyGate."""
     if isinstance(proposal_or_action, ActionProposal):
-        action = proposal_or_action.action_type
-        target = proposal_or_action.target_label
-    else:
-        action = str(proposal_or_action)
-        target = target_label
-    if action == "type_text":
-        return RiskLevel.L3_EXPLICIT
-    if isinstance(proposal_or_action, ActionProposal) and action == "press_key":
-        key = str(proposal_or_action.params.get("key", "")).upper()
-        if key in {"ENTER", "SPACE", "BACKSPACE"}:
-            return RiskLevel.L3_EXPLICIT
-    if action == "inspect_window":
-        return RiskLevel.L1_AUTO
-    gate = safety_gate or SafetyGate(None, "PRIVATE")
-    action_map = {
-        "click_control": "click_control",
-        "press_key": "press_keys",
-        "scroll": "scroll",
-    }
-    level = gate.classify_permission(action_map.get(action, action), instruction=f"{action} {target}", target=target)
-    return {
-        PermissionLevel.L1_AUTO: RiskLevel.L1_AUTO,
-        PermissionLevel.L2_CONFIRM: RiskLevel.L2_CONFIRM,
-        PermissionLevel.L3_EXPLICIT: RiskLevel.L3_EXPLICIT,
-        PermissionLevel.L4_NEVER: RiskLevel.L4_NEVER,
-    }[level]
+        return PolicyGate.classify_hybrid_action(
+            proposal_or_action.action_type, proposal_or_action.params
+        )
+    return PolicyGate.classify_hybrid_action(str(proposal_or_action), {})
 
 
 def build_evidence_proposal(
@@ -128,6 +108,7 @@ class ApprovalReviewManager:
         approval_ttl_seconds: int = 120,
         state_store=None,
         session_id: str | None = None,
+        policy_gate: PolicyGate | None = None,
     ):
         if type(approval_ttl_seconds) is not int or not 5 <= approval_ttl_seconds <= 600:
             raise ApprovalReviewError("Approval TTL must be between 5 and 600 seconds.")
@@ -141,6 +122,9 @@ class ApprovalReviewManager:
         if not isinstance(session_id, str) or not session_id or len(session_id) > 128:
             raise ApprovalReviewError("Hybrid approval session ID is invalid.")
         self.safety_gate = safety_gate or SafetyGate(None, "PRIVATE")
+        if policy_gate is not None and not callable(getattr(policy_gate, "assess_hybrid_action", None)):
+            raise ApprovalReviewError("policy_gate must be the configured V4 PolicyGate.")
+        self._policy_gate = policy_gate
         self._approval_ttl_s = approval_ttl_seconds
         self._state_store = state_store
         self.session_id = session_id
@@ -150,6 +134,24 @@ class ApprovalReviewManager:
         self._consumed: set[str] = set()
         self._pending_review: set[str] = set()
         self._receipt_ids: dict[str, str] = {}
+
+    def _trusted_risk(self, proposal: ActionProposal) -> RiskLevel:
+        """Re-evaluate risk from V4 policy; proposal risk may only raise the floor."""
+        try:
+            if self._policy_gate is not None:
+                policy_decision = self._policy_gate.assess_hybrid_action(proposal)
+                if policy_decision.blocked:
+                    raise ApprovalReviewError(
+                        "V4 PolicyGate blocked this desktop action: " + ",".join(policy_decision.reasons)
+                    )
+                floor = policy_decision.risk_level
+            else:
+                # Backward-compatible unit/integration construction. Production
+                # composition always injects the session's V4 PolicyGate.
+                floor = PolicyGate.classify_hybrid_action(proposal.action_type, proposal.params)
+        except PolicyError:
+            raise ApprovalReviewError("V4 PolicyGate could not evaluate this desktop action; it remains blocked.") from None
+        return max(floor, proposal.risk_level)
 
     def _persist_decision(self, proposal: ActionProposal, decision: ApprovalDecision) -> None:
         """Persist hashes and decision metadata only; never persist action params."""
@@ -165,6 +167,12 @@ class ApprovalReviewManager:
                 channel=decision.channel,
                 approved=decision.approved,
                 expires_at=decision.expires_at_utc,
+                task_id=self.session_id,
+                step_id=proposal.proposal_id,
+                plan_version=1,
+                action_type=proposal.action_type,
+                target_pid=proposal.window.pid,
+                target_hwnd=proposal.window.handle,
             )
         except Exception:
             raise ApprovalReviewError("Could not persist the hybrid approval receipt; action remains blocked.") from None
@@ -183,13 +191,14 @@ class ApprovalReviewManager:
             proposal = self._proposals.get(proposal_id)
             if proposal is None:
                 raise ApprovalReviewError("Unknown proposal ID.")
-            if proposal.risk_level == RiskLevel.L4_NEVER:
+            trusted_risk = self._trusted_risk(proposal)
+            if trusted_risk == RiskLevel.L4_NEVER:
                 raise ApprovalReviewError("L4_NEVER actions cannot be approved.")
-            requires_human = proposal.risk_level >= RiskLevel.L2_CONFIRM
+            requires_human = trusted_risk >= RiskLevel.L2_CONFIRM
             if requires_human:
                 self._pending_review.add(proposal_id)
             return {"proposal_id": proposal_id, "requires_human": requires_human,
-                    "risk_level": proposal.risk_level.name,
+                    "risk_level": trusted_risk.name,
                     "target_label": proposal.target_label,
                     "intended_result": proposal.intended_result,
                     "evidence_sha256": proposal.evidence.sha256}
@@ -208,15 +217,16 @@ class ApprovalReviewManager:
                 raise ApprovalReviewError("Approval has already been consumed.")
             if type(approved) is not bool:
                 raise ApprovalReviewError("Approval decision must be a boolean.")
-            if proposal.risk_level == RiskLevel.L4_NEVER:
+            trusted_risk = self._trusted_risk(proposal)
+            if trusted_risk == RiskLevel.L4_NEVER:
                 raise ApprovalReviewError("L4_NEVER actions cannot be approved.")
-            if proposal.risk_level >= RiskLevel.L2_CONFIRM and proposal_id not in self._pending_review:
+            if trusted_risk >= RiskLevel.L2_CONFIRM and proposal_id not in self._pending_review:
                 raise ApprovalReviewError("Proposal was not submitted for human review.")
             if channel not in {"typed", "voice"}:
                 raise ApprovalReviewError("Approval channel must be typed or voice.")
             if not isinstance(reason, str) or len(reason) > 200:
                 raise ApprovalReviewError("Approval reason must be at most 200 characters.")
-            if proposal.risk_level == RiskLevel.L3_EXPLICIT and channel != "typed":
+            if trusted_risk == RiskLevel.L3_EXPLICIT and channel != "typed":
                 raise ApprovalReviewError("L3_EXPLICIT approval requires typed confirmation.")
             errors = validate_action_proposal(
                 proposal, current_observation=current_observation,
@@ -230,7 +240,7 @@ class ApprovalReviewManager:
                 proposal_digest=proposal.digest(),
                 evidence_sha256=proposal.evidence.sha256,
                 approved=bool(approved),
-                risk_level=proposal.risk_level,
+                risk_level=trusted_risk,
                 channel=channel,
                 decided_at_utc=now,
                 expires_at_utc=now + timedelta(seconds=self._approval_ttl_s),
@@ -258,8 +268,8 @@ class ApprovalReviewManager:
                 raise ApprovalReviewError("Approval proposal digest mismatch.")
             if not hmac.compare_digest(decision.evidence_sha256, proposal.evidence.sha256):
                 raise ApprovalReviewError("Approval evidence mismatch.")
-            if decision.risk_level != proposal.risk_level:
-                raise ApprovalReviewError("Approval risk level mismatch.")
+            if decision.risk_level != self._trusted_risk(proposal):
+                raise ApprovalReviewError("Approval risk level no longer matches V4 PolicyGate.")
             if self._state_store is not None:
                 receipt_id = self._receipt_ids.get(proposal_id)
                 if receipt_id is None:
@@ -273,6 +283,12 @@ class ApprovalReviewManager:
                         evidence_sha256=decision.evidence_sha256,
                         risk_level=decision.risk_level,
                         now=now,
+                        task_id=self.session_id,
+                        step_id=proposal.proposal_id,
+                        plan_version=1,
+                        action_type=proposal.action_type,
+                        target_pid=proposal.window.pid,
+                        target_hwnd=proposal.window.handle,
                     )
                 except Exception:
                     raise ApprovalReviewError("Durable approval receipt could not be consumed; action remains blocked.") from None
@@ -285,7 +301,8 @@ class ApprovalReviewManager:
             proposal = self._proposals.get(proposal_id)
             if proposal is None:
                 raise ApprovalReviewError("Unknown proposal ID.")
-            if proposal.risk_level != RiskLevel.L1_AUTO:
+            trusted_risk = self._trusted_risk(proposal)
+            if trusted_risk != RiskLevel.L1_AUTO:
                 raise ApprovalReviewError("Automatic approval is permitted only for L1_AUTO proposals.")
             errors = validate_action_proposal(proposal, require_approval=False, now_utc=now)
             if errors:
@@ -296,7 +313,7 @@ class ApprovalReviewManager:
                 proposal_digest=proposal.digest(),
                 evidence_sha256=proposal.evidence.sha256,
                 approved=True,
-                risk_level=RiskLevel.L1_AUTO,
+                risk_level=trusted_risk,
                 channel="auto",
                 decided_at_utc=now,
                 expires_at_utc=now + timedelta(seconds=self._approval_ttl_s),
