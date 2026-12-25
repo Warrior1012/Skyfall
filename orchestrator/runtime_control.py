@@ -474,6 +474,8 @@ class HybridActionDispatcher:
             raise RuntimeControlError("LIVE mode requires the configured V4 SafetyGate; a default policy is insufficient.")
         if mode == ExecutionMode.LIVE and not callable(getattr(policy_gate, "assess_hybrid_action", None)):
             raise RuntimeControlError("LIVE mode requires the session's V4 PolicyGate as the single action authority.")
+        if mode == ExecutionMode.LIVE and getattr(approval_manager, "policy_gate", None) is not policy_gate:
+            raise RuntimeControlError("LIVE dispatcher and approval manager must share the exact V4 PolicyGate instance.")
         if mode == ExecutionMode.LIVE and not callable(getattr(approval_manager, "consume_decision", None)):
             raise RuntimeControlError("LIVE mode requires an ApprovalReviewManager-backed approval ledger.")
         if mode == ExecutionMode.LIVE and getattr(approval_manager, "safety_gate", None) is not safety_gate:
