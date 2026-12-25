@@ -254,4 +254,5 @@ def test_installer_acceptance_script_covers_upgrade_and_user_data_preservation()
     assert "in-place application upgrade preserves user data" in source
     assert "default uninstall removes app but preserves user data" in source
     assert "Refusing destructive installer acceptance test" in source
+    assert "Skyfall.lnk" in source
     assert "-Confirm:$false" in source
