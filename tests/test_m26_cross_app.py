@@ -181,6 +181,9 @@ def test_windows_authenticode_verifier_fails_closed_on_untrusted_signature(monke
     class FakeWinTrust:
         def __init__(self):
             self.WinVerifyTrust = FakeFunction(0x800B0100)  # TRUST_E_NOSIGNATURE
+            self.WTHelperProvDataFromStateData = FakeFunction(lambda _state: 0)
+            self.WTHelperGetProvSignerFromChain = FakeFunction(lambda *_args: 0)
+            self.WTHelperGetProvCertFromChain = FakeFunction(lambda *_args: 0)
 
     class FakeCrypt32:
         def __init__(self):
