@@ -315,3 +315,83 @@ def test_local_provider_failure_is_terminal_event_and_never_falls_back_to_cloud(
         assert provider.is_local is True
         await provider.close()
     run(scenario())
+
+
+
+def test_adapter_uses_real_shared_m30_contracts_when_the_core_is_available():
+    contracts = pytest.importorskip(
+        "orchestrator.realtime.contracts",
+        reason="Run after the separately owned M30 core contracts are integrated.",
+    )
+
+    async def scenario():
+        llm = FakeLLM("typed-core frame summary")
+        provider = LocalOllamaProvider(llm)
+        now = time.monotonic()
+        config = contracts.RealtimeSessionConfig(
+            target_window_id="123:456",
+            provider_mode=contracts.ProviderMode.LOCAL,
+            provider_id="local",
+            audio_enabled=True,
+        )
+        await provider.connect(config)
+        frame = contracts.RealtimeFramePacket(
+            payload=bytearray(np.zeros((12, 16, 3), dtype=np.uint8).tobytes()),
+            width=16, height=12, observation_id="obs-m30-1",
+            window_id="123:456", fingerprint="a" * 64,
+            captured_monotonic=now, expires_monotonic=now + 5,
+        )
+        await provider.send_frame(frame)
+        frame.wipe()
+        audio = contracts.RealtimeAudioPacket(
+            payload=bytearray(np.asarray([800, -800, 400, -400], dtype="<i2").tobytes()),
+            sample_rate=16_000, channels=1,
+            captured_monotonic=now, expires_monotonic=now + 5,
+        )
+        provider._transcriber = lambda samples: SimpleNamespace(text="core packet local transcript")
+        await provider.send_audio(audio)
+        audio.wipe()
+        stream = provider.receive_events()
+        first = await asyncio.wait_for(anext(stream), 2)
+        second = await asyncio.wait_for(anext(stream), 2)
+        assert isinstance(first, contracts.ProviderEvent)
+        assert first.kind == contracts.ProviderEventKind.TEXT_DELTA
+        assert first.text == "typed-core frame summary"
+        assert isinstance(second, contracts.ProviderEvent)
+        assert second.kind == contracts.ProviderEventKind.TRANSCRIPT
+        assert second.text == "core packet local transcript"
+        await provider.close()
+    run(scenario())
+
+
+def test_adapter_maps_model_tool_call_to_the_shared_typed_tool_proposal():
+    contracts = pytest.importorskip(
+        "orchestrator.realtime.contracts",
+        reason="Run after the separately owned M30 core contracts are integrated.",
+    )
+
+    async def scenario():
+        response = (
+            '{"type":"tool_call_request","call_id":"core-call-1",'
+            '"name":"skyfall_click_control","arguments":{"control":"Save"}}'
+        )
+        provider = LocalOllamaProvider(FakeLLM(response))
+        config = contracts.RealtimeSessionConfig(target_window_id="123:456")
+        await provider.connect(config)
+        now = time.monotonic()
+        frame = contracts.RealtimeFramePacket(
+            payload=bytearray(np.zeros((12, 16, 3), dtype=np.uint8).tobytes()),
+            width=16, height=12, observation_id="obs-m30-tool",
+            window_id="123:456", fingerprint="b" * 64,
+            captured_monotonic=now, expires_monotonic=now + 5,
+        )
+        await provider.send_frame(frame)
+        frame.wipe()
+        event = await asyncio.wait_for(anext(provider.receive_events()), 2)
+        assert isinstance(event, contracts.ProviderEvent)
+        assert event.kind == contracts.ProviderEventKind.TOOL_CALL
+        assert isinstance(event.tool_call, contracts.RealtimeToolCall)
+        assert event.tool_call.name == "skyfall_click_control"
+        assert dict(event.tool_call.arguments) == {"control": "Save"}
+        await provider.close()
+    run(scenario())

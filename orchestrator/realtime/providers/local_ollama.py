@@ -242,8 +242,12 @@ class LocalOllamaProvider:
         raise ProviderProtocolError("Unsupported core provider event kind.")
 
     async def _publish(self, event):
-        if not self._closing:
-            await self._events.put(event)
+        if self._closing:
+            return
+        try:
+            await asyncio.wait_for(self._events.put(event), timeout=self._lane_wait)
+        except asyncio.TimeoutError:
+            raise ProviderBackpressureError("Provider event queue is full; the core must drain events.") from None
 
     async def _publish_error(self, code: str):
         if not self._closing:
