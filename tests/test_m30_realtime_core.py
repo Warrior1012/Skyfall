@@ -264,7 +264,7 @@ def test_policy_bridge_rejects_unknown_and_replayed_tool_calls():
 def test_policy_bridge_blocks_credential_like_provider_arguments():
     controller = FakeController()
     class Manager:
-        policy_gate = object()
+        policy_gate = SimpleNamespace(assess_hybrid_action=lambda *_args, **_kwargs: None)
         def register_proposal(self, proposal):
             raise AssertionError("credential-like request must be blocked first")
         def request_review(self, proposal_id):
