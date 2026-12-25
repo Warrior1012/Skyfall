@@ -174,6 +174,22 @@ def _window_handle(window):
         raise DesktopAutomationError("Could not identify the active window handle.") from exc
 
 
+def _process_created_at(pid: int) -> float:
+    """Return the OS process creation time used to detect PID/HWND reuse."""
+    try:
+        import psutil
+        created_at = float(psutil.Process(pid).create_time())
+    except Exception:
+        raise DesktopAutomationError(
+            "Desktop capture blocked: the target process incarnation could not be verified."
+        ) from None
+    if not math.isfinite(created_at) or created_at <= 0:
+        raise DesktopAutomationError(
+            "Desktop capture blocked: the target process incarnation is invalid."
+        )
+    return created_at
+
+
 def _context(safety_gate, target=None):
     _ensure_per_monitor_dpi_awareness_v2()
     if safety_gate is None or not callable(getattr(safety_gate, "assert_capture_allowed", None)):
@@ -187,17 +203,7 @@ def _context(safety_gate, target=None):
     # Unknown browser families fail closed instead of being captured without URL context.
     if process_key in UNSUPPORTED_BROWSER_PROCESSES:
         raise DesktopAutomationError("Desktop capture blocked: this browser's URL cannot be verified.")
-    try:
-        import psutil
-        process_created_at = float(psutil.Process(pid).create_time())
-    except Exception:
-        raise DesktopAutomationError(
-            "Desktop capture blocked: the target process incarnation could not be verified."
-        ) from None
-    if not math.isfinite(process_created_at) or process_created_at <= 0:
-        raise DesktopAutomationError(
-            "Desktop capture blocked: the target process incarnation is invalid."
-        )
+    process_created_at = _process_created_at(pid)
 
     # Apply title/process privacy rules before reading browser UI for its URL.
     safety_gate.assert_capture_allowed(title, process_name, url="")
@@ -408,7 +414,7 @@ def _element_record(control):
 def _fingerprint(records):
     stable = [
         (r["name"], r["control_type"], r["automation_id"], r["enabled"],
-         r["visible"], r.get("selected"))
+         r["visible"], r.get("selected"), r.get("sensitive", False))
         for r in records
     ]
     return hashlib.sha256(repr(stable).encode("utf-8")).hexdigest()
@@ -429,8 +435,10 @@ def _observe_window(window, context, *, max_elements: int = 80, stop_check=None)
                 continue
             if record["name"] or record["control_type"]:
                 records.append(record)
+    except SafetyError:
+        raise
     except Exception as exc:
-        raise DesktopAutomationError(f"UI Automation tree could not be read ({type(exc).__name__}).") from exc
+        raise DesktopAutomationError(f"UI Automation tree could not be read ({type(exc).__name__}).") from None
     return {"window": context, "elements": records, "element_count": len(records), "fingerprint": _fingerprint(records)}
 
 def observe_active_window(safety_gate, *, target=None, max_elements: int = 80, stop_check=None):
