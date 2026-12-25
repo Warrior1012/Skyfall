@@ -77,7 +77,7 @@ Cloud mode is not enabled by default and requires all of the following:
 - provider_mode=ProviderMode.CLOUD and cloud_opt_in=True.
 - Explicit typed cloud consent at session start.
 - A provider that declares is_local=False.
-- A persistent budget guard that atomically reserves the per-session cap under the monthly cap (never above USD 1.00) and records actual provider-reported usage.
+- A persistent budget guard that atomically reserves the per-session cap under the monthly cap (never above USD 1.00), records usage against the unique session ID, and settles/releases the unused reservation when the session closes.
 - A trusted cloud_frame_authorizer supplied by the host.
 
 The cloud frame authorizer must be a host-owned privacy decision made before the frame is copied into the outbound queue. It must reject any frame whose content has not been positively established as non-sensitive and allowed for cloud transmission. It must not blur or heuristically guess around sensitive content. Without this authorizer, cloud frame submission is blocked. The current M22 browser full-window capture restriction remains unchanged.
