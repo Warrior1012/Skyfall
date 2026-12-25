@@ -67,9 +67,16 @@ def configure_logging(
     if isinstance(backup_count, bool) or not isinstance(backup_count, int) or backup_count < 1:
         raise ValueError("backup_count must be a positive integer.")
 
-    log_dir = Path(data_dir).expanduser().absolute() / "logs"
+    data_root = Path(data_dir).expanduser().absolute()
+    if data_root.exists() and data_root.is_symlink():
+        raise ValueError("data directory must not be a symbolic link.")
+    log_dir = data_root / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
+    if log_dir.is_symlink():
+        raise ValueError("log directory must not be a symbolic link.")
     log_path = log_dir / "skyfall.log"
+    if log_path.exists() and log_path.is_symlink():
+        raise ValueError("log file must not be a symbolic link.")
 
     logger = logging.getLogger("skyfall")
     logger.setLevel(level)
