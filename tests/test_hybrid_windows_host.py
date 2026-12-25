@@ -592,3 +592,76 @@ def test_windows_hybrid_observer_has_approval_compatible_evidence_ttl(monkeypatc
         session, objective="Inspect this window", mode=ExecutionMode.DRY_RUN,
     )
     assert parts["observer"]().ttl_seconds == 45.0
+
+
+def test_windows_host_exposes_only_typed_action_local_evidence(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    import orchestrator.windows_host as windows_host
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.postconditions import PostconditionStatus
+    from tests.hybrid_helpers import observation
+
+    snapshot = {
+        "window": {
+            "title_sha256": hashlib.sha256(b"untitled").hexdigest(),
+            "process_name": "notepad.exe", "process_id": 123, "hwnd": 456,
+        },
+        "elements": [],
+        "uia_fingerprint": hashlib.sha256(b"empty").hexdigest(),
+    }
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(
+        "desktop_automation.observe_active_window_for_hybrid",
+        lambda *args, **kwargs: snapshot,
+    )
+    monkeypatch.setattr(
+        windows_host, "build_v4_hybrid_runtime",
+        lambda session, **kwargs: kwargs,
+    )
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(privacy_mode="PRIVATE", ollama_vision_model=""),
+        planner=SimpleNamespace(generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}'),
+    )
+    parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Enter text and click Save", mode=ExecutionMode.DRY_RUN,
+    )
+    post_observation = observation("post-action", label="Saved")
+
+    click_proposal = SimpleNamespace(
+        proposal_id="proposal-click", action_type="click_control",
+        fingerprint="0" * 64, digest=lambda: "a" * 64,
+    )
+    click_spec = parts["postcondition_spec_resolver"](click_proposal)
+    click_evidence = parts["postcondition_evidence_provider"](
+        click_proposal, click_spec, post_observation, {"action_type": "click_control"},
+    )
+    assert click_evidence[0].matched is True
+    assert click_evidence[0].adapter_id == "windows_host.uia_tree_change.v1"
+
+    text_proposal = SimpleNamespace(
+        proposal_id="proposal-text", action_type="type_text",
+        fingerprint="0" * 64, digest=lambda: "b" * 64,
+    )
+    text_spec = parts["postcondition_spec_resolver"](text_proposal)
+    readback_time = post_observation.observed_monotonic - 0.01
+    text_evidence = parts["postcondition_evidence_provider"](
+        text_proposal, text_spec, post_observation,
+        {
+            "action_type": "type_text",
+            "edit_readback_matched": True,
+            "edit_readback_observed_monotonic": readback_time,
+        },
+    )
+    assert text_evidence[0].matched is True
+    assert text_evidence[0].observed_monotonic == readback_time
+    assert text_evidence[0].adapter_id == "windows_host.edit_readback.v1"
+    assert not ({"text", "value", "expected_value", "actual_value"} & set(text_evidence[0].__dict__))
+
+    trusted = parts["postcondition_policy"].trusted_readback_adapters
+    assert trusted == frozenset({
+        "windows_host.uia_tree_change.v1",
+        "windows_host.edit_readback.v1",
+    })
