@@ -1,11 +1,15 @@
 """Guided command-line entry point for the Skyfall V4 local agent."""
 from __future__ import annotations
 
+import atexit
 import json
+import logging
 from importlib.util import find_spec
 from pathlib import Path
 
-from config import DATA_DIR
+from config import DATA_DIR, load_config
+from orchestrator.first_run import run_first_run_checks
+from orchestrator.logging_setup import configure_logging
 from llm_provider import ProviderError
 from orchestrator.app import V4AppError, build_v4_session
 from orchestrator.action_contract import ExecutionMode
@@ -361,11 +365,31 @@ def _handle_memory_command(memory, line: str) -> bool:
 
 
 def main() -> int:
+    try:
+        config = load_config()
+        report = run_first_run_checks(config=config)
+        if report.ok:
+            configure_logging(DATA_DIR)
+            logging.getLogger("skyfall.runtime").info(
+                "V4 CLI startup checks passed; privacy_mode=%s model=%s",
+                config.privacy_mode, config.ollama_model,
+            )
+    except Exception as exc:
+        print(f"Skyfall preflight failed safely ({type(exc).__name__}).")
+        return 1
+
     print("Skyfall V4 | LOCAL-FIRST GUIDED MODE")
     print("Planner: local Ollama only | Cloud fallback: disabled")
+    print(report.render())
+    if not report.ok:
+        print("Startup blocked: resolve the failed local checks before continuing.")
+        return 1
+
     try:
         with SingleInstanceLock(DATA_DIR / "skyfall-v4.lock"):
-            session = build_v4_session()
+            session = build_v4_session(config=config)
+            atexit.register(session.close)
+            logging.getLogger("skyfall.runtime").info("V4 CLI session created")
             try:
                 memory = MemoryStore(DATA_DIR / "v4_memory.sqlite3")
             except MemoryStoreError as exc:
