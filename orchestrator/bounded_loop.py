@@ -38,6 +38,7 @@ class LoopResult:
 
 
 ApprovalPrompter = Callable[[ActionProposal, DesktopObservation], object | None]
+CompletionVerifier = Callable[[str, DesktopObservation, tuple[ActionResult, ...]], bool]
 StepProposer = Callable[[str, DesktopObservation, tuple[ActionResult, ...]], ActionProposal | None]
 Observer = Callable[[], DesktopObservation]
 
@@ -52,6 +53,7 @@ class BoundedTaskLoop:
         observer: Observer,
         proposer: StepProposer,
         approval_prompter: ApprovalPrompter | None = None,
+        completion_verifier: CompletionVerifier | None = None,
         safety_gate: SafetyGate | None = None,
         max_steps: int = 8,
         max_replans: int = 1,
@@ -65,6 +67,8 @@ class BoundedTaskLoop:
             raise BoundedLoopError("Observer and proposer callbacks are required.")
         if dispatcher.mode == ExecutionMode.LIVE and approval_prompter is not None and not callable(approval_prompter):
             raise BoundedLoopError("approval_prompter must be callable when configured.")
+        if completion_verifier is not None and not callable(completion_verifier):
+            raise BoundedLoopError("completion_verifier must be callable when configured.")
         for name, value, low, high in (("max_steps", max_steps, 1, 20), ("max_replans", max_replans, 0, 3)):
             if type(value) is not int or not low <= value <= high:
                 raise BoundedLoopError(f"{name} must be between {low} and {high}.")
@@ -72,6 +76,7 @@ class BoundedTaskLoop:
             raise BoundedLoopError("max_retries is fixed at 0: uncertain dispatched actions are never automatically retried.")
         self.controller, self.dispatcher, self.approvals = controller, dispatcher, approvals
         self.observer, self.proposer, self.approval_prompter = observer, proposer, approval_prompter
+        self.completion_verifier = completion_verifier
         self.safety_gate = safety_gate or approvals.safety_gate
         self.max_steps, self.max_replans, self.max_retries = max_steps, max_replans, max_retries
 
@@ -96,8 +101,30 @@ class BoundedTaskLoop:
                 self.controller.observed(observation)
                 proposal = self.proposer(self.controller.objective, observation, tuple(results))
                 if proposal is None:
-                    self.controller.complete("objective_satisfied_by_proposer")
-                    return done("completed", reason="proposer reported objective satisfied")
+                    # A planner's silence is not proof that the user's objective
+                    # was completed. Only a trusted host verifier may complete it.
+                    if self.completion_verifier is None:
+                        return done(
+                            "awaiting_completion_check",
+                            code="E_COMPLETION_UNVERIFIED",
+                            reason="no next action was proposed; objective completion requires host verification",
+                        )
+                    try:
+                        completion_verified = self.completion_verifier(
+                            self.controller.objective, observation, tuple(results)
+                        )
+                    except Exception:
+                        return done(
+                            "failed", code="E_COMPLETION_VERIFY_FAILED",
+                            reason="host completion verifier failed; task remains incomplete",
+                        )
+                    if completion_verified is not True:
+                        return done(
+                            "awaiting_completion_check", code="E_COMPLETION_UNVERIFIED",
+                            reason="host verifier did not confirm the objective",
+                        )
+                    self.controller.complete("host_verified_objective")
+                    return done("completed", reason="host verifier confirmed the objective")
                 if not isinstance(proposal, ActionProposal):
                     return done("failed", code="E_PROPOSAL_INVALID", reason="proposer did not return an ActionProposal")
                 proposals += 1
@@ -155,4 +182,4 @@ class BoundedTaskLoop:
         return done("step_limit", code="E_STEP_LIMIT", reason=f"reached the {self.max_steps}-step limit")
 
 
-__all__ = ["ApprovalPrompter", "BoundedLoopError", "BoundedTaskLoop", "LoopMetrics", "LoopResult", "StepProposer"]
+__all__ = ["ApprovalPrompter", "BoundedLoopError", "BoundedTaskLoop", "CompletionVerifier", "LoopMetrics", "LoopResult", "StepProposer"]

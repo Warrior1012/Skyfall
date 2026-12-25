@@ -49,7 +49,8 @@ def test_live_loop_requires_typed_approval_and_verifies_each_step():
         verifier=lambda p,out:(True,"postcondition_ok"),approval_manager=mgr, input_monitor=UserInputMonitor(ctrl), safety_gate=mgr.safety_gate,
         release_key=lambda key: None, release_mouse=lambda button, point: None)
     loop=BoundedTaskLoop(controller=ctrl,dispatcher=disp,approvals=mgr,
-        observer=observe,proposer=propose,approval_prompter=approve)
+        observer=observe,proposer=propose,approval_prompter=approve,
+        completion_verifier=lambda objective, current, prior: True)
     out=loop.run()
     assert out.status == "completed"
     assert calls["backend"] == 1 and out.metrics.dispatched == 1
@@ -153,3 +154,32 @@ def test_input_release_failure_overrides_success_with_uncertain_outcome():
     result=disp.dispatch(p,approval=decision,current_observation=obs)
     assert result.status == "outcome_unknown"
     assert result.error_code == "E_INPUT_RELEASE_FAILED"
+
+
+
+def test_model_silence_does_not_mark_task_completed_without_host_verification():
+    obs = observation()
+    ctrl = TaskController("Save the current document")
+    mgr = ApprovalReviewManager()
+    disp = HybridActionDispatcher(mode=ExecutionMode.DRY_RUN, controller=ctrl)
+    out = BoundedTaskLoop(
+        controller=ctrl, dispatcher=disp, approvals=mgr,
+        observer=lambda: obs, proposer=lambda *args: None,
+    ).run()
+    assert out.status == "awaiting_completion_check"
+    assert out.error_code == "E_COMPLETION_UNVERIFIED"
+    assert ctrl.state.value != "completed"
+
+
+def test_host_completion_verifier_must_return_true():
+    obs = observation()
+    ctrl = TaskController("Save the current document")
+    mgr = ApprovalReviewManager()
+    disp = HybridActionDispatcher(mode=ExecutionMode.DRY_RUN, controller=ctrl)
+    out = BoundedTaskLoop(
+        controller=ctrl, dispatcher=disp, approvals=mgr,
+        observer=lambda: obs, proposer=lambda *args: None,
+        completion_verifier=lambda *args: False,
+    ).run()
+    assert out.status == "awaiting_completion_check"
+    assert ctrl.state.value != "completed"

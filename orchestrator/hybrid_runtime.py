@@ -67,6 +67,8 @@ def build_v4_hybrid_runtime(
     release_mouse: Callable[[str, tuple[int, int] | None], None] | None = None,
     max_steps: int | None = None,
     max_replans: int = 1,
+    completion_verifier: Callable | None = None,
+    safety_gate: SafetyGate | None = None,
 ) -> HybridRuntime:
     """Compose the runtime around an existing V4Session without enabling LIVE by default.
 
@@ -84,7 +86,12 @@ def build_v4_hybrid_runtime(
         raise HybridRuntimeError("LIVE mode requires an explicit backend and verifier.")
     if mode == ExecutionMode.LIVE and (not callable(release_key) or not callable(release_mouse)):
         raise HybridRuntimeError("LIVE mode requires real key and mouse emergency-release callbacks.")
-    safety_gate = SafetyGate(session.database, session.config.privacy_mode)
+    if safety_gate is None:
+        safety_gate = SafetyGate(session.database, session.config.privacy_mode)
+    elif not isinstance(safety_gate, SafetyGate):
+        raise HybridRuntimeError("safety_gate must be the configured V4 SafetyGate.")
+    elif getattr(safety_gate, "db", None) is not session.database:
+        raise HybridRuntimeError("Hybrid runtime SafetyGate must use the same V4 database as the session.")
     controller = TaskController(objective)
     approvals = ApprovalReviewManager(safety_gate=safety_gate)
     monitor = UserInputMonitor(controller)
@@ -99,7 +106,7 @@ def build_v4_hybrid_runtime(
     loop = BoundedTaskLoop(
         controller=controller, dispatcher=dispatcher, approvals=approvals,
         observer=observer, proposer=proposer, approval_prompter=approval_prompter,
-        safety_gate=safety_gate,
+        completion_verifier=completion_verifier, safety_gate=safety_gate,
         max_steps=max_steps if max_steps is not None else min(int(session.config.max_steps_per_task), 20),
         max_replans=max_replans,
         max_retries=0,
