@@ -39,7 +39,7 @@ The evaluator is now part of the LIVE HybridActionDispatcher lifecycle:
 3. The backend runs under the existing PolicyGate, single-use ApprovalReviewManager receipt, Stop/takeover monitor, and input tracker.
 4. The dispatcher releases all injected keys and mouse buttons before it requests a new post-action DesktopObservation.
 5. The host evidence provider returns typed UIA/readback facts. The evaluator checks that the observation and evidence belong to the exact proposal, digest, PID/HWND, fresh observation and dispatch time.
-6. Only VERIFIED permits the bounded loop to advance. FAILED, UNKNOWN, stale evidence, provider errors and observation identity changes become outcome_unknown; automatic retries remain disabled until explicit reconciliation.
+6. Only VERIFIED permits the bounded loop to advance. FAILED, UNKNOWN, stale evidence, provider errors and observation identity changes become outcome_unknown; automatic retries remain disabled until explicit reconciliation. Stop, physical takeover and pause remain authoritative during verification; uncertainty is recorded without overwriting those task states, and resume/revise remains blocked until reconciliation.
 
 The legacy (bool, reason) verifier is not accepted by the LIVE dispatcher. It remains available only to preserve non-LIVE/test construction compatibility and is never used to authorize a LIVE action.
 
@@ -57,3 +57,8 @@ These adapters are intentionally conservative. A UIA tree change is a weak gener
 Run the evaluator and dispatcher tests with:
 
     python -m pytest tests/test_m25_postconditions.py tests/test_hybrid_runtime_control.py tests/test_hybrid_runtime.py
+
+
+### Stop and takeover precedence
+
+The dispatcher keeps the physical input monitor armed through post-action verification. If Stop, physical takeover, or pause occurs after the OS backend has been entered, the task state remains CANCELLED, TAKEN_OVER, or PAUSED; recording an uncertain action no longer overwrites that state. The proposal is still retained as uncertain, and resume/revise remains blocked until the matching proposal is explicitly reconciled.
