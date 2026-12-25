@@ -22,7 +22,9 @@ def test_secret_is_retrievable_once_and_not_in_reference_repr():
     ) == value
     assert len(vault) == 0
     with pytest.raises(SecretVaultError, match="missing, expired, or already consumed"):
-        vault.take(reference)
+        vault.take_for_local_sink(
+            reference, caller_skill="windows_host.text_entry", capability=capability,
+        )
 
 
 def test_string_handle_can_be_used_without_persisting_value():
