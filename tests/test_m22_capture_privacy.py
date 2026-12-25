@@ -87,6 +87,15 @@ def _identity_raw(*, created_at=1000.0):
     }
 
 
+@pytest.mark.parametrize("process_name", [
+    "vivaldi.exe", "thorium.exe", "mybrowser.exe", "com.example.secure-browser.exe",
+])
+def test_unapproved_browser_families_fail_closed_before_capture(process_name):
+    assert desktop_automation._looks_like_browser_process(process_name) is True
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="not yet supported"):
+        desktop_automation._browser_url(object(), process_name)
+
+
 def test_browser_address_bar_never_reads_an_edit_marked_password(monkeypatch):
     address = _Address()
     monkeypatch.setattr(desktop_automation, "_is_password_edit_control", lambda *_: True)

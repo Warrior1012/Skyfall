@@ -122,11 +122,29 @@ def _looks_like_web_address(value: str):
         return None
 
 
+def _looks_like_browser_process(process_name: str) -> bool:
+    """Conservatively recognize browser-like executable names for fail-closed routing."""
+    name = os.path.basename(str(process_name or "")).casefold()
+    stem = name[:-4] if name.endswith(".exe") else name
+    if name in BROWSER_PROCESSES or name in UNSUPPORTED_BROWSER_PROCESSES:
+        return True
+    browser_markers = (
+        "browser", "chrome", "chromium", "firefox", "brave", "opera",
+        "msedge", "vivaldi", "yandex", "waterfox", "librewolf", "zen",
+        "torbrowser", "floorp", "palemoon", "seamonkey", "midori",
+        "maxthon", "slimjet", "sidekick", "wavebox", "thorium",
+        "iridium", "centbrowser", "falkon", "qutebrowser", "epicweb",
+    )
+    return any(marker in stem for marker in browser_markers)
+
+
 def _browser_url(window, process_name: str) -> str:
     process = (process_name or "").casefold()
     if process in UNSUPPORTED_BROWSER_PROCESSES:
         raise DesktopAutomationError("Browser capture blocked: this browser is not yet supported.")
     if process not in BROWSER_PROCESSES:
+        if _looks_like_browser_process(process):
+            raise DesktopAutomationError("Browser capture blocked: this browser is not yet supported.")
         return ""
 
     # Only browser-owned, well-known chrome AutomationIds are trusted. Searching
@@ -200,8 +218,9 @@ def _context(safety_gate, target=None):
         window, title, process_name, pid = _active_window()
         hwnd = _window_handle(window)
     process_key = process_name.casefold()
-    # Unknown browser families fail closed instead of being captured without URL context.
-    if process_key in UNSUPPORTED_BROWSER_PROCESSES:
+    # Known browser processes and recognizable vendor/browser names must use
+    # the trusted URL-aware route. Unknown browser-like executables fail closed.
+    if _looks_like_browser_process(process_name) and process_key not in BROWSER_PROCESSES:
         raise DesktopAutomationError("Desktop capture blocked: this browser's URL cannot be verified.")
     process_created_at = _process_created_at(pid)
 
@@ -984,7 +1003,7 @@ def _enumerate_windows():
 
 def _safe_window_title(title: str, process_name: str) -> str:
     """Avoid emitting browser tab titles outside the local privacy-gate boundary."""
-    if (process_name or "").casefold() in BROWSER_PROCESSES:
+    if _looks_like_browser_process(process_name):
         return "Browser window"
     return str(title or "")[:160]
 
