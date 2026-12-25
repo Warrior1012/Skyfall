@@ -1,5 +1,6 @@
 """M28 V4 voice session and bounded change-gated live frame loop."""
 from __future__ import annotations
+
 from dataclasses import dataclass
 from enum import Enum
 import math
@@ -248,17 +249,45 @@ class HybridVoiceSession:
 
     stop = close
 
-    def _cpu_listen(self, **kwargs):
+    def _check_shutdown(self):
         if self._shutdown.is_set():
             raise VoiceLiveError("Voice session is stopping.")
+
+    def _cpu_listen(self, **kwargs):
+        self._check_shutdown()
         kwargs["force_cpu"] = True
+        # StopWatcher supplies its own interrupt check. Ordinary command and
+        # confirmation capture must still be interruptible by session close.
+        kwargs.setdefault("stop_check", self._check_shutdown)
         return self.listen(**kwargs)
+
+    def _live_stop_check(self):
+        self._check_shutdown()
+        with self._lock:
+            controller = self._active_controller
+        if controller is not None:
+            controller.check()
+
+    def run_live_observation(self, *, target: str, on_change: Callable,
+                             config: LiveFrameConfig | None = None) -> LiveFrameResult:
+        """Run a bounded exact-HWND live observation loop tied to session Stop/task cancellation.
+
+        Call this from a worker thread when live observation must overlap the voice
+        command loop. Frames are released immediately after on_change returns.
+        """
+        if self.state not in {VoiceRuntimeState.LISTENING, VoiceRuntimeState.RUNNING_TASK}:
+            raise VoiceLiveError("Start the voice session before live observation.")
+        capture = make_scoped_frame_capture(
+            self.safety_gate, target=target, stop_check=self._live_stop_check,
+        )
+        loop = LiveFrameLoop(capture=capture, on_change=on_change, config=config)
+        return loop.run(stop_check=self._live_stop_check)
 
     def _next_command(self):
         failures = 0
         while not self._shutdown.is_set():
             try:
-                item = self._cpu_listen(stop_check=lambda: None, max_seconds=12.0, silence_seconds=0.9)
+                item = self._cpu_listen(max_seconds=12.0, silence_seconds=0.9)
                 failures = 0
             except VoiceInputError as exc:
                 if self._shutdown.is_set():
@@ -375,7 +404,9 @@ class HybridVoiceSession:
 
     def _run_task(self, objective):
         runtime = watcher = None
+        summary = None
         started = time.monotonic()
+        cleanup_failed = False
         try:
             runtime = self.runtime_factory(objective)
             if any(not hasattr(runtime, n) for n in ("controller", "loop", "approvals", "dispatcher", "safety_gate")):
@@ -396,32 +427,46 @@ class HybridVoiceSession:
                 self._active_watcher = watcher
             runtime.loop.approval_prompter = self._approval_prompter(runtime, watcher)
             result = runtime.loop.run()
-            return VoiceTaskSummary(str(getattr(result, "status", "failed")),
-                int(getattr(result, "steps", 0)), int((time.monotonic() - started) * 1000),
-                str(getattr(result, "reason", ""))[:200])
+            summary = VoiceTaskSummary(
+                str(getattr(result, "status", "failed")),
+                int(getattr(result, "steps", 0)),
+                int((time.monotonic() - started) * 1000),
+                str(getattr(result, "reason", ""))[:200],
+            )
         except Exception as exc:
-            return VoiceTaskSummary("failed", 0, int((time.monotonic() - started) * 1000),
-                                    type(exc).__name__ + ": voice task failed closed")
+            summary = VoiceTaskSummary(
+                "failed", 0, int((time.monotonic() - started) * 1000),
+                type(exc).__name__ + ": voice task failed closed",
+            )
         finally:
             if watcher is not None:
                 try:
                     watcher.stop()
                 except Exception:
-                    if runtime is not None:
-                        try:
-                            runtime.controller.cancel("voice_watcher_cleanup_failed")
-                        except Exception:
-                            pass
+                    cleanup_failed = True
             if runtime is not None and callable(getattr(runtime, "close", None)):
                 try:
                     runtime.close()
                 except Exception:
-                    try:
-                        runtime.controller.cancel("voice_runtime_cleanup_failed")
-                    except Exception:
-                        pass
+                    cleanup_failed = True
+            if cleanup_failed and runtime is not None:
+                try:
+                    runtime.controller.cancel("voice_cleanup_failed")
+                except Exception:
+                    pass
             with self._lock:
                 self._active_controller = self._active_watcher = None
+
+        if cleanup_failed:
+            return VoiceTaskSummary(
+                "failed",
+                summary.steps if summary is not None else 0,
+                int((time.monotonic() - started) * 1000),
+                "voice_cleanup_failed",
+            )
+        if summary is None:
+            return VoiceTaskSummary("failed", 0, int((time.monotonic() - started) * 1000), "voice_task_failed")
+        return summary
 
 
 __all__ = [
