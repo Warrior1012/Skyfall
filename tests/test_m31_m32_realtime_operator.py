@@ -43,7 +43,7 @@ def _window():
     )
 
 
-def _observation(elements=None, *, observed=None):
+def _observation(elements=None, *, observed=None, tree_complete=True):
     return DesktopObservation(
         observation_id=uuid4().hex,
         source=EvidenceSource.UIA,
@@ -52,7 +52,7 @@ def _observation(elements=None, *, observed=None):
         observed_monotonic=time.monotonic() if observed is None else observed,
         ttl_seconds=5.0,
         host_fingerprint=hashlib.sha256(b"uia-tree").hexdigest(),
-        tree_complete=True,
+        tree_complete=tree_complete,
     )
 
 
@@ -471,3 +471,45 @@ def test_m32_l3_text_approval_fails_closed_without_session_vault_preview():
     )
     with pytest.raises(RealtimeOperatorError, match="capability-bound local preview"):
         handler(SimpleNamespace(action_type="type_text"), review)
+
+
+def test_m31_incomplete_uia_tree_produces_context_but_no_actionable_controls():
+    observation = _observation(
+        (ObservedElement("Save", "Button"),),
+        tree_complete=False,
+    )
+    context = RealtimeContextBuilder().build(observation)
+    assert context.controls == ()
+    payload = context.prompt_payload()
+    assert payload["uia_tree_complete"] is False
+    assert payload["counts"]["actionable_uia_controls"] == 0
+
+
+def test_m32_click_and_text_actions_require_complete_uia_tree():
+    safety = SafetyGate(None, "PRIVATE")
+    vault = SessionVault()
+    factory = build_realtime_proposal_factory(
+        objective="Click Save and type hello",
+        safety_gate=safety,
+        secret_vault=vault,
+    )
+    incomplete = _observation(
+        (ObservedElement("Save", "Button"), ObservedElement("Search", "Edit")),
+        tree_complete=False,
+    )
+    with pytest.raises(RealtimeOperatorError, match="complete UIA tree"):
+        factory(
+            RealtimeToolCall(
+                "call-incomplete-click", "skyfall_click_control",
+                {"target_label": "Save"},
+            ),
+            incomplete,
+        )
+    with pytest.raises(RealtimeOperatorError, match="complete UIA tree"):
+        factory(
+            RealtimeToolCall(
+                "call-incomplete-text", "skyfall_type_text",
+                {"target_label": "Search", "text": "hello"},
+            ),
+            incomplete,
+        )
