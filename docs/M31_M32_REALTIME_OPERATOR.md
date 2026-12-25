@@ -34,7 +34,7 @@ Visual hints never become actionable because a model selects them. Only exact UI
 
 M32 is implemented in orchestrator/realtime/operator.py.
 
-CoordinatedRealtimePolicyBridge subclasses the M30 review-only bridge. It retains a bounded one-shot host reference to each reviewed proposal so the execution stage can retrieve exactly the proposal whose digests and evidence were reviewed. A proposal is removed from this bridge store when consumed or expired; any associated M21 secret handle is discarded when the proposal cannot be executed or after the local dispatcher consumes it. The raw media and tool arguments are not added to the provider-facing review object.
+CoordinatedRealtimePolicyBridge subclasses the M30 review-only bridge. It retains a bounded one-shot host reference to each reviewed proposal so the execution stage can retrieve exactly the proposal whose digests and evidence were reviewed. A proposal is removed from this bridge store when consumed, expired, or when realtime Stop clears the pending store. Any associated M21 secret handle is discarded on review failure, evidence mismatch, expiry, denied/deferred/blocked/DRY_RUN/coordinator exit, task cancellation, or after the local dispatcher consumes it. The raw media and tool arguments are not added to the provider-facing review object.
 
 RealtimeActionCoordinator then:
 1. Receives the redacted M30 ToolCallReview.
@@ -90,7 +90,7 @@ The host must first build the existing Windows hybrid runtime and its M21/M22/M2
 
 The proposal_factory should be built with build_realtime_proposal_factory(objective=..., safety_gate=runtime.safety_gate, secret_vault=runtime.secret_vault). The observer must be the same privacy-gated host observer used by the hybrid runtime. The host must not construct a second TaskController or ApprovalReviewManager.
 
-For LIVE use, start the existing Windows input hooks and visible Stop control, then pass make_visible_stop_approval_handler(stop_control) as approval_handler. The provider adapter supplies its async send_tool_result as the result_sink.
+For LIVE use, start the existing Windows input hooks and visible Stop control, then pass make_visible_stop_approval_handler(stop_control, secret_preview_resolver=proposal_factory.preview_text) as approval_handler. The M21 preview capability is host-local and is mandatory for L3 text entry; omitted/failed preview blocks the approval dialog. The provider adapter supplies its async send_tool_result as the result_sink.
 
 The M28 synchronous live-observation loop remains on a worker thread and uses make_m28_change_callback; M31 consumes typed observations/SOM snapshots and does not start a second capture path.
 
