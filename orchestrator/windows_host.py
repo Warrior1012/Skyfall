@@ -802,8 +802,18 @@ def build_windows_hybrid_runtime(
             PostconditionKind.CONTROL_UNSELECTED,
             PostconditionKind.CONTROL_INACTIVE,
         }:
-            if proposal.action_type != "click_control" or spec.condition_id != "uia_target_selection":
-                raise WindowsHostError("Windows host received an unsupported UIA selection postcondition.")
+            if proposal.action_type != "click_control":
+                raise WindowsHostError("Windows host UIA postconditions are valid only for control clicks.")
+            if spec.kind in {PostconditionKind.CONTROL_SELECTED, PostconditionKind.CONTROL_UNSELECTED}:
+                if spec.condition_id != "uia_target_selection":
+                    raise WindowsHostError("Windows host received an unsupported UIA selection postcondition.")
+                adapter_id = _uia_selection_adapter_id
+            else:
+                if spec.condition_id != "uia_target_inactive":
+                    raise WindowsHostError("Windows host received an unsupported UIA inactive-state postcondition.")
+                if str(getattr(proposal, "params", {}).get("control_type", "")) not in {"Button", "Hyperlink", "MenuItem"}:
+                    raise WindowsHostError("Inactive-state postconditions are limited to ordinary clickable controls.")
+                adapter_id = _uia_inactive_adapter_id
             params = getattr(proposal, "params", None)
             if not callable(getattr(params, "get", None)):
                 params = {}
@@ -825,11 +835,7 @@ def build_windows_hybrid_runtime(
                 observation_id=post_observation.observation_id,
                 observation_fingerprint=post_observation.fingerprint,
                 observed_monotonic=post_observation.observed_monotonic,
-                adapter_id=(
-                    _uia_inactive_adapter_id
-                    if spec.kind == PostconditionKind.CONTROL_INACTIVE
-                    else _uia_selection_adapter_id
-                ),
+                adapter_id=adapter_id,
                 target_control_id=spec.target_control_id,
                 control_type=control_type,
                 present=target is not None,
