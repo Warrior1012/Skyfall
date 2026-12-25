@@ -705,7 +705,7 @@ def test_hybrid_uia_observation_reports_whether_tree_was_truncated(monkeypatch):
         "hwnd": 456,
     }
     monkeypatch.setattr(desktop_automation, "_context", lambda *a, **k: (window, context))
-    monkeypatch.setattr(desktop_automation, "_element_record", lambda node: {
+    monkeypatch.setattr(desktop_automation, "_element_record", lambda node, **_kwargs: {
         "name": str(node), "control_type": "Button", "automation_id": "",
         "enabled": True, "visible": True, "selected": None, "bounds": None,
     })

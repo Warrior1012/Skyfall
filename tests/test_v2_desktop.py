@@ -847,6 +847,7 @@ def test_focus_target_uses_uia_fallback_when_set_foreground_raises_pywintypes_er
     class FakePyWinError(Exception):
         pass
 
+    patch_process_identity(monkeypatch)
     window = FakeWindow([], title="Notepad")
     hwnd = 5678
     foreground_hwnd = 9999
@@ -912,6 +913,7 @@ def test_focus_target_fails_clearly_when_windows_keeps_other_window_foreground(m
     class FakePyWinError(Exception):
         pass
 
+    patch_process_identity(monkeypatch)
     window = FakeWindow([], title="Notepad")
     hwnd = 5678
     window.set_focus = MagicMock()
@@ -986,6 +988,7 @@ def test_targeted_capture_reuses_prevalidated_context_and_checks_password_before
     import numpy as np
     from types import SimpleNamespace
 
+    patch_process_identity(monkeypatch)
     hwnd = 5678
     window = FakeWindow([], title="Notepad")
     resolve_calls = []
