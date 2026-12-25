@@ -21,6 +21,7 @@ from .skills.base import (
 from .state import StateError, StateStore
 from .workspace import Workspace, WorkspaceError
 from .gpu import GpuError, GpuLeaseManager
+from .secret_vault import SecretParamRef, SessionVault
 
 
 class ExecutionError(RuntimeError):
@@ -86,6 +87,45 @@ class Executor:
         self.runtime = runtime
         self.gpu_manager = gpu_manager
         self._session_outputs: dict[str, dict[str, dict[str, Any]]] = {}
+        self._plan_vaults: dict[str, SessionVault] = {}
+
+    def clear_plan_secrets(self, plan_id: str) -> None:
+        """Wipe all vault-owned buffers and in-memory output handles for one plan."""
+        vault = self._plan_vaults.pop(plan_id, None)
+        if vault is not None:
+            vault.clear()
+        self._session_outputs.pop(plan_id, None)
+
+    def clear_all_secrets(self) -> None:
+        """Clear all active plan vaults during session shutdown."""
+        for plan_id in tuple(self._plan_vaults):
+            self.clear_plan_secrets(plan_id)
+
+    @staticmethod
+    def _encode_secret_payload(value: Any) -> str:
+        try:
+            return json.dumps(
+                value, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+        except (TypeError, ValueError, RecursionError):
+            raise ExecutionError("Sensitive value could not be encoded into the ephemeral vault.") from None
+
+    def _stage_sensitive_params(self, spec, resolved, vault: SessionVault):
+        """Replace sensitive inputs with vault references immediately before skill execution."""
+        skill_params = dict(resolved)
+        secret_inputs: dict[str, SecretParamRef] = {}
+        for param in spec.params:
+            if not param.sensitive or param.name not in skill_params:
+                continue
+            value = skill_params[param.name]
+            if isinstance(value, SecretParamRef):
+                reference = value
+            else:
+                reference = vault.put_payload(self._encode_secret_payload(value))
+            skill_params[param.name] = reference
+            secret_inputs[param.name] = reference
+        return skill_params, secret_inputs
 
     @staticmethod
     def _validate_value(value: Any, expected: ValueType, workspace: Workspace) -> bool:
@@ -117,11 +157,12 @@ class Executor:
             return _json_safe(value)
         return False
 
-    def _resolve_params(self, node, outputs_by_node, workspace) -> dict[str, Any]:
+    def _resolve_params(self, node, outputs_by_node, workspace, nodes_by_id) -> dict[str, Any]:
         spec = self.registry.get(node.skill_name)
         param_specs = {param.name: param for param in spec.params}
         resolved = {}
         for name, raw_value in node.params.items():
+            param = param_specs[name]
             if isinstance(raw_value, ParamRef):
                 source_outputs = outputs_by_node.get(raw_value.from_node)
                 if source_outputs is None or raw_value.output_name not in source_outputs:
@@ -129,9 +170,25 @@ class Executor:
                         f"Dependency output {raw_value.from_node}.{raw_value.output_name} is unavailable."
                     )
                 value = source_outputs[raw_value.output_name]
+                source_node = nodes_by_id.get(raw_value.from_node)
+                if source_node is None:
+                    raise ExecutionError("Dependency source node is missing from the validated plan.")
+                source_spec = self.registry.get(source_node.skill_name)
+                source_output = next(
+                    (item for item in source_spec.outputs if item.name == raw_value.output_name),
+                    None,
+                )
+                if source_output is None or source_output.value_type != param.value_type:
+                    raise ExecutionError("Dependency output type no longer matches the consumer parameter contract.")
+                if source_output.sensitive:
+                    if not param.sensitive or not isinstance(value, SecretParamRef):
+                        raise ExecutionError("Sensitive dependency output cannot flow into a non-sensitive parameter.")
+                    resolved[name] = value
+                    continue
+                if isinstance(value, SecretParamRef):
+                    raise ExecutionError("A secret reference was found for an output not declared sensitive.")
             else:
                 value = _to_plain(raw_value)
-            param = param_specs[name]
             if not self._validate_value(value, param.value_type, workspace):
                 raise ExecutionError(f"Resolved input {spec.name}.{name} failed its declared type check.")
             if isinstance(value, str) and param.max_length is not None and len(value) > param.max_length:
@@ -271,6 +328,8 @@ class Executor:
             raise ExecutionError(f"Plan in state {status!r} cannot be started by this executor.")
         token = cancellation or CancellationToken()
         outputs_by_node = self._session_outputs.setdefault(plan_id, {})
+        plan_vault = self._plan_vaults.setdefault(plan_id, SessionVault())
+        nodes_by_id = {item.node_id: item for item in validated_plan.ordered_nodes}
         completed: list[str] = []
         try:
             self.state_store.set_plan_status(plan_id, "running")
@@ -308,7 +367,7 @@ class Executor:
                 # Resolve the trusted implementation before asking for approval or
                 # marking the node running; a missing adapter must not strand a task.
                 binding = self.runtime.get(node.skill_name)
-                resolved = self._resolve_params(node, outputs_by_node, workspace)
+                resolved = self._resolve_params(node, outputs_by_node, workspace, nodes_by_id)
                 decision = self.policy_gate.assess(
                     plan_digest=validated_plan.digest,
                     plan_id=plan_id,
@@ -376,6 +435,12 @@ class Executor:
                 binding_version = binding.version
                 if binding_version != spec.version:
                     raise SkillBindingError(f"Runtime version drift for {node.skill_name}.")
+                skill_params, secret_inputs = self._stage_sensitive_params(spec, resolved, plan_vault)
+                secret_sink = f"v4_skill:{node.skill_name}" if secret_inputs else None
+                secret_capability = (
+                    plan_vault.issue_local_sink_capability(secret_sink)
+                    if secret_sink is not None else None
+                )
                 context = ExecutionContext(
                     plan_id=plan_id,
                     node_id=node.node_id,
@@ -383,8 +448,12 @@ class Executor:
                     cancellation=token,
                     policy_receipt=receipt,
                     gpu_lease=gpu_lease,
+                    secret_vault=plan_vault if secret_inputs else None,
+                    secret_inputs=MappingProxyType(dict(secret_inputs)),
+                    secret_sink=secret_sink,
+                    secret_capability=secret_capability,
                 )
-                immutable_params = MappingProxyType(dict(resolved))
+                immutable_params = MappingProxyType(dict(skill_params))
                 self.state_store.transition_node(plan_id, node.node_id, "running")
                 raw_outputs = binding.execute(context, immutable_params)
                 token.check()
@@ -416,7 +485,13 @@ class Executor:
                 self.state_store.transition_node(
                     plan_id, node.node_id, "completed", output=durable_outputs,
                 )
-                outputs_by_node[node.node_id] = outputs
+                internal_outputs = {}
+                for output_spec in spec.outputs:
+                    value = outputs[output_spec.name]
+                    if output_spec.sensitive:
+                        value = plan_vault.put_payload(self._encode_secret_payload(value))
+                    internal_outputs[output_spec.name] = value
+                outputs_by_node[node.node_id] = internal_outputs
                 completed.append(node.node_id)
             except (ExecutionCancelled, KeyboardInterrupt):
                 token.cancel()
