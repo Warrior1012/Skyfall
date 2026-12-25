@@ -26,6 +26,7 @@ from .contracts import (
     ValidatedPlan, ValueType,
 )
 from .policy import PolicyReceipt
+from .postconditions import ActionBinding, PostconditionResult, PostconditionStatus
 from .secret_vault import SecretParamRef, SessionVault
 from .skills.base import CancellationToken, ExecutionCancelled, ExecutionContext
 from .workspace import Workspace, WorkspaceError
@@ -49,6 +50,35 @@ class WindowIdentityError(CrossAppError):
 
 class UnknownDesktopOutcome(CrossAppError):
     """A consequential desktop action needs explicit human reconciliation."""
+
+
+@dataclass(frozen=True)
+class M26PostconditionEvidence:
+    """Typed M25 result bound to one task, plan, DAG node and UI action."""
+
+    task_id: str
+    plan_digest: str
+    node_id: str
+    action_binding: ActionBinding
+    result: PostconditionResult
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.task_id, str) or not _APP_ID_RE.fullmatch(self.task_id):
+            raise CrossAppError("Postcondition evidence task ID is invalid.")
+        if not isinstance(self.plan_digest, str) or not _SHA256_RE.fullmatch(self.plan_digest):
+            raise CrossAppError("Postcondition evidence plan digest is invalid.")
+        if not isinstance(self.node_id, str) or not _APP_ID_RE.fullmatch(self.node_id):
+            raise CrossAppError("Postcondition evidence node ID is invalid.")
+        if not isinstance(self.action_binding, ActionBinding):
+            raise CrossAppError("Postcondition evidence requires a typed M25 ActionBinding.")
+        if not isinstance(self.result, PostconditionResult):
+            raise CrossAppError("Postcondition evidence requires a typed M25 PostconditionResult.")
+        if (
+            self.result.proposal_id != self.action_binding.proposal_id
+            or self.result.observation_id is None
+            or self.result.observation_id == self.action_binding.pre_observation_id
+        ):
+            raise CrossAppError("Postcondition result is not bound to a fresh observation for this action.")
 
 
 @dataclass(frozen=True)
@@ -93,6 +123,7 @@ class WindowCandidate:
     application_identity_sha256: str
     process_name: str
     title_sha256: str
+    process_creation_time: int
     visible: bool = True
     top_level: bool = True
 
@@ -105,6 +136,8 @@ class WindowCandidate:
                 raise WindowIdentityError(f"{name} must be a lowercase SHA-256 digest.")
         if not isinstance(self.process_name, str) or not self.process_name.strip() or len(self.process_name) > 260:
             raise WindowIdentityError("Enumerated window process name is invalid.")
+        if type(self.process_creation_time) is not int or self.process_creation_time <= 0:
+            raise WindowIdentityError("Process creation time must uniquely identify this process instance.")
         if type(self.visible) is not bool or type(self.top_level) is not bool:
             raise WindowIdentityError("Enumerated window visibility flags must be booleans.")
 
@@ -128,6 +161,7 @@ class WindowCandidate:
             and hmac.compare_digest(self.application_identity_sha256, other.application_identity_sha256)
             and self.process_name.casefold() == other.process_name.casefold()
             and hmac.compare_digest(self.title_sha256, other.title_sha256)
+            and self.process_creation_time == other.process_creation_time
         )
 
 
@@ -509,7 +543,7 @@ class TaskScope:
         switch_node_targets: Mapping[str, str] | None = None,
         application_independent_nodes: Iterable[str] = (),
         secret_vault: SessionVault | None = None,
-        postcondition_validator: Callable[[str, object], bool] | None = None,
+        postcondition_validator: Callable[[str, ActionBinding, PostconditionResult], bool] | None = None,
         cancellation: CancellationToken | None = None,
         switch_controller: ApplicationSwitchController | None = None,
         cancel_hook: Callable[[str], None] | None = None,
@@ -575,6 +609,7 @@ class TaskScope:
         self._current_application_id = initial_application_id
         self._current_window_id = copied_windows.get(initial_application_id) if initial_application_id else None
         self._observations: dict[tuple[str, str], ScopedObservation] = {}
+        self._postcondition_actions: dict[str, ActionBinding] = {}
         self._secret_refs: dict[str, SecretParamRef] = {}
         self._artifacts: dict[str, ArtifactReference] = {}
         self._checkpoint_state: dict = {}
@@ -951,48 +986,197 @@ class TaskScope:
             self._checkpoint_state = payload
         return MappingProxyType(dict(payload))
 
+    def bind_postcondition_action(self, node_id: str, action_binding: ActionBinding) -> None:
+        """Register a typed M25 dispatch binding immediately before a skill's OS action.
+
+        This records identifiers and monotonic metadata only. The host calls it
+        after constructing the exact immutable proposal and immediately before
+        entering the M25 dispatcher.
+        """
+        if not isinstance(action_binding, ActionBinding):
+            raise CrossAppError("A typed M25 ActionBinding is required.")
+        if self.plan_digest is None:
+            raise CrossAppError("Bind TaskScope to the validated plan before registering desktop actions.")
+        if not isinstance(node_id, str) or not _APP_ID_RE.fullmatch(node_id):
+            raise CrossAppError("Action binding node ID is invalid.")
+        application_id = self.node_application_ids.get(node_id)
+        if application_id is None:
+            raise CrossAppError("Only application-bound DAG nodes may bind UI postconditions.")
+        self.check_cancelled()
+        if self.current_application_id != application_id:
+            raise WindowIdentityError("Action binding application is not the active task application.")
+        binding = self.binding_for_application(application_id)
+        self.registry.assert_live(binding)
+        if action_binding.window_id != binding.window_id:
+            raise WindowIdentityError("M25 action binding targets another task window.")
+        observation = self.latest_observation(application_id).observation
+        if (
+            action_binding.pre_observation_id != observation.observation_id
+            or action_binding.pre_fingerprint != observation.fingerprint
+            or action_binding.dispatched_monotonic < observation.observed_monotonic
+        ):
+            raise UnknownDesktopOutcome("M25 action binding does not use the current pre-action observation.")
+        with self._lock:
+            previous = self._postcondition_actions.get(node_id)
+            if previous is not None and previous != action_binding:
+                raise CrossAppError("A DAG node cannot replace its registered action binding.")
+        self._persist_postcondition_action(node_id, action_binding)
+        with self._lock:
+            self._postcondition_actions[node_id] = action_binding
+
+    def _postcondition_action_path(self, node_id: str) -> str:
+        name = hashlib.sha256(node_id.encode("utf-8")).hexdigest()
+        return f".m26/postcondition_actions/{name}.json"
+
+    @staticmethod
+    def _action_binding_to_dict(action_binding: ActionBinding) -> dict:
+        return {
+            "proposal_id": action_binding.proposal_id,
+            "proposal_digest": action_binding.proposal_digest,
+            "window_id": action_binding.window_id,
+            "pre_observation_id": action_binding.pre_observation_id,
+            "pre_fingerprint": action_binding.pre_fingerprint,
+            "dispatched_monotonic": action_binding.dispatched_monotonic,
+        }
+
+    def _persist_postcondition_action(self, node_id: str, action_binding: ActionBinding) -> None:
+        payload = {
+            "schema_version": 1,
+            "task_id": self.task_id,
+            "plan_digest": self.plan_digest,
+            "node_id": node_id,
+            "action_binding": self._action_binding_to_dict(action_binding),
+        }
+        data = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        relative_path = self._postcondition_action_path(node_id)
+        try:
+            try:
+                existing = json.loads(self.workspace.read_bytes(relative_path, max_bytes=8192).decode("utf-8"))
+            except WorkspaceError:
+                self.workspace.write_bytes(relative_path, data, overwrite=False)
+                return
+            if existing != payload:
+                raise CrossAppError("A durable postcondition binding already exists for a different action.")
+        except WorkspaceError:
+            raise CrossAppError("Could not persist the M26 action-binding recovery record.") from None
+
+    def _restore_postcondition_action(self, node_id: str) -> ActionBinding | None:
+        relative_path = self._postcondition_action_path(node_id)
+        try:
+            try:
+                raw = self.workspace.read_bytes(relative_path, max_bytes=8192)
+            except WorkspaceError:
+                if not self.workspace.safe_path(relative_path).exists():
+                    return None
+                raise
+            payload = json.loads(raw.decode("utf-8"))
+            if (
+                not isinstance(payload, dict)
+                or set(payload) != {"schema_version", "task_id", "plan_digest", "node_id", "action_binding"}
+                or payload.get("schema_version") != 1
+                or payload.get("task_id") != self.task_id
+                or payload.get("plan_digest") != self.plan_digest
+                or payload.get("node_id") != node_id
+                or not isinstance(payload.get("action_binding"), dict)
+                or set(payload["action_binding"]) != {
+                    "proposal_id", "proposal_digest", "window_id", "pre_observation_id",
+                    "pre_fingerprint", "dispatched_monotonic",
+                }
+            ):
+                raise CrossAppError("Durable M26 action-binding recovery record is invalid.")
+            action = ActionBinding(**payload["action_binding"])
+            application_id = self.node_application_ids.get(node_id)
+            if application_id is None:
+                raise CrossAppError("Recovered M25 binding is not associated with an application-bound DAG node.")
+            expected = self.binding_for_application(application_id)
+            self.registry.assert_live(expected)
+            if action.window_id != expected.window_id:
+                raise CrossAppError("Recovered M25 binding targets a different process/window instance.")
+            with self._lock:
+                self._postcondition_actions[node_id] = action
+            return action
+        except (WorkspaceError, ValueError, TypeError, KeyError, json.JSONDecodeError, CrossAppError):
+            raise UnknownDesktopOutcome("M26 action-binding recovery failed closed.") from None
+
     def reconcile_unknown_action(
         self,
         state_store,
         *,
-        node_id: str,
-        postcondition_result,
+        evidence: M26PostconditionEvidence,
         human_confirmed: bool,
         note: str,
     ) -> str:
-        """Reconcile UNKNOWN outcomes only with fresh typed M25 evidence plus human action.
+        """Reconcile typed M25 evidence bound to this exact task, plan and DAG action.
 
-        The evaluator may report VERIFIED/FAILED/UNKNOWN. UNKNOWN cannot be
-        resolved. Even VERIFIED/FAILED requires a separate explicit human
-        confirmation and note before the durable StateStore transition.
+        UNKNOWN is never reconcilable. Even VERIFIED/FAILED requires a matching
+        pre-dispatch ActionBinding, trusted host validation and a separate human
+        confirmation before the durable V4 StateStore transition.
         """
         if not isinstance(human_confirmed, bool) or human_confirmed is not True:
             raise UnknownDesktopOutcome("Unknown desktop outcomes require explicit human confirmation.")
-        status = getattr(getattr(postcondition_result, "status", None), "value",
-                         getattr(postcondition_result, "status", None))
-        reason = getattr(postcondition_result, "reason_code", None)
-        observation_id = getattr(postcondition_result, "observation_id", None)
-        if status not in {"verified", "failed"} or not reason or not isinstance(observation_id, str):
-            raise UnknownDesktopOutcome("M25 result is UNKNOWN or lacks bound post-action observation evidence.")
+        if not isinstance(evidence, M26PostconditionEvidence):
+            raise UnknownDesktopOutcome("Reconciliation requires typed M26PostconditionEvidence.")
+        if evidence.task_id != self.task_id or self.plan_digest is None or not hmac.compare_digest(
+            evidence.plan_digest, self.plan_digest
+        ):
+            raise UnknownDesktopOutcome("Postcondition evidence belongs to another task or plan.")
+        node_id = evidence.node_id
+        action_binding = evidence.action_binding
+        postcondition_result = evidence.result
+        if postcondition_result.status not in {PostconditionStatus.VERIFIED, PostconditionStatus.FAILED}:
+            raise UnknownDesktopOutcome("M25 result is UNKNOWN; automatic or human override is not accepted.")
+        if (
+            postcondition_result.proposal_id != action_binding.proposal_id
+            or postcondition_result.observation_id is None
+            or postcondition_result.observation_id == action_binding.pre_observation_id
+            or not postcondition_result.condition_id
+        ):
+            raise UnknownDesktopOutcome("M25 result is not bound to a fresh observation for this action.")
+        if self.plan_digest is None:
+            raise UnknownDesktopOutcome("TaskScope has not been bound to a validated plan.")
+        application_id = self.node_application_ids.get(node_id)
+        if application_id is None:
+            raise UnknownDesktopOutcome("Reconciliation is restricted to application-bound DAG nodes.")
+        expected = self.binding_for_application(application_id)
+        self.registry.assert_live(expected)
+        if action_binding.window_id != expected.window_id:
+            raise UnknownDesktopOutcome("M25 action was dispatched against a different task window.")
+        with self._lock:
+            registered = self._postcondition_actions.get(node_id)
+        if registered is None:
+            registered = self._restore_postcondition_action(node_id)
+        if registered is None or registered != action_binding:
+            raise UnknownDesktopOutcome("No matching pre-dispatch action binding is registered for this DAG node.")
         if not callable(getattr(state_store, "resolve_outcome_unknown", None)):
             raise CrossAppError("A V4 StateStore with human outcome reconciliation is required.")
         if not isinstance(note, str) or not note.strip() or len(note) > 500:
             raise CrossAppError("Human reconciliation note must contain 1–500 characters.")
         if self.postcondition_validator is None:
             raise UnknownDesktopOutcome(
-                "A trusted host validator must bind M25 postcondition evidence to this exact task action."
+                "A trusted host validator must bind M25 evidence to this exact task, node and action."
             )
         try:
-            accepted = self.postcondition_validator(node_id, postcondition_result)
+            accepted = self.postcondition_validator(node_id, action_binding, postcondition_result)
         except Exception:
             accepted = False
         if accepted is not True:
-            raise UnknownDesktopOutcome("Postcondition evidence is not bound to this exact task action.")
-        resolution = "completed" if status == "verified" else "failed"
+            raise UnknownDesktopOutcome("M25 evidence failed trusted host action-binding validation.")
+        resolution = (
+            "completed" if postcondition_result.status == PostconditionStatus.VERIFIED else "failed"
+        )
+        reason = postcondition_result.reason_code.value
         state_store.resolve_outcome_unknown(
             self.task_id, node_id, resolution=resolution,
-            note=f"M26 {status} via {reason}; observation={observation_id}; {note.strip()}"[:500],
+            note=f"M26 {postcondition_result.status.value} via {reason}; "
+                 f"observation={postcondition_result.observation_id}; {note.strip()}"[:500],
         )
+        with self._lock:
+            self._postcondition_actions.pop(node_id, None)
+        try:
+            self.workspace.delete_artifact(self._postcondition_action_path(node_id))
+        except WorkspaceError:
+            # Durable state is resolved; a stale metadata-only ledger record is harmless.
+            pass
         return resolution
 
 
@@ -1123,7 +1307,7 @@ def validate_cross_app_plan(validated_plan: ValidatedPlan, registry, scope: Task
 
 __all__ = [
     "AllowedWindowRegistry", "ApplicationIdentity", "ApplicationSwitchController",
-    "ArtifactReference", "CrossAppError", "ScopedObservation", "TaskScope",
+    "ArtifactReference", "CrossAppError", "M26PostconditionEvidence", "ScopedObservation", "TaskScope",
     "UnknownDesktopOutcome", "WindowBinding", "WindowCandidate", "WindowIdentityError",
     "application_switch_skill_spec", "register_application_switch_binding",
     "validate_cross_app_plan",

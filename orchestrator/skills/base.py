@@ -65,6 +65,17 @@ class ExecutionContext:
         if self.task_scope is not None:
             self.task_scope.check_cancelled(self.cancellation)
 
+    def bind_postcondition_action(self, action_binding: object) -> None:
+        """Bind a typed M25 proposal immediately before its desktop dispatch."""
+        if self.task_scope is None:
+            raise SkillBindingError("M25 action binding requires an active M26 TaskScope.")
+        try:
+            self.task_scope.bind_postcondition_action(self.node_id, action_binding)
+        except Exception as exc:
+            raise SkillBindingError(
+                f"M25 action binding was rejected by TaskScope ({type(exc).__name__})."
+            ) from None
+
     def read_artifact_reference(self, reference, *, max_bytes: int | None = None) -> bytes:
         """Read a typed task artifact through the active TaskScope boundary."""
         if self.task_scope is None:

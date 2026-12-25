@@ -1,5 +1,4 @@
 """M26 regression tests for scoped cross-application DAG execution."""
-from dataclasses import dataclass
 import hashlib
 import time
 
@@ -16,6 +15,7 @@ from orchestrator.cross_app import (
     ApplicationSwitchController,
     ArtifactReference,
     CrossAppError,
+    M26PostconditionEvidence,
     TaskScope,
     UnknownDesktopOutcome,
     WindowCandidate,
@@ -27,11 +27,17 @@ from orchestrator.cross_app import (
 from orchestrator.executor import ExecutionError, Executor
 from orchestrator.planning import validate_plan_json
 from orchestrator.policy import PolicyGate, PolicyReceipt
+from orchestrator.postconditions import (
+    ActionBinding, EvaluationPolicy, PostActionObservation, PostconditionKind,
+    PostconditionReason, PostconditionResult, PostconditionSpec, PostconditionStatus,
+    UIAControlEvidence, evaluate_postcondition,
+)
 from orchestrator.registry import SkillRegistry
 from orchestrator.secret_vault import SecretParamRef
 from orchestrator.skills.base import CancellationToken, ExecutionCancelled, ExecutionContext, SkillRuntimeRegistry
 from orchestrator.state import StateStore
 from orchestrator.workspace import Workspace
+from orchestrator.windows_cross_app import WindowsWindowBackend, WindowsWindowBackendError
 
 
 def digest(value):
@@ -42,13 +48,14 @@ def app(app_id, process_name):
     return ApplicationIdentity(app_id, digest("trusted-image:" + app_id), (process_name,))
 
 
-def window(application, pid, hwnd, process_name, title):
+def window(application, pid, hwnd, process_name, title, *, process_creation_time=None):
     return WindowCandidate(
         pid=pid,
         hwnd=hwnd,
         application_identity_sha256=application.identity_sha256,
         process_name=process_name,
         title_sha256=digest(title),
+        process_creation_time=process_creation_time or (pid * 100000 + hwnd),
     )
 
 
@@ -144,6 +151,107 @@ def test_task_scope_is_bound_to_one_exact_plan_and_registry(tmp_path):
         scope.bind_plan(digest("plan-one"), digest("registry-two"))
 
 
+def test_windows_application_identity_requires_a_pinned_validated_publisher():
+    thumbprint = "A" * 40
+    backend = object.__new__(WindowsWindowBackend)
+    backend.identity_resolver = lambda _pid: (
+        digest("signed-image"), "editor.exe", thumbprint, 123456789,
+    )
+    backend.trusted_publisher_thumbprints = {"editor": frozenset({thumbprint})}
+    identity = backend.application_identity("editor", 101)
+    assert identity.application_id == "editor"
+    assert identity.identity_sha256 == digest("signed-image")
+
+    backend.trusted_publisher_thumbprints = {"editor": frozenset({"B" * 40})}
+    with pytest.raises(WindowsWindowBackendError, match="publisher allowlist"):
+        backend.application_identity("editor", 101)
+
+
+def test_windows_authenticode_verifier_fails_closed_on_untrusted_signature(monkeypatch):
+    import ctypes
+
+    class FakeFunction:
+        def __init__(self, result):
+            self.result = result
+            self.argtypes = None
+            self.restype = None
+        def __call__(self, *_args):
+            return self.result
+
+    class FakeWinTrust:
+        def __init__(self):
+            self.WinVerifyTrust = FakeFunction(0x800B0100)  # TRUST_E_NOSIGNATURE
+
+    class FakeCrypt32:
+        def __init__(self):
+            self.CertGetCertificateContextProperty = FakeFunction(False)
+
+    monkeypatch.setattr(
+        ctypes, "WinDLL",
+        lambda name, **_kwargs: FakeWinTrust() if name == "wintrust" else FakeCrypt32(),
+        raising=False,
+    )
+    backend = object.__new__(WindowsWindowBackend)
+    with pytest.raises(WindowsWindowBackendError, match="signature or trust chain is invalid"):
+        backend._authenticode_thumbprint(r"C:\\Program Files\\Example\\app.exe")
+
+
+def test_windows_authenticode_extracts_thumbprint_only_after_winverifytrust(monkeypatch):
+    import ctypes
+
+    expected = bytes(range(32))
+    expected_hex = expected.hex().upper()
+    provider_cert = type(
+        "ProviderCert",
+        (ctypes.Structure,),
+        {"_fields_": [("cbStruct", ctypes.c_uint32), ("pCert", ctypes.c_void_p)]},
+    )()
+    provider_cert.cbStruct = ctypes.sizeof(provider_cert)
+    provider_cert.pCert = ctypes.c_void_p(0x1234)
+
+    class FakeFunction:
+        def __init__(self, callback):
+            self.callback = callback
+            self.argtypes = None
+            self.restype = None
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    class FakeWinTrust:
+        def __init__(self):
+            def verify(_hwnd, _action, data_ptr):
+                if data_ptr.contents.dwStateAction == 1:
+                    data_ptr.contents.hWVTStateData = 0x5678
+                return 0
+            self.WinVerifyTrust = FakeFunction(verify)
+            self.WTHelperProvDataFromStateData = FakeFunction(lambda _state: 0x1000)
+            self.WTHelperGetProvSignerFromChain = FakeFunction(lambda *_args: 0x2000)
+            self.WTHelperGetProvCertFromChain = FakeFunction(lambda *_args: ctypes.addressof(provider_cert))
+
+    class FakeCrypt32:
+        def __init__(self):
+            def get_property(_cert, prop_id, buffer, size_ptr):
+                assert prop_id == 107
+                ctypes.memmove(buffer, expected, len(expected))
+                ctypes.cast(size_ptr, ctypes.POINTER(ctypes.c_uint32)).contents.value = len(expected)
+                return True
+            self.CertGetCertificateContextProperty = FakeFunction(get_property)
+
+    monkeypatch.setattr(
+        ctypes, "WinDLL",
+        lambda name, **_kwargs: FakeWinTrust() if name == "wintrust" else FakeCrypt32(),
+        raising=False,
+    )
+    backend = object.__new__(WindowsWindowBackend)
+    assert backend._authenticode_thumbprint(r"C:\\Program Files\\Example\\app.exe") == expected_hex
+
+
+def test_windows_authenticode_thumbprints_are_strictly_normalized():
+    assert WindowsWindowBackend._normalise_thumbprint(" ".join(["AA"] * 20)) == "A" * 40
+    with pytest.raises(WindowsWindowBackendError, match="thumbprint is invalid"):
+        WindowsWindowBackend._normalise_thumbprint("not-a-certificate-pin")
+
+
 def test_registry_rejects_window_identity_mismatch_and_pid_hwnd_reuse(tmp_path):
     env = environment(tmp_path)
     registry = env["registry"]
@@ -161,6 +269,18 @@ def test_registry_rejects_window_identity_mismatch_and_pid_hwnd_reuse(tmp_path):
         env["browser"],
     ]
     with pytest.raises(WindowIdentityError, match="PID/HWND|application identity"):
+        registry.assert_live(original)
+
+    # Same PID/HWND, executable identity, process name and title can still be
+    # a different process instance after PID reuse.
+    env["candidates"][:] = [
+        window(
+            env["editor_app"], 101, 1001, "editor.exe", "report.docx",
+            process_creation_time=original.candidate.process_creation_time + 1,
+        ),
+        env["browser"],
+    ]
+    with pytest.raises(WindowIdentityError, match="PID/HWND"):
         registry.assert_live(original)
 
 
@@ -457,13 +577,6 @@ def test_checkpoint_reconciliation_rejects_unknown_outcome_and_never_restores_ob
         scope.latest_observation("editor")
 
 
-@dataclass
-class FakePostcondition:
-    status: str
-    reason_code: str = "verified_uia_state"
-    observation_id: str = "fresh-post-observation"
-
-
 class FakeStateStore:
     def __init__(self):
         self.calls = []
@@ -472,7 +585,120 @@ class FakeStateStore:
         self.calls.append((plan_id, node_id, resolution, note))
 
 
-def test_unknown_action_requires_m25_proof_and_human_reconciliation(tmp_path):
+def test_unknown_action_requires_typed_m25_proof_and_human_reconciliation(tmp_path):
+    env = environment(tmp_path)
+    store = FakeStateStore()
+    plan_hash = digest("plan")
+    registry_hash = digest("registry")
+    scope = TaskScope(
+        env["scope"].task_id, env["workspace"], env["registry"],
+        allowed_windows={"editor": env["editor"].window_id, "browser": env["browser"].window_id},
+        initial_application_id="editor",
+        node_application_ids={"read": "editor"},
+        switch_node_targets={"switch-browser": "browser"},
+        application_independent_nodes=(),
+        switch_controller=env["controller"],
+        postcondition_validator=lambda node_id, action, result: (
+            node_id == "read"
+            and action.proposal_id == "proposal-1"
+            and result.status in {PostconditionStatus.VERIFIED, PostconditionStatus.FAILED}
+        ),
+    )
+    scope.bind_plan(plan_hash, registry_hash)
+    pre = scope.record_observation("editor", make_observation(env["editor"])).observation
+    action = ActionBinding(
+        proposal_id="proposal-1",
+        proposal_digest=digest("proposal"),
+        window_id=env["editor"].window_id,
+        pre_observation_id=pre.observation_id,
+        pre_fingerprint=pre.fingerprint,
+        dispatched_monotonic=pre.observed_monotonic + 0.01,
+    )
+    scope.bind_postcondition_action("read", action)
+    post = PostActionObservation(
+        observation_id="fresh-post-observation",
+        window_id=env["editor"].window_id,
+        fingerprint=digest("post"),
+        observed_monotonic=action.dispatched_monotonic + 0.1,
+        ttl_seconds=3.0,
+        tree_complete=True,
+    )
+    spec = PostconditionSpec(
+        "save-button-enabled", PostconditionKind.CONTROL_ENABLED, "save-button", "Button",
+    )
+    policy = EvaluationPolicy(trusted_uia_adapters=frozenset({"skyfall.uia.v1"}))
+    unknown = evaluate_postcondition(
+        spec, action, post, [], policy=policy,
+        now_monotonic=post.observed_monotonic + 0.1,
+    )
+    unknown_evidence = M26PostconditionEvidence(
+        scope.task_id, plan_hash, "read", action, unknown,
+    )
+    with pytest.raises(UnknownDesktopOutcome, match="UNKNOWN"):
+        scope.reconcile_unknown_action(
+            store, evidence=unknown_evidence,
+            human_confirmed=True, note="I inspected the result.",
+        )
+
+    verified = evaluate_postcondition(
+        spec, action, post,
+        [UIAControlEvidence(
+            proposal_id=action.proposal_id,
+            proposal_digest=action.proposal_digest,
+            window_id=action.window_id,
+            observation_id=post.observation_id,
+            observation_fingerprint=post.fingerprint,
+            observed_monotonic=post.observed_monotonic,
+            adapter_id="skyfall.uia.v1",
+            target_control_id="save-button",
+            control_type="Button",
+            present=True,
+            enabled=True,
+            visible=True,
+            tree_complete=True,
+        )],
+        policy=policy,
+        now_monotonic=post.observed_monotonic + 0.1,
+    )
+    evidence = M26PostconditionEvidence(scope.task_id, plan_hash, "read", action, verified)
+    with pytest.raises(UnknownDesktopOutcome, match="human confirmation"):
+        scope.reconcile_unknown_action(
+            store, evidence=evidence,
+            human_confirmed=False, note="I inspected the result.",
+        )
+    with pytest.raises(UnknownDesktopOutcome, match="another task or plan"):
+        scope.reconcile_unknown_action(
+            store,
+            evidence=M26PostconditionEvidence(scope.task_id, digest("other-plan"), "read", action, verified),
+            human_confirmed=True, note="I inspected the result.",
+        )
+    # A new TaskScope models process restart. It restores only the durable,
+    # metadata-only M25 dispatch binding; the old DesktopObservation is not restored.
+    restarted_scope = TaskScope(
+        scope.task_id, scope.workspace, env["registry"],
+        allowed_windows={"editor": env["editor"].window_id, "browser": env["browser"].window_id},
+        initial_application_id="editor",
+        node_application_ids={"read": "editor"},
+        switch_node_targets={"switch-browser": "browser"},
+        application_independent_nodes=(),
+        switch_controller=env["controller"],
+        postcondition_validator=lambda node_id, bound_action, result: (
+            node_id == "read"
+            and bound_action.proposal_id == "proposal-1"
+            and result.status == PostconditionStatus.VERIFIED
+        ),
+    )
+    restarted_scope.bind_plan(plan_hash, registry_hash)
+    resolution = restarted_scope.reconcile_unknown_action(
+        store, evidence=evidence,
+        human_confirmed=True, note="I checked the target control state.",
+    )
+    assert resolution == "completed"
+    assert store.calls[0][2] == "completed"
+    assert not scope.workspace.safe_path(scope._postcondition_action_path("read")).exists()
+
+
+def test_unknown_action_rejects_unregistered_or_wrong_window_action_binding(tmp_path):
     env = environment(tmp_path)
     store = FakeStateStore()
     scope = TaskScope(
@@ -483,31 +709,31 @@ def test_unknown_action_requires_m25_proof_and_human_reconciliation(tmp_path):
         switch_node_targets={"switch-browser": "browser"},
         application_independent_nodes=(),
         switch_controller=env["controller"],
-        postcondition_validator=lambda node_id, result: (
-            node_id == "switch-browser"
-            and getattr(result, "status", None) in {"verified", "failed"}
-            and getattr(result, "observation_id", None) == "fresh-post-observation"
-        ),
+        postcondition_validator=lambda *_args: True,
     )
+    scope.bind_plan(digest("plan"), digest("registry"))
+    pre = scope.record_observation("editor", make_observation(env["editor"])).observation
+    action = ActionBinding(
+        "proposal-1", digest("proposal"), env["browser"].window_id,
+        pre.observation_id, pre.fingerprint, pre.observed_monotonic + 0.01,
+    )
+    post = PostconditionResult(
+        status=PostconditionStatus.VERIFIED,
+        reason_code=PostconditionReason.VERIFIED_UIA_STATE,
+        condition_id="condition-1",
+        proposal_id=action.proposal_id,
+        observation_id="post-observation",
+        evaluated_monotonic=action.dispatched_monotonic + 0.2,
+        evidence_sources=("trusted_uia",),
+    )
+    with pytest.raises(WindowIdentityError, match="another task window"):
+        scope.bind_postcondition_action("read", action)
     with pytest.raises(UnknownDesktopOutcome):
         scope.reconcile_unknown_action(
-            store, node_id="switch-browser",
-            postcondition_result=FakePostcondition("unknown"),
-            human_confirmed=True, note="I inspected the result.",
+            store,
+            evidence=M26PostconditionEvidence(scope.task_id, digest("plan"), "read", action, post),
+            human_confirmed=True, note="I checked it.",
         )
-    with pytest.raises(UnknownDesktopOutcome):
-        scope.reconcile_unknown_action(
-            store, node_id="switch-browser",
-            postcondition_result=FakePostcondition("verified"),
-            human_confirmed=False, note="I inspected the result.",
-        )
-    resolution = scope.reconcile_unknown_action(
-        store, node_id="switch-browser",
-        postcondition_result=FakePostcondition("verified"),
-        human_confirmed=True, note="I checked the target app and its visible state.",
-    )
-    assert resolution == "completed"
-    assert store.calls[0][2] == "completed"
 
 
 def test_executor_switches_only_after_consuming_policygate_approval(tmp_path):
