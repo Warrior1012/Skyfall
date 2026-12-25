@@ -79,8 +79,11 @@ Cloud mode is not enabled by default and requires all of the following:
 - A provider that declares is_local=False.
 - A persistent budget guard that atomically reserves the per-session cap under the monthly cap (never above USD 1.00), records usage against the unique session ID, and settles/releases the unused reservation when the session closes.
 - A trusted cloud_frame_authorizer supplied by the host.
+- When microphone streaming is enabled, a separate trusted cloud_audio_authorizer supplied by the host.
 
 The cloud frame authorizer must be a host-owned privacy decision made before the frame is copied into the outbound queue. It must reject any frame whose content has not been positively established as non-sensitive and allowed for cloud transmission. It must not blur or heuristically guess around sensitive content. Without this authorizer, cloud frame submission is blocked. The current M22 browser full-window capture restriction remains unchanged.
+
+Cloud microphone streaming is blocked unless the host authorizes each audio packet as non-sensitive before it enters the cloud-bound queue. Audio screening must occur locally before the provider sees the bytes; a user-level cloud opt-in alone is not enough to prove a particular utterance is safe to transmit.
 
 The provider adapter must emit usage events frequently enough for the budget guard to halt a session before exceeding the reserved amount. Reservation and accounting must survive process restarts in the host implementation. The core itself does not persist a billing database.
 
@@ -97,6 +100,7 @@ Screen frames enter only through RealtimeSession.submit_scoped_frame(ScopedDeskt
 - Expired frames are discarded and wiped before send.
 
 Audio enters through submit_audio() only after audio was configured and separately consented:
+- In cloud mode, each packet must additionally pass the trusted host cloud_audio_authorizer; otherwise the packet is wiped and blocked.
 - Signed PCM16 little-endian only.
 - Packet size, sample rate and channel count are bounded.
 - Audio queue overflow backpressures; it does not silently drop arbitrary speech chunks.
@@ -131,4 +135,5 @@ It does not create approvals, consume approval receipts, dispatch desktop input,
 - No default local realtime model backend is claimed.
 - Cloud frame streaming remains blocked unless the host provides the non-sensitive-frame authorization callback and persistent budget guard.
 - The session core does not include UI consent surfaces or a durable usage ledger.
+- Cloud microphone streaming depends on a host-side non-sensitive-audio authorizer; no generic speech redaction or audio DLP is claimed.
 - Windows microphone, speaker, DPI, target-laptop and real provider acceptance have not been demonstrated by this PR.
