@@ -238,6 +238,8 @@ def build_realtime_proposal_factory(
             raise RealtimeOperatorError("Credential-like target labels are blocked by M21.")
         return target
 
+    text_preview_capability = secret_vault.issue_local_sink_capability("windows_host.text_entry")
+
     def factory(tool_call, observation):
         args = dict(tool_call.arguments)
         if not isinstance(observation, DesktopObservation) or not observation.is_fresh():
@@ -299,6 +301,25 @@ def build_realtime_proposal_factory(
 
         raise RealtimeOperatorError("Tool is outside the M32 executable action contract.")
 
+    def preview_text(proposal: ActionProposal) -> str | None:
+        """Preview staged text only through the named local Windows sink capability."""
+        if not isinstance(proposal, ActionProposal) or proposal.action_type != "type_text":
+            return None
+        reference = proposal.params.get("secret_ref")
+        if not isinstance(reference, str):
+            raise RealtimeOperatorError("Text-entry proposal has no M21 SessionVault reference.")
+        try:
+            return secret_vault.peek_for_local_sink(
+                reference,
+                caller_skill="windows_host.text_entry",
+                capability=text_preview_capability,
+            )
+        except Exception:
+            raise RealtimeOperatorError("M21 refused the local approval preview.") from None
+
+    # Keep the callable backwards-compatible while exposing a typed host-only
+    # preview helper. The capability itself stays inside this closure.
+    factory.preview_text = preview_text
     return factory
 
 
@@ -536,7 +557,11 @@ class RealtimeOperator:
         await self.session.stop(reason=reason)
 
 
-def make_visible_stop_approval_handler(stop_control, *, timeout_seconds: float = 120.0):
+def make_visible_stop_approval_handler(
+    stop_control, *,
+    secret_preview_resolver: Callable[[ActionProposal], str] | None = None,
+    timeout_seconds: float = 120.0,
+):
     """Adapt the existing VisibleStopControl dialog to the M32 typed approval contract."""
     request = getattr(stop_control, "request_approval", None)
     if not callable(request):
@@ -544,12 +569,25 @@ def make_visible_stop_approval_handler(stop_control, *, timeout_seconds: float =
     if type(timeout_seconds) not in {int, float} or not 1 <= timeout_seconds <= 300:
         raise RealtimeOperatorError("Approval timeout must be between 1 and 300 seconds.")
 
+    if secret_preview_resolver is not None and not callable(secret_preview_resolver):
+        raise RealtimeOperatorError("secret_preview_resolver must be callable.")
+
     def handle(proposal: ActionProposal, review: ToolCallReview):
         word = "APPROVE" if review.risk_level == "L3_EXPLICIT" else "YES"
+        preview_text = None
+        if proposal.action_type == "type_text":
+            if secret_preview_resolver is None:
+                raise RealtimeOperatorError("L3 text entry requires a capability-bound local preview.")
+            try:
+                preview_text = secret_preview_resolver(proposal)
+            except Exception:
+                raise RealtimeOperatorError("Could not safely preview M21-staged text for approval.") from None
+            if not isinstance(preview_text, str) or not 1 <= len(preview_text) <= 2000:
+                raise RealtimeOperatorError("M21 approval preview is empty or outside bounds.")
         entered = request(
             proposal,
             confirmation_word=word,
-            preview_text=None,
+            preview_text=preview_text,
             timeout=float(timeout_seconds),
         )
         if entered is None:
