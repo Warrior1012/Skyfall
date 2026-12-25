@@ -1,9 +1,12 @@
-"""Runtime configuration for Skyfall V2."""
+"""Runtime configuration for Skyfall V2/V4."""
 from dataclasses import dataclass
 from pathlib import Path
 import os
+from urllib.parse import urlsplit
 
 APP_NAME = "Skydive-Lite"
+_VALID_PRIVACY_MODES = frozenset({"PRIVATE", "FREE_CLOUD_OPT_IN", "PAID_BYOK"})
+_LOCAL_OLLAMA_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _default_data_dir() -> Path:
@@ -66,9 +69,64 @@ class AppConfig:
     save_history: bool = True
 
 
+def validate_app_config(config: AppConfig) -> AppConfig:
+    """Reject unsafe runtime overrides instead of silently relaxing boundaries."""
+    if config.privacy_mode not in _VALID_PRIVACY_MODES:
+        raise ValueError("SKYDIVE_PRIVACY_MODE must be PRIVATE, FREE_CLOUD_OPT_IN or PAID_BYOK.")
+
+    try:
+        ollama = urlsplit(config.ollama_base_url)
+        ollama_port = ollama.port
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError("OLLAMA_BASE_URL must be a valid localhost URL.") from None
+    if (
+        ollama.scheme != "http"
+        or (ollama.hostname or "").casefold() not in _LOCAL_OLLAMA_HOSTS
+        or ollama.username is not None
+        or ollama.password is not None
+        or ollama.query
+        or ollama.fragment
+        or ollama.path not in {"", "/"}
+        or (ollama_port is not None and not 1 <= ollama_port <= 65535)
+    ):
+        raise ValueError(
+            "OLLAMA_BASE_URL must use plain HTTP on localhost, 127.0.0.1 or ::1; remote Ollama is blocked."
+        )
+
+    try:
+        cloud = urlsplit(config.cloud_base_url)
+        cloud_port = cloud.port
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError("SKYDIVE_CLOUD_BASE_URL must be a valid HTTPS URL.") from None
+    if (
+        cloud.scheme != "https"
+        or not cloud.hostname
+        or cloud.username is not None
+        or cloud.password is not None
+        or cloud.query
+        or cloud.fragment
+        or (cloud_port is not None and not 1 <= cloud_port <= 65535)
+    ):
+        raise ValueError("SKYDIVE_CLOUD_BASE_URL must use HTTPS and cannot contain embedded credentials.")
+
+    if not isinstance(config.monthly_budget_usd, (int, float)) or isinstance(config.monthly_budget_usd, bool):
+        raise ValueError("Monthly API budget must be a number between $0 and $1.")
+    if not 0 <= config.monthly_budget_usd <= 1.00:
+        raise ValueError("Monthly API budget cannot exceed the $1.00 project limit.")
+    if not 1 <= config.request_timeout_seconds <= 180:
+        raise ValueError("SKYDIVE_TIMEOUT_SECONDS must be between 1 and 180.")
+    if not 1 <= config.retention_days <= 3650:
+        raise ValueError("SKYDIVE_RETENTION_DAYS must be between 1 and 3650.")
+    if not 1 <= config.max_steps_per_task <= 100:
+        raise ValueError("SKYDIVE_MAX_STEPS must be between 1 and 100.")
+    if not 256 <= config.ollama_vision_reserved_vram_mb <= 8192:
+        raise ValueError("OLLAMA_VISION_RESERVED_VRAM_MB must be between 256 and 8192.")
+    return config
+
+
 def load_config() -> AppConfig:
     """Load runtime config. Fresh installs always default to PRIVATE mode."""
-    return AppConfig(
+    config = AppConfig(
         privacy_mode=(os.environ.get("SKYDIVE_PRIVACY_MODE") or "PRIVATE").strip().upper(),
         ollama_base_url=(os.environ.get("OLLAMA_BASE_URL") or "http://localhost:11434").strip(),
         ollama_model=(os.environ.get("OLLAMA_MODEL") or "qwen2.5:3b").strip(),
@@ -83,3 +141,4 @@ def load_config() -> AppConfig:
         max_steps_per_task=_env_int("SKYDIVE_MAX_STEPS", 15, minimum=1),
         save_history=_env_bool("SKYDIVE_SAVE_HISTORY", True),
     )
+    return validate_app_config(config)
