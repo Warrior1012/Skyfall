@@ -25,7 +25,8 @@ from ..approval_review import ApprovalReviewManager, build_evidence_proposal
 from ..runtime_control import HybridActionDispatcher, TaskController
 from ..secret_vault import SessionVault, contains_credential_material
 from .context import (
-    RealtimeContextBuilder, RealtimeContextError, RealtimeContextSnapshot,
+    RealtimeContextBuilder, RealtimeContextCache, RealtimeContextError,
+    RealtimeContextSnapshot,
 )
 from .contracts import (
     ProviderMode, RealtimeBudgetGuard, RealtimeProvider, RealtimeSessionConfig,
@@ -381,6 +382,7 @@ class RealtimeActionCoordinator:
         approval_handler: Callable[[ActionProposal, ToolCallReview], TypedApprovalResponse | None] | None,
         result_sink: Callable[[Mapping[str, Any]], Any],
         context_builder: RealtimeContextBuilder | None = None,
+        context_cache: RealtimeContextCache | None = None,
         visual_snapshot_provider: Callable[[DesktopObservation], Any] | None = None,
         external_context_authorizer: Callable[[RealtimeContextSnapshot], bool] | None = None,
         provider_mode: ProviderMode = ProviderMode.LOCAL,
@@ -406,6 +408,8 @@ class RealtimeActionCoordinator:
             raise RealtimeOperatorError("approval_handler must be callable.")
         if context_builder is not None and not isinstance(context_builder, RealtimeContextBuilder):
             raise RealtimeOperatorError("context_builder must be a RealtimeContextBuilder.")
+        if context_cache is not None and not isinstance(context_cache, RealtimeContextCache):
+            raise RealtimeOperatorError("context_cache must be a RealtimeContextCache.")
         if visual_snapshot_provider is not None and not callable(visual_snapshot_provider):
             raise RealtimeOperatorError("visual_snapshot_provider must be callable.")
         if external_context_authorizer is not None and not callable(external_context_authorizer):
@@ -420,6 +424,7 @@ class RealtimeActionCoordinator:
         self.approval_handler = approval_handler
         self.result_sink = result_sink
         self.context_builder = context_builder or RealtimeContextBuilder()
+        self.context_cache = context_cache or RealtimeContextCache()
         self.visual_snapshot_provider = visual_snapshot_provider
         self.external_context_authorizer = external_context_authorizer
         self.provider_mode = provider_mode
@@ -457,7 +462,32 @@ class RealtimeActionCoordinator:
         if inspect.isawaitable(delivered):
             await delivered
 
+    def publish_context(
+        self, snapshot: RealtimeContextSnapshot, observation: DesktopObservation,
+    ) -> None:
+        """Publish the exact same-frame M31 snapshot for the next M30 tool call."""
+        if not isinstance(snapshot, RealtimeContextSnapshot):
+            raise RealtimeOperatorError("Only a typed M31 context snapshot can be published.")
+        try:
+            snapshot.validate_against(observation)
+            self.context_cache.replace(snapshot)
+        except RealtimeContextError:
+            raise RealtimeOperatorError("M31 context does not match the published M22 observation.") from None
+
+    def clear_context(self) -> None:
+        self.context_cache.invalidate()
+
     def _build_context(self, observation: DesktopObservation) -> RealtimeContextSnapshot | None:
+        try:
+            cached = self.context_cache.get(
+                window_id=observation.window.window_id,
+                observation_id=observation.observation_id,
+                fingerprint=observation.fingerprint,
+            )
+            cached.validate_against(observation)
+            return cached
+        except RealtimeContextError:
+            pass
         som = None
         if self.visual_snapshot_provider is not None:
             try:
@@ -465,7 +495,9 @@ class RealtimeActionCoordinator:
             except Exception:
                 return None
         try:
-            return self.context_builder.build(observation, som)
+            snapshot = self.context_builder.build(observation, som)
+            self.context_cache.replace(snapshot)
+            return snapshot
         except RealtimeContextError:
             return None
 
@@ -516,9 +548,14 @@ class RealtimeActionCoordinator:
                     if review.requires_human or review.risk_level != "L1_AUTO":
                         return self._tool_result(review, "blocked", error_code="E_INSPECTION_POLICY_BLOCKED", started=started)
                     self.controller.observed(fresh)
+                    # Return the same observation-bound context the
+                    # provider saw with its M30 frame. A second observer call
+                    # receives a new observation ID and cannot reuse the M24
+                    # SOM fingerprint from that frame.
+                    context_source = original_observation if original_observation.is_fresh() else fresh
                     return self._tool_result(
                         review, "observed", verified=False, started=started,
-                        context=self._build_context(fresh),
+                        context=self._build_context(context_source),
                     )
 
                 self.controller.observed(fresh)
@@ -611,6 +648,7 @@ class RealtimeOperator:
 
     async def stop(self, *, reason: str = "user_stop") -> None:
         self.policy_bridge.clear_pending()
+        self.coordinator.clear_context()
         await self.session.stop(reason=reason)
 
 
@@ -662,12 +700,14 @@ def build_realtime_operator(
     *, config: RealtimeSessionConfig, provider: RealtimeProvider,
     controller: TaskController, approvals: ApprovalReviewManager,
     dispatcher: HybridActionDispatcher, observer: Callable[[], DesktopObservation],
-    proposal_factory: Callable, result_sink: Callable[[RealtimeToolExecutionResult], Any],
+    proposal_factory: Callable, result_sink: Callable[[Mapping[str, Any]], Any],
     approval_handler: Callable | None = None,
     budget_guard: RealtimeBudgetGuard | None = None,
     cloud_frame_authorizer: Callable | None = None,
     cloud_audio_authorizer: Callable | None = None,
+    cloud_context_authorizer: Callable | None = None,
     context_builder: RealtimeContextBuilder | None = None,
+    context_cache: RealtimeContextCache | None = None,
     visual_snapshot_provider: Callable | None = None,
     external_context_authorizer: Callable | None = None,
     event_sink: Callable | None = None,
@@ -696,6 +736,7 @@ def build_realtime_operator(
         budget_guard=budget_guard,
         cloud_frame_authorizer=cloud_frame_authorizer,
         cloud_audio_authorizer=cloud_audio_authorizer,
+        cloud_context_authorizer=cloud_context_authorizer,
         on_event=on_provider_event,
     )
     coordinator = RealtimeActionCoordinator(
@@ -707,6 +748,7 @@ def build_realtime_operator(
         approval_handler=approval_handler,
         result_sink=result_sink,
         context_builder=context_builder,
+        context_cache=context_cache,
         visual_snapshot_provider=visual_snapshot_provider,
         external_context_authorizer=external_context_authorizer,
         provider_mode=config.provider_mode,

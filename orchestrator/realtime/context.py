@@ -11,13 +11,16 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import math
+import re
 import threading
 import time
 from typing import Any, Callable
 
 from ..action_contract import DesktopObservation
+from ..perception.capture import ScopedDesktopObservation
 from ..perception.som import (
-    GroundedUIAControl, SomSnapshot, VisualHint, normalize_label,
+    GroundedUIAControl, SomSnapshot, VisualHint, build_som_snapshot,
+    normalize_label,
 )
 from ..secret_vault import contains_credential_material
 
@@ -92,6 +95,37 @@ class RealtimeVisualHintContext:
         return item
 
 
+def _context_digest(
+    *, window_id: str, observation_id: str, observation_fingerprint: str,
+    uia_tree_complete: bool, som_fingerprint: str | None,
+    controls: tuple["RealtimeControlContext", ...],
+    visual_hints: tuple["RealtimeVisualHintContext", ...],
+    omitted_sensitive_or_unsafe: int,
+) -> str:
+    payload = {
+        "window_id": window_id,
+        "observation_id": observation_id,
+        "observation_fingerprint": observation_fingerprint,
+        "uia_tree_complete": uia_tree_complete,
+        "som_fingerprint": som_fingerprint,
+        "controls": [
+            [item.candidate_id, item.label, item.control_type, item.allowed_operation]
+            for item in controls
+        ],
+        "hints": [
+            [item.candidate_id, item.source, item.score_type,
+             round(item.quality_score, 4), item.ambiguous, item.label]
+            for item in visual_hints
+        ],
+        "omitted": omitted_sensitive_or_unsafe,
+    }
+    encoded = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 @dataclass(frozen=True, repr=False)
 class RealtimeContextSnapshot:
     """Short-lived context tied to one exact PID:HWND observation."""
@@ -106,6 +140,80 @@ class RealtimeContextSnapshot:
     visual_hints: tuple[RealtimeVisualHintContext, ...]
     omitted_sensitive_or_unsafe: int
     context_digest: str
+    som_fingerprint: str | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.window_id, str)
+            or not re.fullmatch(r"[1-9][0-9]{0,9}:[1-9][0-9]{0,19}", self.window_id)
+        ):
+            raise RealtimeContextError("Context window identity must be a PID:HWND pair.")
+        if not isinstance(self.observation_id, str) or not 1 <= len(self.observation_id) <= 128:
+            raise RealtimeContextError("Context observation ID is invalid.")
+        if not isinstance(self.observation_fingerprint, str) or not __import__("re").fullmatch(r"[0-9a-f]{64}", self.observation_fingerprint):
+            raise RealtimeContextError("Context observation fingerprint is invalid.")
+        if type(self.uia_tree_complete) is not bool:
+            raise RealtimeContextError("Context tree completeness flag is invalid.")
+        if (
+            type(self.observed_monotonic) not in {int, float}
+            or not math.isfinite(self.observed_monotonic)
+            or type(self.expires_monotonic) not in {int, float}
+            or not math.isfinite(self.expires_monotonic)
+            or not self.observed_monotonic < self.expires_monotonic
+            or self.expires_monotonic - self.observed_monotonic > 30.0
+        ):
+            raise RealtimeContextError("Context lifetime is invalid or exceeds 30 seconds.")
+        if not isinstance(self.controls, tuple) or len(self.controls) > _MAX_CONTROLS:
+            raise RealtimeContextError("Context control collection is invalid or oversized.")
+        if not isinstance(self.visual_hints, tuple) or len(self.visual_hints) > _MAX_VISUAL_HINTS:
+            raise RealtimeContextError("Context visual-hint collection is invalid or oversized.")
+        if type(self.omitted_sensitive_or_unsafe) is not int or self.omitted_sensitive_or_unsafe < 0:
+            raise RealtimeContextError("Context omission count is invalid.")
+        if self.som_fingerprint is not None and (
+            not isinstance(self.som_fingerprint, str)
+            or not __import__("re").fullmatch(r"[0-9a-f]{64}", self.som_fingerprint)
+        ):
+            raise RealtimeContextError("Context M24 fingerprint is invalid.")
+        seen_labels = set()
+        for index, item in enumerate(self.controls, start=1):
+            if not isinstance(item, RealtimeControlContext) or item.candidate_id != index:
+                raise RealtimeContextError("Context UIA controls must have contiguous typed IDs.")
+            safe = _safe_label(item.label)
+            if safe != item.label or item.label.casefold() in seen_labels:
+                raise RealtimeContextError("Context UIA labels must be safe and unique.")
+            seen_labels.add(item.label.casefold())
+            expected = {
+                "Button": "skyfall_click_control",
+                "Hyperlink": "skyfall_click_control",
+                "MenuItem": "skyfall_click_control",
+                "Edit": "skyfall_type_text",
+            }.get(item.control_type)
+            if expected is None or item.allowed_operation != expected:
+                raise RealtimeContextError("Context UIA operation does not match its control type.")
+        for item in self.visual_hints:
+            if (
+                not isinstance(item, RealtimeVisualHintContext)
+                or type(item.candidate_id) is not int or item.candidate_id <= 0
+                or item.source not in {"ocr", "geometry"}
+                or type(item.quality_score) not in {int, float}
+                or not math.isfinite(item.quality_score)
+                or not 0.0 <= item.quality_score <= 1.0
+                or type(item.ambiguous) is not bool
+                or (item.label is not None and _safe_label(item.label) != item.label)
+            ):
+                raise RealtimeContextError("Context visual hints contain invalid or unsafe metadata.")
+        expected_digest = _context_digest(
+            window_id=self.window_id,
+            observation_id=self.observation_id,
+            observation_fingerprint=self.observation_fingerprint,
+            uia_tree_complete=self.uia_tree_complete,
+            som_fingerprint=self.som_fingerprint,
+            controls=self.controls,
+            visual_hints=self.visual_hints,
+            omitted_sensitive_or_unsafe=self.omitted_sensitive_or_unsafe,
+        )
+        if not isinstance(self.context_digest, str) or self.context_digest != expected_digest:
+            raise RealtimeContextError("Context digest does not match its typed evidence.")
 
     def __repr__(self) -> str:
         return (
@@ -141,6 +249,8 @@ class RealtimeContextSnapshot:
         """Return bounded model context; external text needs an explicit host gate."""
         if not self.is_fresh():
             raise RealtimeContextError("Cannot expose an expired realtime context.")
+        # Re-run the typed evidence checks at every serialization boundary.
+        self.__post_init__()
         if external:
             if not callable(external_authorizer):
                 raise RealtimeContextError("External context requires a trusted host privacy authorizer.")
@@ -213,12 +323,20 @@ class RealtimeContextBuilder:
                 or som_snapshot.scope != observation.window.window_id
             ):
                 raise RealtimeContextError("M24 visual evidence is not bound to this exact observation.")
-        som_uia = {}
+        som_uia: dict[tuple[str, str], list[GroundedUIAControl]] = {}
+        has_som_uia = False
         if som_snapshot is not None:
             for candidate in som_snapshot.candidates:
-                if isinstance(candidate, GroundedUIAControl):
-                    key = (candidate.label, candidate.control_type)
-                    som_uia[key] = candidate
+                if not isinstance(candidate, GroundedUIAControl):
+                    continue
+                has_som_uia = True
+                normalized = _safe_label(candidate.label)
+                if normalized is not None:
+                    key = (normalized.casefold(), candidate.control_type)
+                    som_uia.setdefault(key, []).append(candidate)
+        # A visual-only SOM snapshot adds useful OCR/geometry hints but does
+        # not invalidate the independent M22 UIA evidence. If M24 supplied UIA
+        # candidates, they become an additional exact-match requirement.
 
         tree_complete = getattr(observation, "tree_complete", False) is True
         normalized_counts: dict[str, int] = {}
@@ -244,11 +362,13 @@ class RealtimeContextBuilder:
                 operation = "skyfall_type_text"
             else:
                 continue
-            if som_snapshot is not None:
-                grounded = som_uia.get((element.label, element.control_type))
+            if has_som_uia:
+                grounded_matches = som_uia.get((safe.casefold(), element.control_type), [])
                 if (
-                    grounded is None or not grounded.actionable or grounded.ambiguous
-                    or grounded.label != element.label
+                    len(grounded_matches) != 1
+                    or not grounded_matches[0].actionable
+                    or grounded_matches[0].ambiguous
+                    or _safe_label(grounded_matches[0].label) != safe
                 ):
                     omitted += 1
                     continue
@@ -289,28 +409,17 @@ class RealtimeContextBuilder:
         )
         if expires <= now:
             raise RealtimeContextError("Realtime evidence expired during context construction.")
-        digest_payload = {
-            "window_id": observation.window.window_id,
-            "observation_id": observation.observation_id,
-            "observation_fingerprint": observation.fingerprint,
-            "uia_tree_complete": tree_complete,
-            "som_fingerprint": som_snapshot.fingerprint if som_snapshot is not None else None,
-            "controls": [
-                [item.candidate_id, item.label, item.control_type, item.allowed_operation]
-                for item in controls
-            ],
-            "hints": [
-                [item.candidate_id, item.source, item.score_type,
-                 round(item.quality_score, 4), item.ambiguous, item.label]
-                for item in hints
-            ],
-            "omitted": omitted,
-        }
-        encoded = json.dumps(
-            digest_payload, ensure_ascii=False, sort_keys=True,
-            separators=(",", ":"), allow_nan=False,
-        ).encode("utf-8")
-        digest = hashlib.sha256(encoded).hexdigest()
+        som_fingerprint = som_snapshot.fingerprint if som_snapshot is not None else None
+        digest = _context_digest(
+            window_id=observation.window.window_id,
+            observation_id=observation.observation_id,
+            observation_fingerprint=observation.fingerprint,
+            uia_tree_complete=tree_complete,
+            som_fingerprint=som_fingerprint,
+            controls=tuple(controls),
+            visual_hints=tuple(hints),
+            omitted_sensitive_or_unsafe=omitted,
+        )
         return RealtimeContextSnapshot(
             window_id=observation.window.window_id,
             observation_id=observation.observation_id,
@@ -322,6 +431,7 @@ class RealtimeContextBuilder:
             visual_hints=tuple(hints),
             omitted_sensitive_or_unsafe=omitted,
             context_digest=digest,
+            som_fingerprint=som_fingerprint,
         )
 
 
@@ -354,13 +464,124 @@ class RealtimeContextCache:
             raise RealtimeContextError("Cached realtime context fingerprint changed.")
         return snapshot
 
+    def invalidate_if(self, observation_id: str) -> bool:
+        """Invalidate only the matching entry so a failed handoff cannot erase newer context."""
+        with self._lock:
+            if self._snapshot is None or self._snapshot.observation_id != observation_id:
+                return False
+            self._snapshot = None
+            return True
+
     def invalidate(self) -> None:
         with self._lock:
             self._snapshot = None
+
+
+def build_scoped_som_snapshot(
+    scoped: ScopedDesktopObservation,
+    *,
+    ocr_recognizer: Callable | None = None,
+    geometry_detector: Callable | None = None,
+    max_ocr_regions: int = 80,
+    max_geometry_candidates: int = 80,
+) -> SomSnapshot:
+    """Build an M24 visual-only snapshot from the exact M22 frame already in hand.
+
+    This helper never recaptures the screen. OCR and geometry run locally on the
+    scoped, read-only BGR frame. UIA controls remain in DesktopObservation; the
+    M24 snapshot contributes only non-actionable OCR/OpenCV hints because M22
+    intentionally does not copy desktop bounds into ObservedElement.
+    """
+    if not isinstance(scoped, ScopedDesktopObservation) or not scoped.is_fresh():
+        raise RealtimeContextError("M24 frame fusion requires a fresh M22 scoped observation.")
+    if scoped.frame is None or scoped.transform is None or scoped.captured_monotonic is None:
+        raise RealtimeContextError("M24 frame fusion requires the exact scoped M22 frame and transform.")
+    if type(max_ocr_regions) is not int or not 1 <= max_ocr_regions <= 120:
+        raise RealtimeContextError("max_ocr_regions must be between 1 and 120.")
+    if type(max_geometry_candidates) is not int or not 1 <= max_geometry_candidates <= 200:
+        raise RealtimeContextError("max_geometry_candidates must be between 1 and 200.")
+    observation = scoped.observation
+    now = time.monotonic()
+    frame_expiry = min(
+        float(scoped.captured_monotonic) + 5.0,
+        float(observation.observed_monotonic + observation.ttl_seconds),
+    )
+    ttl = frame_expiry - now
+    if not 0.1 <= ttl <= 30.0:
+        raise RealtimeContextError("M22 scoped frame evidence is too close to expiry for M24 fusion.")
+
+    if ocr_recognizer is None:
+        try:
+            from visual_perception import recognize_text
+            ocr_recognizer = recognize_text
+        except Exception:
+            ocr_recognizer = None
+    if geometry_detector is None:
+        try:
+            from visual_control_detection import detect_visual_controls
+            geometry_detector = detect_visual_controls
+        except Exception:
+            geometry_detector = None
+
+    ocr_texts = []
+    if callable(ocr_recognizer):
+        try:
+            result = ocr_recognizer(
+                scoped.frame, origin=scoped.transform.crop_origin,
+                max_regions=max_ocr_regions,
+            )
+            values = result.get("texts", []) if isinstance(result, dict) else []
+            if isinstance(values, (list, tuple)):
+                ocr_texts = list(values[:max_ocr_regions])
+        except Exception:
+            # OCR is optional descriptive evidence. UIA context and safe frame
+            # streaming remain available if the local OCR engine is unavailable.
+            ocr_texts = []
+
+    visual_candidates = []
+    if callable(geometry_detector):
+        try:
+            result = geometry_detector(
+                scoped.frame, origin=scoped.transform.crop_origin,
+                max_candidates=max_geometry_candidates,
+            )
+            values = result.get("candidates", []) if isinstance(result, dict) else []
+            if isinstance(values, (list, tuple)):
+                visual_candidates = list(values[:max_geometry_candidates])
+        except Exception:
+            visual_candidates = []
+
+    try:
+        snapshot = build_som_snapshot(
+            observation_id=observation.observation_id,
+            scope=observation.window.window_id,
+            transform=scoped.transform,
+            uia_elements=(),
+            ocr_texts=ocr_texts,
+            visual_candidates=visual_candidates,
+            ttl_seconds=ttl,
+            max_candidates=min(120, max_ocr_regions + max_geometry_candidates),
+            now=lambda: now,
+        )
+        snapshot.validate()
+        if (
+            not scoped.is_fresh()
+            or snapshot.observation_id != observation.observation_id
+            or snapshot.scope != observation.window.window_id
+        ):
+            raise RealtimeContextError("M24 visual evidence changed during scoped fusion.")
+        return snapshot
+    except RealtimeContextError:
+        raise
+    except Exception:
+        raise RealtimeContextError("M24 visual evidence could not be safely fused with M22.") from None
+
+
 
 
 __all__ = [
     "RealtimeContextError", "RealtimeControlContext",
     "RealtimeVisualHintContext", "RealtimeContextSnapshot",
     "RealtimeContextBuilder", "RealtimeContextCache",
+    "build_scoped_som_snapshot",
 ]

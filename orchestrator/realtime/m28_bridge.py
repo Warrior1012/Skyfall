@@ -22,6 +22,7 @@ def submit_scoped_frame_from_m28_callback(
     event_loop: asyncio.AbstractEventLoop,
     scoped_observation,
     *,
+    context_snapshot=None,
     timeout_seconds: float = 5.0,
 ) -> bool:
     """Synchronously await M30 copying a scoped frame from an M28 worker thread.
@@ -55,7 +56,9 @@ def submit_scoped_frame_from_m28_callback(
 
     async def tracked_submit():
         try:
-            return await submit(scoped_observation)
+            if context_snapshot is None:
+                return await submit(scoped_observation)
+            return await submit(scoped_observation, context_snapshot=context_snapshot)
         finally:
             # This signal is set only after submit_scoped_frame has returned or
             # completed its CancelledError buffer-wipe path.
@@ -90,12 +93,33 @@ def make_m28_change_callback(
     session,
     event_loop: asyncio.AbstractEventLoop,
     *,
+    context_provider: Callable | None = None,
+    context_publisher: Callable | None = None,
     timeout_seconds: float = 5.0,
 ) -> Callable:
-    """Build the synchronous on_change(scoped, change) callback for M28."""
+    """Build the synchronous M28 callback with optional same-frame M31 context.
+
+    Context derivation runs on the same scoped frame before M30 takes ownership.
+    A failed optional context build degrades to a frame without context; it
+    never triggers a second capture or reuses context from another observation.
+    """
+    if context_provider is not None and not callable(context_provider):
+        raise M28FrameHandoffError("M31 context_provider must be callable.")
+    if context_publisher is not None and not callable(context_publisher):
+        raise M28FrameHandoffError("M31 context_publisher must be callable.")
+
     def on_change(scoped_observation, _change) -> None:
+        context_snapshot = None
+        if context_provider is not None:
+            try:
+                context_snapshot = context_provider(scoped_observation)
+                if context_snapshot is not None and context_publisher is not None:
+                    context_publisher(context_snapshot, scoped_observation.observation)
+            except Exception:
+                context_snapshot = None
         submit_scoped_frame_from_m28_callback(
             session, event_loop, scoped_observation,
+            context_snapshot=context_snapshot,
             timeout_seconds=timeout_seconds,
         )
     return on_change
