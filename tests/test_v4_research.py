@@ -8,6 +8,7 @@ from orchestrator.contracts import RiskLevel, SideEffect
 from orchestrator.registry import SkillRegistry
 from orchestrator.skills.base import CancellationToken, ExecutionContext, SkillRuntimeRegistry
 from orchestrator.workspace import Workspace
+from tests.sensitive_helpers import bind_sensitive_values
 
 
 def test_url_validation_accepts_https_and_rejects_credentials_redirect_tokens_and_private_hosts():
@@ -194,12 +195,15 @@ def test_execute_stores_only_sanitized_text_as_task_artifact(monkeypatch, tmp_pa
         plan_id="research-task", node_id="source", workspace=workspace,
         cancellation=CancellationToken(), policy_receipt=object(),
     )
-    output = research._execute(context, {"url": "https://example.com/report"})
+    secret_params = bind_sensitive_values(
+        context, "research_fetch_url", url="https://example.com/report",
+    )
+    output = research._execute(context, secret_params)
     assert output["artifact"].startswith("research/source/")
     saved = workspace.read_bytes(output["artifact"]).decode("utf-8")
     assert "Source URL: https://example.com/report" in saved
     assert "<pre>" in saved and "Evidence" in saved
-    assert research._verify(context, {}, output)
+    assert research._verify(context, secret_params, output)
 
 
 def _write_capture(workspace, node_id, title, url, body):
@@ -233,9 +237,11 @@ def test_local_synthesis_requires_exact_quotes_and_writes_reviewable_report(tmp_
         plan_id="synthesis-task", node_id="synthesis", workspace=workspace,
         cancellation=CancellationToken(), policy_receipt=object(),
     )
-    output = research._execute_synthesis(
-        context, {"source_a": source_a, "source_b": source_b}, local_generator,
+    secret_params = bind_sensitive_values(
+        context, "research_synthesize_sources",
+        source_a=source_a, source_b=source_b,
     )
+    output = research._execute_synthesis(context, secret_params, local_generator)
     assert output["finding_count"] == 2
     assert calls[0][1]["max_tokens"] == 768
     assert calls[0][1]["task_id"] == "synthesis-task"
@@ -243,7 +249,7 @@ def test_local_synthesis_requires_exact_quotes_and_writes_reviewable_report(tmp_
     assert "# Research synthesis draft — human review required" in saved
     assert quote_a in saved and quote_b in saved
     assert _count_findings(saved) == 2
-    assert research._verify_synthesis(context, {}, output)
+    assert research._verify_synthesis(context, secret_params, output)
 
 
 def _count_findings(content):
@@ -272,9 +278,11 @@ def test_synthesis_rejects_nonverbatim_or_wrong_source_quotes(tmp_path):
         ]})
 
     with pytest.raises(research.ResearchSkillError, match="exact substring"):
-        research._execute_synthesis(
-            context, {"source_a": source_a, "source_b": source_b}, hallucinated,
+        secret_params = bind_sensitive_values(
+            context, "research_synthesize_sources",
+            source_a=source_a, source_b=source_b,
         )
+        research._execute_synthesis(context, secret_params, hallucinated)
 
 
 def test_synthesis_rejects_same_artifact_twice_and_missing_local_generator(tmp_path):
@@ -409,13 +417,16 @@ def test_search_execution_saves_untrusted_discovery_artifact_without_query_text(
         cancellation=CancellationToken(), policy_receipt=object(),
     )
     query = "private search string should not be persisted"
-    output = research._execute_search(context, {"query": query})
+    secret_params = bind_sensitive_values(
+        context, "research_search_web", query=query,
+    )
+    output = research._execute_search(context, secret_params)
     saved = workspace.read_bytes(output["artifact"]).decode("utf-8")
     assert output["result_count"] == 1
     assert "DuckDuckGo HTML Search" in saved
     assert "https://example.com/one" in saved
     assert query not in saved
-    assert research._verify_search(context, {}, output)
+    assert research._verify_search(context, secret_params, output)
 
 
 def test_search_skill_contract_is_sensitive_read_only_network_and_untrusted():
