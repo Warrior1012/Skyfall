@@ -446,6 +446,7 @@ def test_sensitive_inputs_are_staged_before_policy_callbacks_and_reused_on_resum
             params=(ParamSpec("token", ValueType.STRING, sensitive=True),),
             outputs=(OutputSpec("accepted", ValueType.BOOLEAN, taint_from_params=()),),
             base_risk=RiskLevel.L2_CONFIRM, side_effect=SideEffect.NONE,
+            risk_policy_id="test-sensitive-staging-v1",
             risk_fn=risk_fn,
         )
     ])
