@@ -8,7 +8,7 @@ M27 is a software/process-boundary milestone. Interactive desktop acceptance for
 
 ### Verified implementation status
 
-The M27 software definition of done is complete. Final Windows/Python 3.11 CI passed on PR #23 head `be24955c41cd2c6ee3f3b5c94c5af5520153d3a0`:
+The M27 software definition of done is complete. Windows/Python 3.11 CI passed on the M27 implementation/test commit `be24955c41cd2c6ee3f3b5c94c5af5520153d3a0` (run #581); the follow-up documentation-only PR revision was also revalidated by run #582:
 
 - Focused M27 + adjacent regressions: **58 passed**.
 - Complete repository suite: **904 passed, 19 skipped, 0 failed**.
