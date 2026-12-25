@@ -104,10 +104,17 @@ The session is single-use, capped at 120 frames and 60 seconds by default. Stop 
 
 ## Tool-call authority boundary
 
-Provider tool calls are untrusted requests. The bridge:
-1. Enforces the fixed tool-name allowlist.
+Provider tool calls are untrusted requests. The current fixed tool schema is:
+- skyfall_inspect_window: {"target":"pinned"} only.
+- skyfall_click_control: {"target_label":"<exact UIA label>"} only.
+- skyfall_type_text: {"target_label":"<exact UIA label>","text":"<bounded text>"} only; the trusted host factory must stage the text through SessionVault and put only the sv1 reference in ActionProposal.params.
+- skyfall_press_key: {"key":"<bounded key name>"} only.
+- skyfall_scroll: {"target_label":"<exact UIA label>","direction":"up|down","amount":1..5} only.
+
+Arguments are flat scalar JSON; nested objects/arrays and extra keys are rejected. The proposal factory cannot change the requested action or target. The bridge:
+1. Enforces the fixed tool-name and exact argument schemas.
 2. Rejects replayed call IDs and calls after the per-session cap.
-3. Screens arguments with M21 credential detection.
+3. Screens arguments and proposal metadata with M21 credential detection.
 4. Requires a fresh DesktopObservation.
 5. Calls trusted host code to build an ActionProposal.
 6. Verifies proposal evidence matches the current observation/window/fingerprint.
