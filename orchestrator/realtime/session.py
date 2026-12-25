@@ -38,6 +38,7 @@ class RealtimeSession:
         self, *, config: RealtimeSessionConfig, provider: RealtimeProvider,
         task_controller, policy_bridge: RealtimePolicyBridge | None = None,
         budget_guard: RealtimeBudgetGuard | None = None,
+        cloud_frame_authorizer: Callable[[ScopedDesktopObservation], bool] | None = None,
         on_event: Callable | None = None,
     ):
         if not isinstance(config, RealtimeSessionConfig):
@@ -57,11 +58,16 @@ class RealtimeSession:
         if config.provider_mode == ProviderMode.CLOUD:
             if budget_guard is None or not callable(getattr(budget_guard, "reserve_session", None)) or not callable(getattr(budget_guard, "record_usage", None)):
                 raise RealtimeSessionError("Cloud mode requires a persistent monthly budget guard.")
+            if not callable(cloud_frame_authorizer):
+                raise RealtimeSessionError("Cloud mode requires a trusted non-sensitive-frame authorizer.")
+        elif cloud_frame_authorizer is not None:
+            raise RealtimeSessionError("Cloud frame authorization is not used in PRIVATE/local mode.")
         self.config = config
         self.provider = provider
         self.task_controller = task_controller
         self.policy_bridge = policy_bridge
         self.budget_guard = budget_guard
+        self.cloud_frame_authorizer = cloud_frame_authorizer
         self.on_event = on_event
         self.frame_queue = BoundedPacketQueue(
             max_items=config.frame_queue_items, max_bytes=config.frame_queue_bytes,
@@ -153,6 +159,13 @@ class RealtimeSession:
         observation = scoped.observation
         if observation.window.window_id != self.config.target_window_id:
             raise RealtimeSessionError("Frame target does not match the pinned PID:HWND.")
+        if self.config.provider_mode == ProviderMode.CLOUD:
+            try:
+                cloud_safe = self.cloud_frame_authorizer(scoped)
+            except Exception:
+                cloud_safe = False
+            if cloud_safe is not True:
+                raise RealtimeSessionError("Cloud frame was not explicitly authorized as non-sensitive by the host.")
         frame = scoped.frame
         if (
             getattr(frame, "ndim", None) != 3
