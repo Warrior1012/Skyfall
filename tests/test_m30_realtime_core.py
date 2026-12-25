@@ -250,6 +250,63 @@ def test_policy_bridge_rejects_unknown_and_replayed_tool_calls():
         bridge.review_tool_call(unknown, observation)
 
 
+def test_policy_bridge_blocks_credential_like_provider_arguments():
+    controller = FakeController()
+    class Manager:
+        policy_gate = object()
+        def register_proposal(self, proposal):
+            raise AssertionError("credential-like request must be blocked first")
+        def request_review(self, proposal_id):
+            raise AssertionError("credential-like request must not reach review")
+
+    bridge = RealtimePolicyBridge(
+        task_controller=controller, approval_manager=Manager(),
+        proposal_factory=lambda *_: pytest.fail("factory must not receive credential material"),
+    )
+    call = RealtimeToolCall(
+        "call-secret", "skyfall_type_text", {"text": "password=topsecretvalue123"},
+    )
+    with pytest.raises(RealtimePolicyBridgeError, match="M21 tripwire"):
+        bridge.review_tool_call(call, _observation())
+
+
+def test_cloud_session_requires_budget_guard_and_trusted_frame_authorizer():
+    class CloudProvider(FakeProvider):
+        is_local = False
+    class Budget:
+        def reserve_session(self, **_kwargs):
+            return True
+        def record_usage(self, **_kwargs):
+            return True
+
+    config = RealtimeSessionConfig(
+        target_window_id="123:456",
+        provider_id="cloud-test",
+        provider_mode=ProviderMode.CLOUD,
+        cloud_opt_in=True,
+    )
+    with pytest.raises(RealtimeSessionError, match="non-sensitive-frame authorizer"):
+        RealtimeSession(
+            config=config, provider=CloudProvider(),
+            task_controller=FakeController(), budget_guard=Budget(),
+        )
+
+    session = RealtimeSession(
+        config=config, provider=CloudProvider(),
+        task_controller=FakeController(), budget_guard=Budget(),
+        cloud_frame_authorizer=lambda _scoped: False,
+    )
+    async def exercise():
+        await session.start(
+            confirmation="YES",
+            cloud_consent="I AUTHORIZE CLOUD STREAMING FOR THIS SESSION",
+        )
+        with pytest.raises(RealtimeSessionError, match="non-sensitive"):
+            await session.submit_scoped_frame(_scoped())
+        await session.stop()
+    asyncio.run(exercise())
+
+
 @pytest.mark.asyncio
 async def test_audio_requires_consent_and_is_sent_then_wiped():
     provider = FakeProvider()
