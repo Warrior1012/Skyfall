@@ -256,7 +256,7 @@ class ProviderEvent:
     """
 
     kind: ProviderEventKind
-    text: str = ""
+    text: str = field(default="", repr=False)
     tool_call: RealtimeToolCall | None = None
     audio_chunk: bytearray | None = field(default=None, repr=False)
     cost_usd: Decimal | None = None
