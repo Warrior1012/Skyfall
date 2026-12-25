@@ -17,8 +17,8 @@ Skyfall is **not yet a universal or production-ready desktop operator**. Applica
 | Repository | [Warrior1012/Skyfall](https://github.com/Warrior1012/Skyfall) |
 | Active hybrid development branch | `v4-hybrid-runtime` |
 | Consolidated integration branch | `integration/v4-release` |
-| Hybrid review | [Draft PR #17](https://github.com/Warrior1012/Skyfall/pull/17) |
-| PR base | `v4-foundation` for the hybrid review; M23–M29 work is consolidated on `integration/v4-release` |
+| Foundation review | [Draft PR #17](https://github.com/Warrior1012/Skyfall/pull/17), targeting `v4-foundation` |
+| Integrated milestones | M21–M29 are merged into `integration/v4-release`; M21 PR [#28](https://github.com/Warrior1012/Skyfall/pull/28), M22 PR [#29](https://github.com/Warrior1012/Skyfall/pull/29) |
 | Default branch | `main` |
 | Platform | Windows 10/11; Windows 11 is the primary target |
 | Python | 3.11 |
@@ -27,9 +27,9 @@ Skyfall is **not yet a universal or production-ready desktop operator**. Applica
 | Local inference | Ollama; no silent cloud fallback |
 | Release status | Development/review branch; not production-ready |
 
-**Branch warning:** the consolidated M23–M29 implementation is on `integration/v4-release`. It is not merged into `v4-hybrid-runtime` or `main`. Do not assume a feature documented for the integration branch exists on those branches.
+**Branch warning:** the consolidated M21–M29 implementation is on `integration/v4-release`. It is not merged into `v4-hybrid-runtime` or `main`. Do not assume a feature documented for the integration branch exists on those branches.
 
-The maintained implementation checklist is in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). The documentation index is [docs/README.md](docs/README.md).
+The maintained implementation checklist is in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). The independent adversarial review charter is [docs/CLAUDE_INDEPENDENT_REVIEW.md](docs/CLAUDE_INDEPENDENT_REVIEW.md). The documentation index is [docs/README.md](docs/README.md).
 
 ## What is in the repository
 
@@ -48,7 +48,7 @@ These features are bounded tools; they do not turn arbitrary natural-language re
 
 ### V3 voice and creator components
 
-The repository contains local voice and creator components, including optional Whisper/VAD/SAPI integration and scoped creator workflows for FFmpeg, HTML/thumbnail generation and Blender. Voice dependencies are separate from the core install. The V4 hybrid runtime does not yet provide a complete continuous voice-controlled desktop session. The V3.1 natural-language understanding/planning layer remains planned, not implemented; deterministic phrase normalization is not a general NLU system.
+The repository contains local voice and creator components, including optional Whisper/VAD/SAPI integration and scoped creator workflows for FFmpeg, HTML/thumbnail generation and Blender. Voice dependencies are separate from the core install. M28 provides an opt-in local voice task session and bounded exact-HWND live observation, but not a persistent multimodal realtime AI session continuously streaming screen frames and microphone audio to a model. The V3.1 natural-language understanding/planning layer remains planned, not implemented; deterministic phrase normalization is not a general NLU system.
 
 ### V4 guided task engine
 
@@ -95,11 +95,11 @@ For authenticated loopback Streamable HTTP, set a random token in `SKYFALL_MCP_H
 
 ### Important current architecture boundary
 
-The V4 DAG executor and hybrid desktop path now use the same session `PolicyGate` instance for hybrid action risk and LIVE dispatch. `SafetyGate` remains the pre-capture privacy/cloud policy layer. DAG and hybrid approval writes use the schema-v3 `v4_approval_receipts` ledger, with metadata-only, target-bound, single-use receipts. Sensitive V4 DAG `ParamRef` inputs and inherited-sensitive outputs now use plan-scoped `SecretParamRef` handles and per-skill capabilities; sensitive output values are excluded from SQLite history. Executable hybrid proposals remain process-local and cannot resume after restart. M21 is still partial pending a full secret-consumer audit and Windows acceptance.
+The V4 DAG executor and hybrid desktop path use the same session `PolicyGate` instance for hybrid action risk and LIVE dispatch. `SafetyGate` remains the pre-capture privacy/cloud policy layer. DAG and hybrid approval writes use the schema-v3 `v4_approval_receipts` ledger, with metadata-only, target-bound, single-use receipts. M21 is integrated on `integration/v4-release`: declared sensitive inputs are staged in SessionVault before policy callbacks/approval hashing; taint is propagated through skills and DAG dataflow; sensitive history/artifact metadata and logs/MCP/IPC responses are guarded by shared screening and redaction. The scanner is heuristic, not universal DLP, and Python/provider/OS copies cannot be promised zeroized. Executable hybrid proposals remain process-local and cannot resume after restart.
 
 ### Scoped capture boundary
 
-The visual analysis pipeline now uses a typed, privacy-gated capture request. It observes the target through UIA, captures only the same already-foreground HWND without activating another window, and verifies the target identity and UIA fingerprint again after capture and analysis. Frames remain in memory, are released after analysis and are not saved as screenshots. OCR/OpenCV output remains read-only evidence, not permission to click.
+The visual analysis pipeline uses a typed, privacy-gated capture request. M22 strengthens it with process-incarnation identity, fail-closed sensitivity checks before pixel acquisition, protected/password metadata redaction, foreground-drift rejection and verified DPI transforms. Whole-window browser screenshots are deliberately denied because the capture would include address-bar/tab chrome; browser UIA metadata-only inspection remains available until a trusted viewport-only capture boundary exists. Frames remain in memory and OCR/OpenCV output remains read-only evidence, not permission to click.
 
 ## Safety and privacy
 
@@ -229,7 +229,7 @@ python -m orchestrator.central_host_process --shutdown
 
 A Gateway never starts a fallback in-process V4Session. If the Host is unavailable, IPC requests fail closed; a later request reconnects to the named pipe after the Host restarts. The deprecated `python -m orchestrator.mcp_stdio` command is only a compatibility alias to the official stdio Gateway and also requires the Central Host to be running.
 
-Windows CI on the final M27 PR head passed: 58 focused M27 tests and 904 repository tests, with 19 platform/interactive-desktop skips and zero failures. See [docs/M27_CENTRAL_HOST_MCP.md](docs/M27_CENTRAL_HOST_MCP.md) for the protocol, DACL, token, mutex, recovery, transport and security details.
+M27 hosted Windows CI evidence and the consolidated integration test history are recorded in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). Hosted CI does not replace the target-laptop physical acceptance procedure. See [docs/M27_CENTRAL_HOST_MCP.md](docs/M27_CENTRAL_HOST_MCP.md) for protocol, DACL, token, mutex, recovery, transport and security details.
 ## Development
 
 Run the automated suite from the repository root:
@@ -249,19 +249,15 @@ Interactive desktop tests may be opt-in or skipped on hosted CI. A successful CI
 
 ## Known limitations
 
-The following are still development gaps:
-
-1. The hybrid desktop task loop, approval manager and LIVE dispatcher now use the V4 `PolicyGate`; completing the shared sensitive-data path through V4 DAG `ParamRef` outputs remains M21 work.
-2. SessionVault's vault-owned buffers are mutable and best-effort wiped; immutable strings/bytes produced for local sinks cannot be reliably zeroized.
-3. The current GPU manager is a single-slot reservation/lease abstraction, not the complete Rev 2.0 model lifecycle manager with observation epochs and guaranteed unload/readiness handling.
-4. OCR and OpenCV candidates are hints only. Weak-UIA canvas controls cannot yet be safely clicked through a complete semantic visual-action backend.
-5. Hybrid task execution is not yet a complete multi-window, cross-application DAG runtime.
-6. The official six-tool MCP Gateway and persistent Central Host are implemented on `integration/v4-release`. Do not assume they exist on `main` or `v4-hybrid-runtime` until those branches are separately updated.
-7. V3 voice components are not yet integrated into a continuous hybrid live-interaction loop.
-8. The repository now includes a per-user PowerShell installer/updater and Windows ZIP packaging path. The installer is unsigned, the dependency lock is not hash-locked, third-party UNKNOWN licence metadata still needs manual review, and there is no production release channel yet.
-9. Hardware-specific Windows acceptance and release sign-off remain separate gates.
-
-See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for the milestone-by-milestone backlog. Do not describe Skyfall as production-ready until the implementation gaps are closed and the separate acceptance process is completed.
+1. M21 secret scanning and redaction are heuristic controls, not universal DLP. Arbitrary user-authored binary/compressed workspace artefacts are not comprehensively scanned; Python strings, interpreter/provider buffers and OS copies cannot be reliably zeroized.
+2. M22 deliberately blocks whole-window browser screenshot/OCR until a trusted viewport-only source-crop boundary exists. Physical multi-monitor, mixed-DPI and target-desktop capture acceptance remains outstanding; DXcam/driver/OS copies cannot be guaranteed zeroized.
+3. M23 includes a GPU lease/model lifecycle state machine and readiness/epoch handling, but configured VRAM reservations do not prove actual peak VRAM or latency on the target RTX 3050 laptop.
+4. OCR/OpenCV and weak visual hints remain non-actionable. UIA-backed candidates are required for current safe interaction; this is not a general canvas-control clicker.
+5. M26 adds cross-application DAG execution with explicit TaskScope/process identity. That does not imply every hybrid foreground UIA action can safely target arbitrary windows or apps.
+6. M27's persistent Central Host and official six-tool MCP Gateway are integrated on `integration/v4-release` only. They are not merged into `main` or `v4-hybrid-runtime`.
+7. M28 supports local voice task interaction and bounded exact-HWND frame sampling, but not a persistent multimodal Realtime AI session that continuously streams screen and microphone audio to a model.
+8. The per-user PowerShell installer and Windows ZIP packaging are implemented, but the installer is unsigned, the dependency lock is not hash-locked, third-party UNKNOWN licence metadata still needs manual review, and no production release channel exists.
+9. Hardware-specific Windows acceptance, security review and release sign-off remain separate gates.
 
 ## Documentation
 
@@ -269,7 +265,10 @@ Start with [docs/README.md](docs/README.md) for the full documentation map.
 
 | Document | Purpose |
 |---|---|
-| [Project status](docs/PROJECT_STATUS.md) | Current M21–M29 implementation checklist |
+| [Project status](docs/PROJECT_STATUS.md) | Current M21–M29 integrated implementation and acceptance tracker |
+| [M21 secret-flow audit](docs/M21_SECRET_FLOW_AUDIT.md) | Sensitive-data source-to-sink audit and SessionVault/taint protections |
+| [M22 capture privacy audit](docs/M22_CAPTURE_PRIVACY_AUDIT.md) | Browser privacy, typed capture, process identity and DPI controls |
+| [Claude independent review](docs/CLAUDE_INDEPENDENT_REVIEW.md) | Adversarial code review charter and copy-ready review instructions |
 | [M25 postconditions](docs/M25_POSTCONDITIONS.md) | Typed LIVE action verification, UIA state evidence, fail-closed outcomes and recovery |
 | [V4 foundation plan](docs/V4_FOUNDATION_PLAN.md) | V4 M0–M20 foundation scope and history |
 | [V4 policy model](docs/V4_POLICY_MODEL.md) | DAG PolicyGate, risk and provenance |
