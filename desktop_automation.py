@@ -412,11 +412,15 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
         raise DesktopAutomationError("Hybrid UIA observation is limited to 1–80 controls.")
     window, context = _context(safety_gate, target=target)
     records = []
+    tree_complete = True
     try:
-        for control in _iter_controls(
-            window, max_nodes=max_elements, timeout_seconds=1.5,
-            stop_check=stop_check, raise_on_limit=False,
-        ):
+        for control_index, control in enumerate(_iter_controls(
+            window, max_nodes=max_elements + 1, timeout_seconds=1.5,
+            stop_check=stop_check, raise_on_limit=True,
+        )):
+            if control_index >= max_elements:
+                tree_complete = False
+                break
             _stop(stop_check)
             try:
                 record = _element_record(control)
@@ -459,6 +463,7 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
         },
         "elements": records,
         "element_count": len(records),
+        "tree_complete": tree_complete,
         "uia_fingerprint": _fingerprint(records),
         "source": "uia",
     }
