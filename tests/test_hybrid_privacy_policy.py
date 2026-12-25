@@ -4,7 +4,7 @@ from orchestrator.action_contract import ExecutionMode
 from orchestrator.approval_review import ApprovalReviewManager, build_evidence_proposal
 from orchestrator.runtime_control import HybridActionDispatcher, TaskController, UserInputMonitor
 from safety import SafetyGate
-from tests.hybrid_helpers import observation
+from tests.hybrid_helpers import observation, make_policy_gate
 
 
 def test_live_dispatch_enforces_v4_block_all_process_privacy_rule(monkeypatch):
@@ -21,9 +21,12 @@ def test_live_dispatch_enforces_v4_block_all_process_privacy_rule(monkeypatch):
     obs = observation()
     proposal = build_evidence_proposal(
         obs, action_type="click_control", target_label="Save",
-        intended_result="Click Save", postcondition="Saved", safety_gate=gate,
+        intended_result="Click Save", postcondition="Saved",
+        params={"control_type":"Button","automation_id":"saveButton"},
+        safety_gate=gate,
     )
-    approvals = ApprovalReviewManager(safety_gate=gate)
+    policy = make_policy_gate(gate)
+    approvals = ApprovalReviewManager(safety_gate=gate, policy_gate=policy)
     approvals.register_proposal(proposal)
     approvals.request_review(proposal.proposal_id)
     decision = approvals.record_decision(
@@ -36,7 +39,7 @@ def test_live_dispatch_enforces_v4_block_all_process_privacy_rule(monkeypatch):
         backend=lambda *args: backend_calls.append(True),
         verifier=lambda _proposal, _output: (True, "postcondition_ok"),
         approval_manager=approvals, input_monitor=UserInputMonitor(controller),
-        safety_gate=gate, release_key=lambda _key: None,
+        safety_gate=gate, policy_gate=policy, release_key=lambda _key: None,
         release_mouse=lambda _button, _point: None,
     )
     result = dispatcher.dispatch(proposal, approval=decision, current_observation=obs)
