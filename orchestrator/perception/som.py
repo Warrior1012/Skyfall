@@ -34,7 +34,7 @@ _UIA_TYPES = _CLICKABLE | _TEXT_ENTRY
 _MAX_CANDIDATES = 200
 _MAX_INPUT_RECORDS = 2000
 _MAX_FRAME_PIXELS = 16 * 1024 * 1024
-_SCOPE_RE = re.compile(r"([1-9][0-9]{0,9}):([1-9][0-9]{0,19})\\Z")
+_SCOPE_RE = re.compile(r"([1-9][0-9]{0,9}):([1-9][0-9]{0,19})\Z")
 
 
 @dataclass(frozen=True)
@@ -213,10 +213,7 @@ class SomSnapshot:
         self.validate(now=now)
         if observation_id != self.observation_id or fingerprint != self.fingerprint:
             raise GroundingError("Visual candidate selection belongs to a different observation.")
-        candidate = self.get_candidate(candidate_id, now=now)
-        if not isinstance(candidate, GroundedUIAControl) or not candidate.actionable:
-            raise GroundingError("Only an unambiguous actionable UIA control can be selected for an action.")
-        return candidate
+        return self.get_candidate(candidate_id, now=now)
 
     def as_dict(self, *, include_labels: bool = False) -> dict:
         """Return redacted-by-default observation metadata."""
@@ -535,9 +532,23 @@ def build_som_snapshot(
             raise GroundingError(f"{name} must be a bounded list or tuple.")
 
     normalized_uia: list[dict] = []
+    protected_regions: list[tuple[int, int, int, int]] = []
     for item in uia_elements:
         if not isinstance(item, dict):
             continue
+        # Unknown sensitivity is not sufficient evidence for exposing text.
+        # Mask the visible region from OCR/geometry whenever sensitivity is
+        # explicitly positive, password-marked, or unavailable.
+        if item.get("visible") is True and (
+            item.get("sensitive") is not False
+            or item.get("is_password") is True
+            or item.get("password") is True
+        ):
+            protected_rect = _bounds(item.get("bounds"), "protected_uia_bounds")
+            if protected_rect is not None:
+                protected_mapped = _map_candidate_rect(protected_rect, transform)
+                if protected_mapped is not None:
+                    protected_regions.append(protected_mapped[1])
         if (
             item.get("visible") is not True
             or item.get("enabled") is not True
@@ -665,6 +676,12 @@ def build_som_snapshot(
     accepted_ocr: list[dict] = []
     for item in normalized_ocr:
         if any(
+            _iou(item["rect"], protected) >= 0.40
+            or _overlap_of_smaller(item["rect"], protected) >= 0.70
+            for protected in protected_regions
+        ):
+            continue
+        if any(
             _iou(item["rect"], existing["rect"]) >= 0.65
             or _overlap_of_smaller(item["rect"], existing["rect"]) >= 0.90
             or (
@@ -738,6 +755,11 @@ def build_som_snapshot(
     ))
     accepted_geometry: list[dict] = []
     for item in normalized_geometry:
+        overlaps_protected = any(
+            _iou(item["rect"], protected) >= 0.40
+            or _overlap_of_smaller(item["rect"], protected) >= 0.70
+            for protected in protected_regions
+        )
         overlaps_trusted = any(
             _iou(item["rect"], existing["rect"]) >= 0.65
             or _overlap_of_smaller(item["rect"], existing["rect"]) >= 0.90
@@ -753,7 +775,7 @@ def build_som_snapshot(
             or _overlap_of_smaller(item["rect"], existing["rect"]) >= 0.90
             for existing in accepted_geometry
         )
-        if overlaps_trusted or overlaps_ocr or overlaps_geometry:
+        if overlaps_protected or overlaps_trusted or overlaps_ocr or overlaps_geometry:
             continue
         accepted_geometry.append(item)
     for item in accepted_geometry:
