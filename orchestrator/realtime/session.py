@@ -79,6 +79,7 @@ class RealtimeSession:
         self._state = RealtimeSessionState.CREATED
         self._lock = asyncio.Lock()
         self._closed_event = asyncio.Event()
+        self._cleanup_task = None
         self._worker_task = None
         self._deadline_task = None
         self._latest_observation: DesktopObservation | None = None
@@ -250,20 +251,12 @@ class RealtimeSession:
         return True
 
     async def stop(self, *, reason: str = "user_stop", preserve_failure: bool = False) -> None:
-        """Stop transport, wipe queued media and cancel the linked active task."""
+        """Request one shielded cleanup operation shared by all Stop callers."""
         current = asyncio.current_task()
-        wait_for_existing_stop = False
-        owns_cleanup = False
         async with self._lock:
             if self._closed_event.is_set():
                 return
-            if self._state == RealtimeSessionState.STOPPING:
-                # A worker/deadline that belongs to the cleanup must not wait on
-                # the external caller which may itself be awaiting that worker.
-                if current in {self._worker_task, self._deadline_task}:
-                    return
-                wait_for_existing_stop = True
-            else:
+            if self._cleanup_task is None:
                 was_failed = (
                     self._failed
                     or self._state == RealtimeSessionState.FAILED
@@ -271,29 +264,41 @@ class RealtimeSession:
                 )
                 self._state = RealtimeSessionState.STOPPING
                 self._closing = True
-                owns_cleanup = True
-        if wait_for_existing_stop:
-            await self._closed_event.wait()
-            return
-        if not owns_cleanup:
-            return
+                self._cleanup_task = asyncio.create_task(
+                    self._cleanup(reason=reason, was_failed=was_failed, initiator=current),
+                    name="skyfall-m30-cleanup",
+                )
+            cleanup_task = self._cleanup_task
+        # Cancelling the UI/startup caller must not cancel the actual cleanup.
+        await asyncio.shield(cleanup_task)
 
+    async def _cleanup(self, *, reason: str, was_failed: bool, initiator) -> None:
+        """Close queues/provider once; do not await the task that initiated Stop."""
         for task in (self._deadline_task, self._worker_task):
-            if task is not None and task is not current and not task.done():
+            if task is not None and task is not initiator and not task.done():
                 task.cancel()
         try:
-            await self.frame_queue.close()
-            await self.audio_queue.close()
-            if self._worker_task is not None and self._worker_task is not current:
-                await asyncio.gather(self._worker_task, return_exceptions=True)
-            if self._deadline_task is not None and self._deadline_task is not current:
-                await asyncio.gather(self._deadline_task, return_exceptions=True)
+            try:
+                await self.frame_queue.close()
+            except Exception:
+                was_failed = True
+            try:
+                await self.audio_queue.close()
+            except Exception:
+                was_failed = True
+
+            for task in (self._worker_task, self._deadline_task):
+                if task is not None and task is not initiator:
+                    try:
+                        await asyncio.gather(task, return_exceptions=True)
+                    except Exception:
+                        was_failed = True
             try:
                 await asyncio.wait_for(self.provider.close(), timeout=5.0)
             except Exception:
-                if not was_failed:
-                    was_failed = True
-                    self._failure_code = "provider_close_failed"
+                was_failed = True
+                self._failure_code = "provider_close_failed"
+
             self._latest_observation = None
             self._provider_text_tail = ""
             state_value = getattr(getattr(self.task_controller, "state", None), "value", None)
