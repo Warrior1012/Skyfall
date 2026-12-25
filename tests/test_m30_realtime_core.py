@@ -511,3 +511,93 @@ async def test_failed_consent_state_remains_failed_after_cleanup():
     await session.stop(reason="cleanup_failed_start")
     assert session.state == RealtimeSessionState.FAILED
     assert provider.closed is True
+
+
+@pytest.mark.asyncio
+async def test_cloud_budget_is_reserved_used_and_settled_by_session_id():
+    class CloudProvider(FakeProvider):
+        is_local = False
+        def __init__(self):
+            super().__init__(events=[
+                ProviderEvent(ProviderEventKind.USAGE, cost_usd=Decimal("0.002")),
+            ])
+
+    class Budget:
+        def __init__(self):
+            self.reserved = []
+            self.usage = []
+            self.closed = []
+        def reserve_session(self, **kwargs):
+            self.reserved.append(kwargs)
+            return True
+        def record_usage(self, **kwargs):
+            self.usage.append(kwargs)
+            return True
+        def close_session(self, **kwargs):
+            self.closed.append(kwargs)
+
+    provider = CloudProvider()
+    budget = Budget()
+    config = RealtimeSessionConfig(
+        target_window_id="123:456",
+        provider_id="cloud-test",
+        provider_mode=ProviderMode.CLOUD,
+        cloud_opt_in=True,
+    )
+    session = RealtimeSession(
+        config=config,
+        provider=provider,
+        task_controller=FakeController(),
+        budget_guard=budget,
+        cloud_frame_authorizer=lambda _scoped: True,
+    )
+    await session.start(
+        confirmation="YES",
+        cloud_consent="I AUTHORIZE CLOUD STREAMING FOR THIS SESSION",
+    )
+    for _ in range(50):
+        if budget.usage:
+            break
+        await asyncio.sleep(0.01)
+    await session.stop()
+    assert budget.reserved == [{
+        "session_id": session.session_id,
+        "provider_id": "cloud-test",
+        "monthly_cap_usd": Decimal("1.00"),
+        "session_cap_usd": Decimal("0.10"),
+    }]
+    assert budget.usage == [{
+        "session_id": session.session_id,
+        "provider_id": "cloud-test",
+        "cost_usd": Decimal("0.002"),
+    }]
+    assert budget.closed == [{
+        "session_id": session.session_id,
+        "provider_id": "cloud-test",
+    }]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_startup_still_closes_provider_and_session():
+    class BlockingProvider(FakeProvider):
+        def __init__(self):
+            super().__init__()
+            self.connect_entered = asyncio.Event()
+        async def connect(self, config):
+            self.connect_entered.set()
+            await asyncio.Event().wait()
+
+    provider = BlockingProvider()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider,
+        task_controller=FakeController(),
+    )
+    starting = asyncio.create_task(session.start(confirmation="YES"))
+    await asyncio.wait_for(provider.connect_entered.wait(), timeout=1)
+    starting.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await starting
+    await session._closed_event.wait()
+    assert provider.closed is True
+    assert session.state == RealtimeSessionState.FAILED
