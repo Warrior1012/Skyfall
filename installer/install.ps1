@@ -89,7 +89,7 @@ $Runtime = Get-ChildItem (Join-Path $InstallRoot "runtimes") -Directory | Sort-O
 if (-not $Runtime) { throw "Skyfall Python runtime is missing. Rerun the installer." }
 $Python = Join-Path $Runtime.FullName "Scripts\python.exe"
 Set-Location -LiteralPath $AppRoot
-& $Python -m orchestrator.mcp_stdio @args
+& $Python -m orchestrator.mcp_gateway --transport stdio @args
 exit $LASTEXITCODE
 '@
         Set-Content -LiteralPath (Join-Path $InstallRoot "Skyfall.ps1") -Value $Launcher -Encoding UTF8
