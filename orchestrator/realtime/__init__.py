@@ -16,6 +16,7 @@ from .m28_bridge import (
 from .context import (
     RealtimeContextError, RealtimeControlContext, RealtimeVisualHintContext,
     RealtimeContextSnapshot, RealtimeContextBuilder, RealtimeContextCache,
+    build_scoped_som_snapshot,
 )
 from .operator import (
     RealtimeOperatorError, TypedApprovalResponse, RealtimeToolExecutionResult,
@@ -34,6 +35,7 @@ __all__ = [
     "RealtimeContextError", "RealtimeControlContext",
     "RealtimeVisualHintContext", "RealtimeContextSnapshot",
     "RealtimeContextBuilder", "RealtimeContextCache",
+    "build_scoped_som_snapshot",
     "RealtimeOperatorError", "TypedApprovalResponse",
     "RealtimeToolExecutionResult", "CoordinatedRealtimePolicyBridge",
     "build_realtime_proposal_factory", "RealtimeActionCoordinator",
