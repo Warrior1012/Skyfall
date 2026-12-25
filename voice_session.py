@@ -25,7 +25,7 @@ class StopWatcher:
 
     def __init__(self, stop_controller, speaker=None, *, listen=listen_detailed,
                  min_confidence: float = 0.30, model_name: str | None = None,
-                 force_cpu: bool = True, fail_closed: bool = True):
+                 force_cpu: bool = True, fail_closed: bool = False):
         self.stop_controller = stop_controller
         self.speaker = speaker
         self.listen = listen
