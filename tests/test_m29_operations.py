@@ -196,6 +196,7 @@ def test_installer_preserves_user_data_unless_explicit_remove_and_confirmation()
     assert "DELETE SKYFALL DATA" in uninstaller
     assert "requirements-lock-win-py311.txt" in release
     assert "release_tools\\generate_dependency_inventory.py" in release
+    assert "$global:LASTEXITCODE = 0" in release
 
 
 def test_mcp_stdio_closes_host_and_session_on_shutdown():
