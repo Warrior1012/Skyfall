@@ -253,27 +253,31 @@ class RealtimeSession:
         """Stop transport, wipe queued media and cancel the linked active task."""
         current = asyncio.current_task()
         wait_for_existing_stop = False
+        owns_cleanup = False
         async with self._lock:
             if self._closed_event.is_set():
                 return
             if self._state == RealtimeSessionState.STOPPING:
-                # A worker/deadline that is already part of cleanup must not
-                # wait on the external stop caller that is awaiting that worker.
-                wait_for_existing_stop = current not in {
-                    self._worker_task, self._deadline_task,
-                }
+                # A worker/deadline that belongs to the cleanup must not wait on
+                # the external caller which may itself be awaiting that worker.
+                if current in {self._worker_task, self._deadline_task}:
+                    return
+                wait_for_existing_stop = True
             else:
-                was_failed = self._failed or self._state == RealtimeSessionState.FAILED or preserve_failure
+                was_failed = (
+                    self._failed
+                    or self._state == RealtimeSessionState.FAILED
+                    or preserve_failure
+                )
                 self._state = RealtimeSessionState.STOPPING
                 self._closing = True
+                owns_cleanup = True
         if wait_for_existing_stop:
             await self._closed_event.wait()
             return
-        if self._state == RealtimeSessionState.STOPPING and current not in {
-            self._worker_task, self._deadline_task,
-        } and self._closed_event.is_set():
+        if not owns_cleanup:
             return
-        was_failed = self._failed or self._state == RealtimeSessionState.STOPPING and preserve_failure
+
         for task in (self._deadline_task, self._worker_task):
             if task is not None and task is not current and not task.done():
                 task.cancel()
