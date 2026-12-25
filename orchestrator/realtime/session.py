@@ -1,0 +1,371 @@
+"""Single-use M30 session lifecycle for bounded multimodal providers."""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import time
+from typing import Callable
+
+from ..action_contract import DesktopObservation, TaskState
+from ..perception.capture import ScopedDesktopObservation
+from .contracts import (
+    ProviderEvent, ProviderEventKind, ProviderMode, RealtimeAudioPacket,
+    RealtimeBudgetGuard, RealtimeFramePacket, RealtimeProvider,
+    RealtimeSessionConfig, RealtimeSessionState,
+)
+from .policy_bridge import RealtimePolicyBridge, RealtimePolicyBridgeError
+from .queues import BoundedPacketQueue, RealtimeQueueError
+
+
+class RealtimeSessionError(RuntimeError):
+    """Realtime session startup, transport, privacy, or lifecycle failure."""
+
+
+_AUDIO_CONSENT_PHRASE = "I AUTHORIZE MICROPHONE STREAMING FOR THIS SESSION"
+_CLOUD_CONSENT_PHRASE = "I AUTHORIZE CLOUD STREAMING FOR THIS SESSION"
+
+
+class RealtimeSession:
+    """Owns bounded queues and lifecycle; it never captures devices or dispatches UI.
+
+    The caller must obtain typed user consent before calling start(). The device
+    adapter must not open a microphone until start() succeeds and audio_enabled
+    is true. Screen frames are accepted only as M22 ScopedDesktopObservation
+    instances for the exact configured PID:HWND target.
+    """
+
+    def __init__(
+        self, *, config: RealtimeSessionConfig, provider: RealtimeProvider,
+        task_controller, policy_bridge: RealtimePolicyBridge | None = None,
+        budget_guard: RealtimeBudgetGuard | None = None,
+        on_event: Callable | None = None,
+    ):
+        if not isinstance(config, RealtimeSessionConfig):
+            raise RealtimeSessionError("A typed realtime session config is required.")
+        if not callable(getattr(provider, "connect", None)) or not callable(getattr(provider, "send_frame", None)) or not callable(getattr(provider, "send_audio", None)) or not callable(getattr(provider, "receive_events", None)) or not callable(getattr(provider, "close", None)):
+            raise RealtimeSessionError("Provider does not implement the async realtime transport contract.")
+        if type(getattr(provider, "is_local", None)) is not bool:
+            raise RealtimeSessionError("Provider must declare whether it is local.")
+        if config.provider_mode == ProviderMode.LOCAL and provider.is_local is not True:
+            raise RealtimeSessionError("PRIVATE/local mode refuses a remote provider.")
+        if config.provider_mode == ProviderMode.CLOUD and provider.is_local is not False:
+            raise RealtimeSessionError("Cloud mode requires an explicitly remote provider.")
+        if not callable(getattr(task_controller, "check", None)) or not callable(getattr(task_controller, "cancel", None)):
+            raise RealtimeSessionError("The existing V4 TaskController is required.")
+        if policy_bridge is not None and not isinstance(policy_bridge, RealtimePolicyBridge):
+            raise RealtimeSessionError("policy_bridge must be the V4 realtime policy bridge.")
+        if config.provider_mode == ProviderMode.CLOUD:
+            if budget_guard is None or not callable(getattr(budget_guard, "reserve_session", None)) or not callable(getattr(budget_guard, "record_usage", None)):
+                raise RealtimeSessionError("Cloud mode requires a persistent monthly budget guard.")
+        self.config = config
+        self.provider = provider
+        self.task_controller = task_controller
+        self.policy_bridge = policy_bridge
+        self.budget_guard = budget_guard
+        self.on_event = on_event
+        self.frame_queue = BoundedPacketQueue(
+            max_items=config.frame_queue_items, max_bytes=config.frame_queue_bytes,
+        )
+        self.audio_queue = BoundedPacketQueue(
+            max_items=config.audio_queue_items, max_bytes=config.audio_queue_bytes,
+        )
+        self._state = RealtimeSessionState.CREATED
+        self._lock = asyncio.Lock()
+        self._worker_task = None
+        self._deadline_task = None
+        self._latest_observation: DesktopObservation | None = None
+        self._accepted_frames = 0
+        self._audio_consent_granted = False
+        self._closing = False
+        self._failed = False
+        self._failure_code = ""
+
+    @property
+    def state(self) -> RealtimeSessionState:
+        return self._state
+
+    @property
+    def accepted_frames(self) -> int:
+        return self._accepted_frames
+
+    async def start(
+        self, *, confirmation: str,
+        audio_consent: str | None = None,
+        cloud_consent: str | None = None,
+    ) -> None:
+        """Start only after the host UI has collected typed consent."""
+        async with self._lock:
+            if self._state != RealtimeSessionState.CREATED:
+                raise RealtimeSessionError("Realtime sessions are single-use and cannot be restarted.")
+            self._state = RealtimeSessionState.STARTING
+        if confirmation != "YES":
+            self._state = RealtimeSessionState.FAILED
+            raise RealtimeSessionError("Typed YES is required to start a realtime session.")
+        if self.config.audio_enabled and audio_consent != _AUDIO_CONSENT_PHRASE:
+            self._state = RealtimeSessionState.FAILED
+            raise RealtimeSessionError("Explicit microphone-streaming consent is required.")
+        if not self.config.audio_enabled and audio_consent is not None:
+            self._state = RealtimeSessionState.FAILED
+            raise RealtimeSessionError("Audio consent was supplied for a session with audio disabled.")
+        if self.config.provider_mode == ProviderMode.CLOUD:
+            if cloud_consent != _CLOUD_CONSENT_PHRASE:
+                self._state = RealtimeSessionState.FAILED
+                raise RealtimeSessionError("Explicit cloud-streaming consent is required.")
+            try:
+                reserved = self.budget_guard.reserve_session(
+                    provider_id=self.config.provider_id,
+                    monthly_cap_usd=self.config.monthly_budget_usd,
+                    session_cap_usd=self.config.max_session_cost_usd,
+                )
+            except Exception:
+                reserved = False
+            if reserved is not True:
+                self._state = RealtimeSessionState.FAILED
+                raise RealtimeSessionError("Monthly cloud budget reservation failed; cloud session remains blocked.")
+        elif cloud_consent is not None:
+            self._state = RealtimeSessionState.FAILED
+            raise RealtimeSessionError("Cloud consent is not accepted in PRIVATE/local mode.")
+
+        try:
+            await asyncio.wait_for(self.provider.connect(self.config), timeout=10.0)
+            self._state = RealtimeSessionState.RUNNING
+            self._worker_task = asyncio.create_task(
+                self._run_workers(), name="skyfall-m30-provider-workers",
+            )
+            self._deadline_task = asyncio.create_task(
+                self._duration_guard(), name="skyfall-m30-duration-guard",
+            )
+        except Exception:
+            self._failed = True
+            self._failure_code = "provider_connect_failed"
+            await self.stop(reason=self._failure_code, preserve_failure=True)
+            raise RealtimeSessionError("Realtime provider connection failed; session stopped.") from None
+
+    async def submit_scoped_frame(self, scoped: ScopedDesktopObservation) -> bool:
+        """Copy one approved scoped frame into a bounded wipeable transport packet."""
+        if self._state != RealtimeSessionState.RUNNING or self._closing:
+            raise RealtimeSessionError("Realtime session is not running.")
+        if not isinstance(scoped, ScopedDesktopObservation):
+            raise RealtimeSessionError("Only M22 ScopedDesktopObservation frames are accepted.")
+        if not scoped.is_fresh() or scoped.frame is None:
+            raise RealtimeSessionError("A fresh scoped frame is required.")
+        observation = scoped.observation
+        if observation.window.window_id != self.config.target_window_id:
+            raise RealtimeSessionError("Frame target does not match the pinned PID:HWND.")
+        frame = scoped.frame
+        if (
+            getattr(frame, "ndim", None) != 3
+            or getattr(frame, "shape", None) is None
+            or len(frame.shape) != 3 or frame.shape[2] != 3
+            or getattr(getattr(frame, "dtype", None), "name", None) != "uint8"
+        ):
+            raise RealtimeSessionError("Scoped frame must be a uint8 BGR image.")
+        height, width = int(frame.shape[0]), int(frame.shape[1])
+        size = int(getattr(frame, "nbytes", 0))
+        if size <= 0 or size > self.config.max_frame_packet_bytes:
+            raise RealtimeSessionError("Scoped frame exceeds the configured frame byte limit.")
+        captured = float(scoped.captured_monotonic)
+        expires = min(
+            captured + 5.0,
+            observation.observed_monotonic + observation.ttl_seconds,
+        )
+        if expires <= time.monotonic():
+            raise RealtimeSessionError("Scoped frame expired before it could be queued.")
+        try:
+            payload = bytearray(frame.tobytes(order="C"))
+            packet = RealtimeFramePacket(
+                payload=payload, width=width, height=height,
+                observation_id=observation.observation_id,
+                window_id=observation.window.window_id,
+                fingerprint=observation.fingerprint,
+                captured_monotonic=captured,
+                expires_monotonic=expires,
+            )
+            await self.frame_queue.put(packet, drop_oldest=True)
+        except (RealtimeQueueError, ValueError, TypeError):
+            raise RealtimeSessionError("Scoped frame could not enter the bounded frame queue.") from None
+        self._latest_observation = observation
+        self._accepted_frames += 1
+        if self._accepted_frames > self.config.max_frames:
+            raise RealtimeSessionError("Session frame limit exceeded.")
+        return True
+
+    async def submit_audio(
+        self, audio: bytes | bytearray | memoryview, *,
+        sample_rate: int, channels: int = 1,
+    ) -> bool:
+        """Accept PCM16 only after the session was configured and consented for audio."""
+        if self._state != RealtimeSessionState.RUNNING or self._closing:
+            raise RealtimeSessionError("Realtime session is not running.")
+        if not self.config.audio_enabled or not self._audio_consent_granted:
+            raise RealtimeSessionError("Microphone streaming is disabled or not consented.")
+        try:
+            view = memoryview(audio)
+            if view.nbytes <= 0 or view.nbytes > self.config.max_audio_packet_bytes:
+                raise RealtimeSessionError("Audio packet size is outside the configured limit.")
+            now = time.monotonic()
+            packet = RealtimeAudioPacket(
+                payload=bytearray(view.tobytes()), sample_rate=sample_rate,
+                channels=channels, captured_monotonic=now,
+                expires_monotonic=now + 5.0,
+            )
+            await self.audio_queue.put(packet, drop_oldest=False)
+        except RealtimeSessionError:
+            raise
+        except (TypeError, ValueError, RealtimeQueueError):
+            raise RealtimeSessionError("Audio packet is invalid or the bounded queue is unavailable.") from None
+        return True
+
+    async def stop(self, *, reason: str = "user_stop", preserve_failure: bool = False) -> None:
+        """Stop transport, wipe queued media and cancel the linked active task."""
+        async with self._lock:
+            if self._state == RealtimeSessionState.STOPPED:
+                return
+            if self._state == RealtimeSessionState.STOPPING:
+                return
+            was_failed = self._failed or self._state == RealtimeSessionState.FAILED or preserve_failure
+            self._state = RealtimeSessionState.STOPPING
+            self._closing = True
+        current = asyncio.current_task()
+        for task in (self._deadline_task, self._worker_task):
+            if task is not None and task is not current and not task.done():
+                task.cancel()
+        await self.frame_queue.close()
+        await self.audio_queue.close()
+        if self._worker_task is not None and self._worker_task is not current:
+            await asyncio.gather(self._worker_task, return_exceptions=True)
+        if self._deadline_task is not None and self._deadline_task is not current:
+            await asyncio.gather(self._deadline_task, return_exceptions=True)
+        try:
+            await asyncio.wait_for(self.provider.close(), timeout=5.0)
+        except Exception:
+            if not was_failed:
+                was_failed = True
+                self._failure_code = "provider_close_failed"
+        state_value = getattr(getattr(self.task_controller, "state", None), "value", None)
+        terminal = {
+            TaskState.CANCELLED.value, TaskState.COMPLETED.value,
+            TaskState.OUTCOME_UNKNOWN.value, TaskState.FAILED.value,
+        }
+        if state_value not in terminal:
+            try:
+                self.task_controller.cancel(reason[:200])
+            except Exception:
+                was_failed = True
+        self._state = RealtimeSessionState.FAILED if was_failed else RealtimeSessionState.STOPPED
+        self._failed = was_failed
+
+    async def _duration_guard(self) -> None:
+        await asyncio.sleep(self.config.max_duration_seconds)
+        await self.stop(reason="session_duration_limit")
+
+    async def _notify(self, event) -> None:
+        if self.on_event is None:
+            return
+        result = self.on_event(event)
+        if inspect.isawaitable(result):
+            await result
+
+    async def _send_frames(self) -> None:
+        while True:
+            packet = await self.frame_queue.get()
+            if packet is None:
+                return
+            try:
+                if packet.is_expired():
+                    continue
+                await self.provider.send_frame(packet)
+            finally:
+                packet.wipe()
+
+    async def _send_audio(self) -> None:
+        while True:
+            packet = await self.audio_queue.get()
+            if packet is None:
+                return
+            try:
+                if packet.is_expired():
+                    continue
+                await self.provider.send_audio(packet)
+            finally:
+                packet.wipe()
+
+    async def _receive_events(self) -> None:
+        stream = self.provider.receive_events()
+        if inspect.isawaitable(stream):
+            stream = await stream
+        if not hasattr(stream, "__aiter__"):
+            raise RealtimeSessionError("Provider did not return an async event stream.")
+        async for event in stream:
+            if self._closing:
+                if isinstance(event, ProviderEvent):
+                    event.wipe()
+                return
+            if not isinstance(event, ProviderEvent):
+                raise RealtimeSessionError("Provider emitted an untyped event.")
+            try:
+                if event.kind == ProviderEventKind.TOOL_CALL:
+                    if self.policy_bridge is None or self._latest_observation is None:
+                        raise RealtimeSessionError("Tool call lacks the configured V4 policy bridge or fresh observation.")
+                    try:
+                        review = self.policy_bridge.review_tool_call(
+                            event.tool_call, self._latest_observation,
+                        )
+                    except RealtimePolicyBridgeError:
+                        raise RealtimeSessionError("Provider tool call was rejected by V4 policy review.") from None
+                    await self._notify(review)
+                elif event.kind == ProviderEventKind.USAGE:
+                    if self.config.provider_mode != ProviderMode.CLOUD or self.budget_guard is None:
+                        raise RealtimeSessionError("Unexpected provider usage event in a local session.")
+                    try:
+                        within_budget = self.budget_guard.record_usage(
+                            provider_id=self.config.provider_id, cost_usd=event.cost_usd,
+                        )
+                    except Exception:
+                        within_budget = False
+                    if within_budget is not True:
+                        raise RealtimeSessionError("Cloud usage reached or exceeded the authorized budget.")
+                    await self._notify(event)
+                elif event.kind == ProviderEventKind.ERROR:
+                    raise RealtimeSessionError("Realtime provider reported a terminal error.")
+                elif event.kind == ProviderEventKind.CLOSED:
+                    raise RealtimeSessionError("Realtime provider closed the event stream.")
+                else:
+                    await self._notify(event)
+            finally:
+                event.wipe()
+        if not self._closing:
+            raise RealtimeSessionError("Realtime provider event stream ended unexpectedly.")
+
+    async def _run_workers(self) -> None:
+        workers = [
+            asyncio.create_task(self._send_frames(), name="skyfall-m30-frame-sender"),
+            asyncio.create_task(self._send_audio(), name="skyfall-m30-audio-sender"),
+            asyncio.create_task(self._receive_events(), name="skyfall-m30-event-reader"),
+        ]
+        try:
+            done, pending = await asyncio.wait(
+                workers, return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in done:
+                exception = task.exception()
+                if exception is not None:
+                    raise exception
+            if not self._closing:
+                raise RealtimeSessionError("Realtime worker stopped unexpectedly.")
+        except asyncio.CancelledError:
+            for task in workers:
+                task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+            raise
+        except Exception:
+            self._failed = True
+            self._failure_code = "provider_worker_failed"
+            for task in workers:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+            await self.stop(reason=self._failure_code, preserve_failure=True)
+
+
+__all__ = ["RealtimeSession", "RealtimeSessionError"]
