@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import ipaddress
+import math
 import os
 import re
 import threading
@@ -121,11 +122,29 @@ def _looks_like_web_address(value: str):
         return None
 
 
+def _looks_like_browser_process(process_name: str) -> bool:
+    """Conservatively recognize browser-like executable names for fail-closed routing."""
+    name = os.path.basename(str(process_name or "")).casefold()
+    stem = name[:-4] if name.endswith(".exe") else name
+    if name in BROWSER_PROCESSES or name in UNSUPPORTED_BROWSER_PROCESSES:
+        return True
+    browser_markers = (
+        "browser", "chrome", "chromium", "firefox", "brave", "opera",
+        "msedge", "vivaldi", "yandex", "waterfox", "librewolf", "zen",
+        "torbrowser", "floorp", "palemoon", "seamonkey", "midori",
+        "maxthon", "slimjet", "sidekick", "wavebox", "thorium",
+        "iridium", "centbrowser", "falkon", "qutebrowser", "epicweb",
+    )
+    return any(marker in stem for marker in browser_markers)
+
+
 def _browser_url(window, process_name: str) -> str:
     process = (process_name or "").casefold()
     if process in UNSUPPORTED_BROWSER_PROCESSES:
         raise DesktopAutomationError("Browser capture blocked: this browser is not yet supported.")
     if process not in BROWSER_PROCESSES:
+        if _looks_like_browser_process(process):
+            raise DesktopAutomationError("Browser capture blocked: this browser is not yet supported.")
         return ""
 
     # Only browser-owned, well-known chrome AutomationIds are trusted. Searching
@@ -139,9 +158,21 @@ def _browser_url(window, process_name: str) -> str:
             actual_id = str(getattr(info, "automation_id", "") or "")
             if actual_id != automation_id:
                 continue
+            try:
+                is_password = _is_password_edit_control(address, info)
+            except Exception:
+                raise DesktopAutomationError(
+                    "Browser capture blocked: address-bar sensitivity could not be verified."
+                ) from None
+            if is_password:
+                raise DesktopAutomationError(
+                    "Browser capture blocked: the trusted address control is marked as a password field."
+                )
             normalized = _looks_like_web_address(address.get_value() or "")
             if normalized:
                 return normalized
+        except DesktopAutomationError:
+            raise
         except Exception:
             continue
     raise DesktopAutomationError("Browser capture blocked: trusted browser address control for the current URL was not found.")
@@ -161,6 +192,22 @@ def _window_handle(window):
         raise DesktopAutomationError("Could not identify the active window handle.") from exc
 
 
+def _process_created_at(pid: int) -> float:
+    """Return the OS process creation time used to detect PID/HWND reuse."""
+    try:
+        import psutil
+        created_at = float(psutil.Process(pid).create_time())
+    except Exception:
+        raise DesktopAutomationError(
+            "Desktop capture blocked: the target process incarnation could not be verified."
+        ) from None
+    if not math.isfinite(created_at) or created_at <= 0:
+        raise DesktopAutomationError(
+            "Desktop capture blocked: the target process incarnation is invalid."
+        )
+    return created_at
+
+
 def _context(safety_gate, target=None):
     _ensure_per_monitor_dpi_awareness_v2()
     if safety_gate is None or not callable(getattr(safety_gate, "assert_capture_allowed", None)):
@@ -170,31 +217,33 @@ def _context(safety_gate, target=None):
     else:
         window, title, process_name, pid = _active_window()
         hwnd = _window_handle(window)
-    # Unknown browser families fail closed instead of being captured without URL context.
-    if process_name.casefold() in UNSUPPORTED_BROWSER_PROCESSES:
+    process_key = process_name.casefold()
+    # Known browser processes and recognizable vendor/browser names must use
+    # the trusted URL-aware route. Unknown browser-like executables fail closed.
+    if _looks_like_browser_process(process_name) and process_key not in BROWSER_PROCESSES:
         raise DesktopAutomationError("Desktop capture blocked: this browser's URL cannot be verified.")
+    process_created_at = _process_created_at(pid)
+
     # Apply title/process privacy rules before reading browser UI for its URL.
     safety_gate.assert_capture_allowed(title, process_name, url="")
     url = _browser_url(window, process_name)
     # Re-check with the confirmed URL so URL-based privacy rules remain fail-closed.
     safety_gate.assert_capture_allowed(title, process_name, url=url)
-    safe_origin = ""
-    if url:
-        parsed = urlparse(url)
-        host = parsed.hostname or ""
-        # Preserve the full origin authority without exposing URL user-info.
-        # Ports matter for local services and are part of a web origin.
-        if ":" in host and not host.startswith("["):
-            host = f"[{host}]"
-        try:
-            port = parsed.port
-        except ValueError as exc:
-            raise DesktopAutomationError(
-                "Browser capture blocked: Skyfall could not safely identify the current URL."
-            ) from exc
-        authority = f"{host}:{port}" if port is not None else host
-        safe_origin = f"{parsed.scheme}://{authority}"
-    return window, {"title": title, "process_name": process_name, "process_id": pid, "url": safe_origin, "hwnd": hwnd}
+
+    is_browser = process_key in BROWSER_PROCESSES
+    title_digest = hashlib.sha256(title.casefold().encode("utf-8")).hexdigest()
+    # Browser titles and the full current URL may contain user data, page names,
+    # query tokens and fragments. They are used transiently for the local
+    # blocklist check only; never return them in observation metadata.
+    return window, {
+        "title": "" if is_browser else title,
+        "title_sha256": title_digest,
+        "process_name": process_name,
+        "process_id": pid,
+        "process_created_at": process_created_at,
+        "url": "",
+        "hwnd": hwnd,
+    }
 
 def _stop(stop_check):
     if stop_check:
@@ -273,9 +322,12 @@ def _assert_no_password_fields(window, stop_check=None):
             info = control.element_info
             control_type = str(getattr(info, "control_type", "") or "").casefold()
         except Exception:
-            # A broken, unrelated UIA node does not establish that an Edit field
-            # exists. Continue; identified Edit controls are checked strictly.
-            continue
+            # An unreadable UIA node might be a protected Edit control. Do not
+            # assume that an inaccessible control is harmless before capture.
+            raise SafetyError(
+                "E_PRIV_02",
+                "Screen capture blocked because UIA control sensitivity could not be verified.",
+            ) from None
         if control_type != "edit":
             continue
         try:
@@ -341,9 +393,31 @@ def _selected_state(control, control_type):
     return None
 
 
-def _element_record(control):
+def _element_record(control, *, suppress_browser_tab_metadata: bool = False):
     info = control.element_info
     control_type = (getattr(info, "control_type", "") or "").strip()
+    sensitive = False
+    automation_id = (getattr(info, "automation_id", "") or "").strip()
+    if control_type.casefold() == "edit":
+        try:
+            sensitive = _is_password_edit_control(control, info)
+        except Exception:
+            raise SafetyError(
+                "E_PRIV_02",
+                "UIA observation blocked because Edit sensitivity could not be verified.",
+            ) from None
+    is_browser_address = (
+        suppress_browser_tab_metadata
+        and control_type.casefold() == "edit"
+        and automation_id in BROWSER_ADDRESS_IDS
+    )
+    # The browser address Edit can expose the current URL as its UIA name.
+    # Treat it as protected metadata, not an actionable field, in all snapshots.
+    sensitive = sensitive or is_browser_address
+    is_browser_tab = (
+        suppress_browser_tab_metadata
+        and control_type.casefold() in {"tab", "tabitem"}
+    )
     try:
         rect = control.rectangle()
         bounds = [int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)]
@@ -358,11 +432,19 @@ def _element_record(control):
     except Exception:
         visible = False
     return {
-        "name": (getattr(info, "name", "") or "").strip(),
+        # A provider must never be able to serialize a password Edit's label.
+        # Preserve a non-identifying marker so typed observation contracts can
+        # retain the protected region without carrying its provider-supplied label.
+        "name": (
+            "[protected]" if sensitive else
+            "[browser tab]" if is_browser_tab else
+            (getattr(info, "name", "") or "").strip()
+        ),
         "control_type": control_type,
-        "automation_id": (getattr(info, "automation_id", "") or "").strip(),
+        "automation_id": "" if sensitive or is_browser_tab else automation_id,
         "enabled": enabled,
         "visible": visible,
+        "sensitive": sensitive,
         "selected": _selected_state(control, control_type),
         "bounds": bounds,
     }
@@ -370,13 +452,14 @@ def _element_record(control):
 def _fingerprint(records):
     stable = [
         (r["name"], r["control_type"], r["automation_id"], r["enabled"],
-         r["visible"], r.get("selected"))
+         r["visible"], r.get("selected"), r.get("sensitive", False))
         for r in records
     ]
     return hashlib.sha256(repr(stable).encode("utf-8")).hexdigest()
 
 def _observe_window(window, context, *, max_elements: int = 80, stop_check=None):
     records = []
+    suppress_browser_tabs = str(context.get("process_name") or "").casefold() in BROWSER_PROCESSES
     try:
         for control in _iter_controls(
             window, max_nodes=max(1, min(int(max_elements), 200)),
@@ -384,13 +467,19 @@ def _observe_window(window, context, *, max_elements: int = 80, stop_check=None)
         ):
             _stop(stop_check)
             try:
-                record = _element_record(control)
+                record = _element_record(
+                    control, suppress_browser_tab_metadata=suppress_browser_tabs,
+                )
+            except SafetyError:
+                raise
             except Exception:
                 continue
             if record["name"] or record["control_type"]:
                 records.append(record)
+    except SafetyError:
+        raise
     except Exception as exc:
-        raise DesktopAutomationError(f"UI Automation tree could not be read ({type(exc).__name__}).") from exc
+        raise DesktopAutomationError(f"UI Automation tree could not be read ({type(exc).__name__}).") from None
     return {"window": context, "elements": records, "element_count": len(records), "fingerprint": _fingerprint(records)}
 
 def observe_active_window(safety_gate, *, target=None, max_elements: int = 80, stop_check=None):
@@ -411,6 +500,7 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
     if type(max_elements) is not int or not 1 <= max_elements <= 80:
         raise DesktopAutomationError("Hybrid UIA observation is limited to 1–80 controls.")
     window, context = _context(safety_gate, target=target)
+    suppress_browser_tabs = str(context.get("process_name") or "").casefold() in BROWSER_PROCESSES
     records = []
     tree_complete = True
     try:
@@ -423,16 +513,10 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
                 break
             _stop(stop_check)
             try:
-                record = _element_record(control)
-                sensitive = False
-                if str(record.get("control_type") or "").casefold() == "edit":
-                    try:
-                        sensitive = _is_password_edit_control(control, control.element_info)
-                    except Exception as exc:
-                        raise SafetyError(
-                            "E_PRIV_02",
-                            "Hybrid observation blocked because Edit sensitivity could not be verified.",
-                        ) from exc
+                record = _element_record(
+                    control, suppress_browser_tab_metadata=suppress_browser_tabs,
+                )
+                sensitive = bool(record.get("sensitive", False))
                 if record["name"] or record["control_type"]:
                     records.append({
                         "name": record["name"][:160],
@@ -456,9 +540,10 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
         ) from None
     return {
         "window": {
-            "title_sha256": hashlib.sha256(context["title"].casefold().encode("utf-8")).hexdigest(),
+            "title_sha256": context["title_sha256"],
             "process_name": context["process_name"],
             "process_id": context["process_id"],
+            "process_created_at": context["process_created_at"],
             "hwnd": context["hwnd"],
         },
         "elements": records,
@@ -604,8 +689,10 @@ def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None
         raise DesktopAutomationError("The target process changed after inspection; no value was written.")
     if expected_process_name and str(context.get("process_name") or "").casefold() != expected_process_name.casefold():
         raise DesktopAutomationError("The target application changed after inspection; no value was written.")
-    title = str(context.get("title") or "")
-    if expected_title_sha256 and hashlib.sha256(title.casefold().encode("utf-8")).hexdigest() != expected_title_sha256:
+    title_digest = str(context.get("title_sha256") or hashlib.sha256(
+        str(context.get("title") or "").casefold().encode("utf-8")
+    ).hexdigest())
+    if expected_title_sha256 and title_digest != expected_title_sha256:
         raise DesktopAutomationError("The target window changed after inspection; no value was written.")
     _assert_no_password_fields(window, stop_check=stop_check)
     if not _window_is_foreground(window):
@@ -622,8 +709,12 @@ def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None
             try:
                 info = control.element_info
                 record = _element_record(control)
+            except SafetyError:
+                raise
             except Exception:
                 continue
+            if record.get("sensitive") and record.get("control_type", "").casefold() == "edit":
+                raise DesktopAutomationError("Password fields are never eligible for automated text entry.")
             if record["name"] or record["control_type"]:
                 records.append(record)
             if (
@@ -745,7 +836,20 @@ def _crop_to_window(frame, window_bounds, monitor_bounds):
     bottom = max(top, min(int(min(mb, wb) - mt), frame.shape[0]))
     if right <= left or bottom <= top:
         raise DesktopAutomationError("Target window does not intersect the captured monitor frame.")
-    return np.ascontiguousarray(frame[top:bottom, left:right])
+    # Always return an independent crop so the temporary full-monitor copy
+    # can be overwritten before the crop leaves this function.
+    return np.array(frame[top:bottom, left:right], copy=True, order="C")
+
+
+def _wipe_capture_buffer(frame) -> bool:
+    """Overwrite one temporary app-owned capture buffer when it is mutable."""
+    if frame is None:
+        return True
+    try:
+        frame.fill(0)
+        return True
+    except Exception:
+        return False
 
 
 def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target: bool = True):
@@ -753,11 +857,21 @@ def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target
     if type(activate_target) is not bool:
         raise DesktopAutomationError("activate_target must be a boolean.")
     _stop(stop_check)
+    frame = None
+    cropped = None
     # Resolve and privacy-check the target before changing foreground focus.
     # Password inspection also happens before activation so sensitive windows
     # are never focused merely to be rejected.
     window, context = _context(safety_gate, target=target)
     _stop(stop_check)
+    if str(context.get("process_name") or "").casefold() in BROWSER_PROCESSES:
+        # A whole-window screenshot necessarily includes browser chrome and
+        # potentially private tab titles, URL paths, query tokens and fragments.
+        # Until a trusted viewport-only source-crop backend exists, do not
+        # acquire any pixels from browser windows.
+        raise DesktopAutomationError(
+            "Browser screenshot capture is disabled because URL and tab metadata cannot be safely redacted at source."
+        )
     _assert_no_password_fields(window, stop_check=stop_check)
 
     if target and activate_target:
@@ -808,6 +922,13 @@ def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target
         if target:
             _assert_foreground_window(hwnd)
         cropped = _crop_to_window(frame, window_bounds, monitor_bounds)
+        if not _wipe_capture_buffer(frame):
+            _wipe_capture_buffer(cropped)
+            cropped = None
+            raise DesktopAutomationError(
+                "Temporary full-monitor frame could not be cleared safely."
+            )
+        frame = None
         height, width = cropped.shape[:2]
         frame_origin = (max(monitor_bounds[0], window_bounds[0]),
                         max(monitor_bounds[1], window_bounds[1]))
@@ -828,9 +949,17 @@ def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target
                          ],
                          "dpi_scale": [1.0, 1.0]}
     except DesktopAutomationError:
+        if frame is not None:
+            _wipe_capture_buffer(frame)
+        if cropped is not None:
+            _wipe_capture_buffer(cropped)
         raise
     except Exception as exc:
-        raise DesktopAutomationError(f"Screen capture failed ({type(exc).__name__}).") from exc
+        if frame is not None:
+            _wipe_capture_buffer(frame)
+        if cropped is not None:
+            _wipe_capture_buffer(cropped)
+        raise DesktopAutomationError(f"Screen capture failed ({type(exc).__name__}).") from None
 
 
 def compare_frames(previous, current, *, pixel_threshold: int = 24):
@@ -911,6 +1040,13 @@ def _enumerate_windows():
         ) from exc
 
 
+def _safe_window_title(title: str, process_name: str) -> str:
+    """Avoid emitting browser tab titles outside the local privacy-gate boundary."""
+    if _looks_like_browser_process(process_name):
+        return "Browser window"
+    return str(title or "")[:160]
+
+
 def _resolve_window_target(query: str):
     wanted = (query or "").strip()
     if not wanted:
@@ -931,14 +1067,16 @@ def _resolve_window_target(query: str):
             matches = [item for item in windows if wanted.casefold() in item[2].casefold()]
     if not matches:
         raise DesktopAutomationError(
-            f"No visible application window matched '{wanted}'. Try 'list windows' to see available targets."
+            "No visible application window matched the requested target. Try 'list windows' to see available targets."
         )
     if len(matches) > 1:
         choices = "; ".join(
-            f"{item[2]} ({item[3]}, PID {item[4]})" for item in matches[:8]
+            f"{_safe_window_title(item[2], item[3])} ({item[3]}, PID {item[4]}, HWND {item[0]})"
+            for item in matches[:8]
         )
         raise DesktopAutomationError(
-            f"Application target '{wanted}' is ambiguous. Matches: {choices}. Use hwnd:<number> from list windows to select one exact window."
+            f"Application target is ambiguous. Matches: {choices}. "
+            "Use hwnd:<number> from list windows to select one exact window."
         )
     return matches[0][1], matches[0][2], matches[0][3], matches[0][4], matches[0][0]
 
@@ -949,7 +1087,7 @@ def describe_target(query: str) -> str:
         _window, title, process, _pid, _hwnd = _resolve_window_target(query)
     except Exception:
         return ""
-    return f'window "{title[:60]}" ({process})'
+    return f'window "{_safe_window_title(title, process)}" ({process})'
 
 
 def list_windows(safety_gate, *, stop_check=None):
@@ -986,7 +1124,7 @@ def list_windows(safety_gate, *, stop_check=None):
                 skipped["inspection_error"] += 1
             continue
         safe.append({
-            "title": title,
+            "title": _safe_window_title(title, process_name),
             "process_name": process_name,
             "process_id": pid,
             "hwnd": hwnd,

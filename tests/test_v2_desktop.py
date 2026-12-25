@@ -62,10 +62,21 @@ class FakeWindow:
         return 5678
 
 
+def patch_process_identity(monkeypatch):
+    """Provide deterministic OS process-incarnation metadata for UIA test doubles."""
+    monkeypatch.setattr(
+        desktop_automation, "_process_created_at", lambda _pid: 1700000000.0,
+    )
+
+
 def patch_window(monkeypatch, window, process="notepad.exe"):
     monkeypatch.setattr(
         desktop_automation, "_active_window",
         lambda: (window, window._title, process, 1234),
+    )
+    # Deterministic stand-in for the OS process-incarnation timestamp.
+    monkeypatch.setattr(
+        desktop_automation, "_process_created_at", lambda _pid: 1700000000.0,
     )
 
 
@@ -159,7 +170,7 @@ def test_v2_browser_capture_fails_closed_when_url_cannot_be_read(monkeypatch):
         desktop_automation.observe_active_window(FakeSafety())
 
 
-def test_browser_origin_preserves_port_without_exposing_url_userinfo(monkeypatch):
+def test_browser_url_is_used_only_for_local_privacy_gate_and_not_returned(monkeypatch):
     window = FakeWindow([], title="Skyfall Local Registration Test")
     monkeypatch.setattr(
         desktop_automation,
@@ -174,12 +185,15 @@ def test_browser_origin_preserves_port_without_exposing_url_userinfo(monkeypatch
         lambda *_args: "https://user:secret@127.0.0.1:8765/unfamiliar_registration.html",
     )
     safety = FakeSafety()
+    monkeypatch.setattr(
+        desktop_automation, "_process_created_at", lambda _pid: 1700000000.0,
+    )
 
     _resolved, context = desktop_automation._context(
         safety, target="Skyfall Local Registration Test"
     )
 
-    assert context["url"] == "https://127.0.0.1:8765"
+    assert context["url"] == ""
     assert safety.calls[-1][2] == (
         "https://user:secret@127.0.0.1:8765/unfamiliar_registration.html"
     )
@@ -190,7 +204,9 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     from types import SimpleNamespace
     window = FakeWindow([], title="Notepad")
     patch_window(monkeypatch, window)
-    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    # Simulate a sensitive full-monitor source frame. The target crop must
+    # be independent, and the temporary source copy must be overwritten.
+    frame = np.full((720, 1280, 3), 117, dtype=np.uint8)
     fake_camera = MagicMock()
     fake_camera.is_capturing = False
     fake_camera.start.side_effect = lambda **_kwargs: setattr(fake_camera, "is_capturing", True)
@@ -202,6 +218,9 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     desktop_automation._CAMERA_CACHE.clear()
     captured, metadata = desktop_automation.capture_screen(FakeSafety())
     assert captured.shape == (720, 1280, 3)
+    assert np.count_nonzero(frame) == 0
+    assert np.count_nonzero(captured) > 0
+    assert not np.shares_memory(captured, frame)
     assert metadata["stored"] is False
     assert metadata["cropped"] is True
     fake_camera.start.assert_called_once_with(target_fps=60, video_mode=False)
@@ -462,6 +481,7 @@ def test_inspect_target_app_applies_privacy_before_tree_read(monkeypatch):
         desktop_automation, "_resolve_window_target",
         lambda _target: (window, "Online Bank", "bank.exe", 1234, 5678),
     )
+    patch_process_identity(monkeypatch)
     with pytest.raises(SafetyError):
         desktop_automation.observe_active_window(FakeSafety(), target="Online Bank")
     assert window._reads == 0
@@ -807,6 +827,7 @@ def test_focus_target_skips_redundant_foreground_request(monkeypatch):
         "_resolve_window_target",
         lambda _target: (window, "Notepad", "notepad.exe", 1234, hwnd),
     )
+    patch_process_identity(monkeypatch)
     set_foreground = MagicMock(side_effect=AssertionError("must not be called"))
     monkeypatch.setitem(
         sys.modules,
@@ -831,6 +852,7 @@ def test_focus_target_uses_uia_fallback_when_set_foreground_raises_pywintypes_er
     class FakePyWinError(Exception):
         pass
 
+    patch_process_identity(monkeypatch)
     window = FakeWindow([], title="Notepad")
     hwnd = 5678
     foreground_hwnd = 9999
@@ -896,6 +918,7 @@ def test_focus_target_fails_clearly_when_windows_keeps_other_window_foreground(m
     class FakePyWinError(Exception):
         pass
 
+    patch_process_identity(monkeypatch)
     window = FakeWindow([], title="Notepad")
     hwnd = 5678
     window.set_focus = MagicMock()
@@ -954,6 +977,7 @@ def test_capture_refuses_when_target_is_not_the_foreground_window(monkeypatch):
         ),
     )
 
+    patch_process_identity(monkeypatch)
     with pytest.raises(
         desktop_automation.DesktopAutomationError,
         match="refused to capture another application's visible content",
@@ -969,6 +993,7 @@ def test_targeted_capture_reuses_prevalidated_context_and_checks_password_before
     import numpy as np
     from types import SimpleNamespace
 
+    patch_process_identity(monkeypatch)
     hwnd = 5678
     window = FakeWindow([], title="Notepad")
     resolve_calls = []
@@ -1036,6 +1061,7 @@ def test_targeted_capture_blocks_password_window_before_focus(monkeypatch):
     focus_spy = MagicMock(side_effect=AssertionError("sensitive target must not be focused"))
     monkeypatch.setattr(desktop_automation, "focus_target_window", focus_spy)
 
+    patch_process_identity(monkeypatch)
     with pytest.raises(SafetyError, match="password field"):
         desktop_automation.capture_screen(FakeSafety(), target="Local sign-in form")
 

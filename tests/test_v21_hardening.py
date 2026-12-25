@@ -144,7 +144,9 @@ def test_two_windows_of_one_app_are_still_ambiguous(monkeypatch):
 
 def test_describe_target_names_the_window_that_will_be_acted_on(monkeypatch):
     monkeypatch.setattr(da, "_enumerate_windows", lambda: [_w(2, "Inbox - Gmail - Google Chrome", "chrome.exe", 20)])
-    assert da.describe_target("gmail") == 'window "Inbox - Gmail - Google Chrome" (chrome.exe)'
+    description = da.describe_target("gmail")
+    assert description == 'window "Browser window" (chrome.exe)'
+    assert "Inbox - Gmail - Google Chrome" not in description
     monkeypatch.setattr(da, "_enumerate_windows", lambda: [])
     assert da.describe_target("gmail") == ""
 

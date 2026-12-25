@@ -111,6 +111,7 @@ class WindowIdentity:
     process_name: str
     title_sha256: str
     bounds: tuple[int, int, int, int] | None = None
+    process_created_at: float | None = None
 
     def __post_init__(self) -> None:
         normalize_window_target(self.pid, self.handle)
@@ -118,6 +119,13 @@ class WindowIdentity:
             raise ActionContractError("Window process name is invalid.")
         if not isinstance(self.title_sha256, str) or not _SHA256_RE.fullmatch(self.title_sha256):
             raise ActionContractError("Window title must be represented by a SHA-256 hash.")
+        if self.process_created_at is not None and (
+            isinstance(self.process_created_at, bool)
+            or not isinstance(self.process_created_at, (int, float))
+            or not math.isfinite(self.process_created_at)
+            or self.process_created_at <= 0
+        ):
+            raise ActionContractError("Window process creation identity is invalid.")
         validate_bounds_rect(self.bounds)
 
     @property
@@ -135,6 +143,17 @@ class WindowIdentity:
             and self.handle == other.handle
             and hmac.compare_digest(self.title_sha256, other.title_sha256)
             and self.process_name.casefold() == other.process_name.casefold()
+            and (
+                (self.process_created_at is None and other.process_created_at is None)
+                or (
+                    self.process_created_at is not None
+                    and other.process_created_at is not None
+                    and math.isclose(
+                        float(self.process_created_at), float(other.process_created_at),
+                        rel_tol=0.0, abs_tol=1e-6,
+                    )
+                )
+            )
         )
 
 

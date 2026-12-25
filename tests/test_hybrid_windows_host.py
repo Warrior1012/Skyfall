@@ -241,8 +241,10 @@ def test_windows_host_uses_opt_in_local_vision_fallback_for_grounded_uia_action(
     uia_fingerprint = hashlib.sha256(b"v4-uia-tree").hexdigest()
     context = {
         "title": "Untitled - Notepad",
+        "title_sha256": "a" * 64,
         "process_name": "notepad.exe",
         "process_id": 123,
+        "process_created_at": 1700000000.0,
         "hwnd": 456,
     }
     capture = {
@@ -696,12 +698,14 @@ def test_hybrid_uia_observation_reports_whether_tree_was_truncated(monkeypatch):
     window = object()
     context = {
         "title": "Untitled - Notepad",
+        "title_sha256": "a" * 64,
         "process_name": "notepad.exe",
         "process_id": 123,
+        "process_created_at": 1700000000.0,
         "hwnd": 456,
     }
     monkeypatch.setattr(desktop_automation, "_context", lambda *a, **k: (window, context))
-    monkeypatch.setattr(desktop_automation, "_element_record", lambda node: {
+    monkeypatch.setattr(desktop_automation, "_element_record", lambda node, **_kwargs: {
         "name": str(node), "control_type": "Button", "automation_id": "",
         "enabled": True, "visible": True, "selected": None, "bounds": None,
     })
