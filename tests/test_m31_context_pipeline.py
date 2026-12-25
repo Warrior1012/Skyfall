@@ -16,6 +16,7 @@ from orchestrator.action_contract import (
 )
 from orchestrator.perception.capture import ScopedDesktopObservation
 from orchestrator.perception.coordinate_transform import CoordinateTransform
+from orchestrator.perception.som import build_som_snapshot
 from orchestrator.realtime.context import (
     RealtimeContextBuilder, RealtimeContextError,
     RealtimeContextCache, build_scoped_som_snapshot,
