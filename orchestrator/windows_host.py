@@ -8,6 +8,7 @@ whether it may run.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import threading
@@ -362,10 +363,32 @@ def build_windows_hybrid_runtime(
     if not isinstance(mode, ExecutionMode):
         raise WindowsHostError("An explicit ExecutionMode is required.")
     safety_gate = SafetyGate(session.database, session.config.privacy_mode)
+    vision_model = str(getattr(session.config, "ollama_vision_model", "") or "").strip()
+    vision_selector = None
+    if vision_model:
+        try:
+            from llm_provider import LLMProvider
+            from .gpu import GpuLeaseManager
+            from .vision import LocalVisionCandidateSelector
+
+            vision_provider = LLMProvider(session.config, safety_gate, db=session.database)
+            vision_gpu_manager = GpuLeaseManager(max_reserved_vram_mb=4608)
+            vision_selector = LocalVisionCandidateSelector(
+                vision_provider.ollama_generate_vision,
+                model_name=vision_model,
+                gpu_manager=vision_gpu_manager,
+                reserved_vram_mb=int(getattr(session.config, "ollama_vision_reserved_vram_mb", 4096)),
+            )
+        except Exception as exc:
+            raise WindowsHostError(
+                f"Configured local vision fallback could not be initialized ({type(exc).__name__})."
+            ) from None
 
     def observe():
         snapshot = observe_active_window_for_hybrid(safety_gate, max_elements=80)
-        return observation_from_uia_snapshot(snapshot)
+        return observation_from_uia_snapshot(
+            snapshot, ttl_seconds=45.0 if vision_selector is not None else 5.0,
+        )
 
     controller = TaskController(objective)
     session_vault = SessionVault()
@@ -375,8 +398,121 @@ def build_windows_hybrid_runtime(
         secret_vault=session_vault,
     )
 
+    def visual_fallback(task_objective, observation):
+        if vision_selector is None:
+            return None
+        from desktop_automation import capture_screen, observe_active_window_for_hybrid
+        from visual_control_detection import detect_visual_controls
+        from visual_perception import recognize_text
+        from .perception.coordinate_transform import CoordinateTransform
+        from .perception.som import build_som_snapshot
+
+        window_target = f"hwnd:{observation.window.handle}"
+        frame, capture = capture_screen(
+            safety_gate, target=window_target, stop_check=controller.check,
+        )
+        try:
+            context = capture.get("window") or {}
+            captured_title = str(context.get("title") or "")
+            captured_title_hash = hashlib.sha256(
+                captured_title.casefold().encode("utf-8")
+            ).hexdigest()
+            if (
+                context.get("process_id") != observation.window.pid
+                or context.get("hwnd") != observation.window.handle
+                or str(context.get("process_name") or "").casefold()
+                   != observation.window.process_name.casefold()
+                or captured_title_hash != observation.window.title_sha256
+            ):
+                raise WindowsHostError("Foreground window identity changed before visual fallback.")
+
+            current_uia = observe_active_window_for_hybrid(
+                safety_gate, target=window_target, max_elements=80,
+                stop_check=controller.check,
+            )
+            if current_uia.get("uia_fingerprint") != observation.host_fingerprint:
+                raise WindowsHostError("UIA evidence changed before visual fallback; a new observation is required.")
+
+            origin = capture.get("frame_origin", (0, 0))
+            ocr = recognize_text(frame, origin=origin, max_regions=120)
+            controller.check()
+            geometry = detect_visual_controls(frame, origin=origin, max_candidates=80)
+            controller.check()
+            transform = CoordinateTransform.from_capture(capture)
+            som_snapshot = build_som_snapshot(
+                observation_id=observation.observation_id,
+                scope=observation.window.window_id,
+                transform=transform,
+                uia_elements=current_uia.get("elements", []),
+                ocr_texts=ocr.get("texts", []),
+                visual_candidates=geometry.get("candidates", []),
+                ttl_seconds=45.0,
+                max_candidates=80,
+            )
+            selection = vision_selector.select(
+                task_objective,
+                frame,
+                som_snapshot,
+                task_id=observation.observation_id,
+            )
+            if selection is None:
+                return None
+            candidate = selection.candidate
+            if candidate.source != "uia" or not candidate.actionable:
+                raise WindowsHostError("Vision selected a non-actionable OCR/geometry hint.")
+            matches = [
+                element for element in observation.elements
+                if element.label == candidate.label
+                and element.control_type == candidate.control_type
+                and element.automation_id == candidate.automation_id
+                and element.visible and element.enabled and not element.sensitive
+            ]
+            if len(matches) != 1:
+                raise WindowsHostError("Vision-selected UIA candidate is not uniquely grounded in the current observation.")
+            target = matches[0]
+
+            if selection.action_type == "click_control":
+                if target.control_type not in _CLICKABLE:
+                    raise WindowsHostError("Vision click selection is not an allowlisted clickable control.")
+                params = {"control_type": target.control_type}
+                if target.automation_id:
+                    params["automation_id"] = target.automation_id
+                action_type = "click_control"
+                intended = f"Click the visible UIA {target.control_type} control '{target.label}'."
+                postcondition = "The UIA tree or visible UI state changes after the click."
+            elif selection.action_type == "type_text":
+                text_value = selection.text_value
+                if target.control_type.casefold() != "edit" or not isinstance(text_value, str):
+                    raise WindowsHostError("Vision text selection does not target a UIA Edit.")
+                if text_value not in task_objective:
+                    raise WindowsHostError("Vision text entry must be an exact substring of the user's objective.")
+                secret_ref = session_vault.put(text_value)
+                params = {"secret_ref": secret_ref.token}
+                if target.automation_id:
+                    params["automation_id"] = target.automation_id
+                action_type = "type_text"
+                intended = f"Enter the approved text in the UIA Edit control '{target.label}'."
+                postcondition = "The exact UIA Edit value is read back and matched in memory."
+            else:
+                raise WindowsHostError("Vision selected an unsupported action type.")
+
+            return build_evidence_proposal(
+                observation,
+                action_type=action_type,
+                target_label=target.label,
+                intended_result=intended,
+                postcondition=postcondition,
+                params=params,
+                safety_gate=safety_gate,
+                ttl_seconds=30,
+            )
+        finally:
+            del frame
+
     def proposer(task_objective, observation, prior_results):
         proposal = model_proposer(task_objective, observation, prior_results)
+        if proposal is None and vision_selector is not None:
+            proposal = visual_fallback(task_objective, observation)
         if proposal is not None and proposal_preview is not None:
             proposal_preview(proposal)
         return proposal

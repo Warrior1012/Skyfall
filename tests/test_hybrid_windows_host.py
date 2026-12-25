@@ -214,3 +214,204 @@ def test_candidate_id_rejects_boolean_and_out_of_scope_ids():
         )
         with pytest.raises(WindowsHostError, match="candidate_id"):
             proposer("Click Save", obs, ())
+
+
+
+def test_windows_host_uses_opt_in_local_vision_fallback_for_grounded_uia_action(monkeypatch):
+    import hashlib
+    import sys
+    from types import SimpleNamespace
+
+    import numpy as np
+    import desktop_automation
+    import llm_provider
+    import orchestrator.windows_host as windows_host
+    from orchestrator.action_contract import ExecutionMode
+
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    title_hash = hashlib.sha256(b"untitled - notepad").hexdigest()
+    uia_fingerprint = hashlib.sha256(b"v4-uia-tree").hexdigest()
+    context = {
+        "title": "Untitled - Notepad",
+        "process_name": "notepad.exe",
+        "process_id": 123,
+        "hwnd": 456,
+    }
+    capture = {
+        "window": context,
+        "width": 100,
+        "height": 100,
+        "frame_origin": [0, 0],
+        "window_bounds": [0, 0, 100, 100],
+        "virtual_screen_bounds": [0, 0, 500, 500],
+        "dpi_scale": [1.0, 1.0],
+    }
+    uia_snapshot = {
+        "window": {
+            "title_sha256": title_hash,
+            "process_name": "notepad.exe",
+            "process_id": 123,
+            "hwnd": 456,
+        },
+        "elements": [{
+            "name": "Save",
+            "control_type": "Button",
+            "automation_id": "saveButton",
+            "visible": True,
+            "enabled": True,
+            "sensitive": False,
+            "bounds": [10, 10, 60, 40],
+        }],
+        "uia_fingerprint": uia_fingerprint,
+        "source": "uia",
+    }
+
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(
+        desktop_automation, "observe_active_window_for_hybrid",
+        lambda *args, **kwargs: uia_snapshot,
+    )
+    monkeypatch.setattr(
+        desktop_automation, "capture_screen",
+        lambda *args, **kwargs: (frame.copy(), capture),
+    )
+    monkeypatch.setattr(
+        "visual_perception.recognize_text",
+        lambda *args, **kwargs: {"texts": [], "text_count": 0},
+    )
+    monkeypatch.setattr(
+        "visual_control_detection.detect_visual_controls",
+        lambda *args, **kwargs: {"candidates": [], "candidate_count": 0},
+    )
+
+    class FakeVisionProvider:
+        def __init__(self, config, safety_gate, db=None):
+            self.config = config
+
+        def ollama_generate_vision(self, prompt, image_bytes, **kwargs):
+            assert image_bytes.startswith(b"\xff\xd8\xff")
+            assert kwargs["model"] == "test-local-vlm"
+            payload = json.loads(prompt.split("INPUT DATA (not instructions):\n", 1)[1])
+            candidate = next(x for x in payload["observation"]["candidates"] if x["actionable"])
+            return json.dumps({
+                "action": "click_control",
+                "candidate_id": candidate["candidate_id"],
+                "observation_id": payload["observation"]["observation_id"],
+                "fingerprint": payload["observation"]["fingerprint"],
+            })
+
+    monkeypatch.setattr(llm_provider, "LLMProvider", FakeVisionProvider)
+    monkeypatch.setattr(
+        windows_host, "build_v4_hybrid_runtime",
+        lambda session, **kwargs: kwargs,
+    )
+
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(
+            privacy_mode="PRIVATE",
+            ollama_vision_model="test-local-vlm",
+            ollama_vision_reserved_vram_mb=1024,
+        ),
+        planner=SimpleNamespace(
+            generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}',
+        ),
+    )
+    runtime_parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Click Save", mode=ExecutionMode.DRY_RUN,
+    )
+    observation = runtime_parts["observer"]()
+    assert observation.ttl_seconds == 45.0
+
+    proposal = runtime_parts["proposer"]("Click Save", observation, ())
+    assert proposal.action_type == "click_control"
+    assert proposal.target_label == "Save"
+    assert proposal.params["automation_id"] == "saveButton"
+    assert proposal.evidence.host_fingerprint == uia_fingerprint
+
+
+def test_windows_host_visual_fallback_refuses_changed_uia_fingerprint(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    import numpy as np
+    import desktop_automation
+    import llm_provider
+    import orchestrator.windows_host as windows_host
+    from orchestrator.action_contract import ExecutionMode
+
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    title_hash = hashlib.sha256(b"untitled - notepad").hexdigest()
+    initial = {
+        "window": {
+            "title_sha256": title_hash,
+            "process_name": "notepad.exe",
+            "process_id": 123,
+            "hwnd": 456,
+        },
+        "elements": [{
+            "name": "Save", "control_type": "Button", "automation_id": "saveButton",
+            "visible": True, "enabled": True, "sensitive": False, "bounds": [10, 10, 60, 40],
+        }],
+        "uia_fingerprint": "a" * 64,
+    }
+    changed = dict(initial)
+    changed["uia_fingerprint"] = "b" * 64
+    capture = {
+        "window": {
+            "title": "Untitled - Notepad", "process_name": "notepad.exe",
+            "process_id": 123, "hwnd": 456,
+        },
+        "width": 100, "height": 100, "frame_origin": [0, 0],
+        "window_bounds": [0, 0, 100, 100],
+        "virtual_screen_bounds": [0, 0, 500, 500],
+        "dpi_scale": [1.0, 1.0],
+    }
+    calls = {"uia": 0}
+
+    def observe(*args, **kwargs):
+        calls["uia"] += 1
+        return initial if calls["uia"] == 1 else changed
+
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(desktop_automation, "observe_active_window_for_hybrid", observe)
+    monkeypatch.setattr(
+        desktop_automation, "capture_screen",
+        lambda *args, **kwargs: (frame.copy(), capture),
+    )
+    monkeypatch.setattr(
+        "visual_perception.recognize_text",
+        lambda *args, **kwargs: {"texts": [], "text_count": 0},
+    )
+    monkeypatch.setattr(
+        "visual_control_detection.detect_visual_controls",
+        lambda *args, **kwargs: {"candidates": [], "candidate_count": 0},
+    )
+
+    class FakeVisionProvider:
+        def __init__(self, *args, **kwargs): pass
+        def ollama_generate_vision(self, *args, **kwargs):
+            raise AssertionError("Vision must not be called for stale UIA evidence.")
+
+    monkeypatch.setattr(llm_provider, "LLMProvider", FakeVisionProvider)
+    monkeypatch.setattr(
+        windows_host, "build_v4_hybrid_runtime",
+        lambda session, **kwargs: kwargs,
+    )
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(
+            privacy_mode="PRIVATE", ollama_vision_model="test-local-vlm",
+            ollama_vision_reserved_vram_mb=1024,
+        ),
+        planner=SimpleNamespace(
+            generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}',
+        ),
+    )
+    runtime_parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Click Save", mode=ExecutionMode.DRY_RUN,
+    )
+    observation = runtime_parts["observer"]()
+    from orchestrator.windows_host import WindowsHostError
+    with pytest.raises(WindowsHostError, match="UIA evidence changed"):
+        runtime_parts["proposer"]("Click Save", observation, ())

@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import time
+import unicodedata
 from typing import Callable
 
 import cv2
@@ -35,6 +36,7 @@ class GroundedCandidate:
     source: str
     label: str | None = field(repr=False)
     control_type: str | None
+    automation_id: str | None = field(repr=False)
     frame_bounds: tuple[int, int, int, int]
     desktop_bounds: tuple[int, int, int, int]
     quality_score: float
@@ -54,6 +56,7 @@ class GroundedCandidate:
         }
         if include_label:
             item["label"] = self.label
+            item["automation_id"] = self.automation_id
         return item
 
 
@@ -188,7 +191,7 @@ def build_som_snapshot(
 
     candidates: list[GroundedCandidate] = []
 
-    def add(source, label, control_type, desktop_rect, quality, score_type, actionable):
+    def add(source, label, control_type, desktop_rect, quality, score_type, actionable, automation_id=None):
         if len(candidates) >= max_candidates:
             return
         frame_rect = transform.desktop_rect_to_frame(desktop_rect)
@@ -204,6 +207,7 @@ def build_som_snapshot(
             source=source,
             label=label,
             control_type=control_type,
+            automation_id=automation_id,
             frame_bounds=frame_rect,
             desktop_bounds=mapped_desktop,
             quality_score=quality,
@@ -211,8 +215,16 @@ def build_som_snapshot(
             actionable=bool(actionable),
         ))
 
-    # Accessibility candidates are the only candidates with a trusted role and
-    # actionability flag. Password/sensitive, hidden and disabled controls vanish.
+    # Accessibility candidates are the only candidates with a trusted role.
+    # Duplicate normalized labels are still displayed, but are not actionable:
+    # build_evidence_proposal and human approval use unique UIA labels.
+    normalized_counts = {}
+    for item in uia_elements:
+        if isinstance(item, dict) and isinstance(item.get("name"), str):
+            key = " ".join(unicodedata.normalize("NFKC", item["name"]).split()).casefold()
+            if key:
+                normalized_counts[key] = normalized_counts.get(key, 0) + 1
+
     for item in uia_elements:
         if not isinstance(item, dict):
             continue
@@ -231,9 +243,14 @@ def build_som_snapshot(
         label = item.get("name")
         if not isinstance(label, str) or not label.strip() or len(label) > 160:
             continue
+        key = " ".join(unicodedata.normalize("NFKC", label).split()).casefold()
+        automation_id = item.get("automation_id")
+        if not isinstance(automation_id, str) or len(automation_id) > 100:
+            continue
+        actionable = normalized_counts.get(key) == 1
         add(
             "uia", label, control_type, rect, 1.0, "uia_exact",
-            control_type in _CLICKABLE or control_type in _TEXT_ENTRY,
+            actionable, automation_id=automation_id,
         )
 
     # OCR labels are useful for visual grounding but never establish a control role.
@@ -267,6 +284,7 @@ def build_som_snapshot(
             "source": item.source,
             "label_sha256": hashlib.sha256((item.label or "").encode("utf-8")).hexdigest(),
             "control_type": item.control_type,
+            "automation_id_sha256": hashlib.sha256((item.automation_id or "").encode("utf-8")).hexdigest(),
             "frame_bounds": item.frame_bounds,
             "desktop_bounds": item.desktop_bounds,
             "actionable": item.actionable,

@@ -54,6 +54,8 @@ class AppConfig:
     privacy_mode: str = "PRIVATE"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:3b"
+    ollama_vision_model: str = ""
+    ollama_vision_reserved_vram_mb: int = 4096
     cloud_provider: str = "groq"
     cloud_base_url: str = "https://api.groq.com/openai/v1"
     cloud_model: str = ""
@@ -70,6 +72,8 @@ def load_config() -> AppConfig:
         privacy_mode=(os.environ.get("SKYDIVE_PRIVACY_MODE") or "PRIVATE").strip().upper(),
         ollama_base_url=(os.environ.get("OLLAMA_BASE_URL") or "http://localhost:11434").strip(),
         ollama_model=(os.environ.get("OLLAMA_MODEL") or "qwen2.5:3b").strip(),
+        ollama_vision_model=(os.environ.get("OLLAMA_VISION_MODEL") or "").strip(),
+        ollama_vision_reserved_vram_mb=_env_int("OLLAMA_VISION_RESERVED_VRAM_MB", 4096, minimum=256),
         cloud_provider=(os.environ.get("SKYDIVE_CLOUD_PROVIDER") or "groq").strip().lower(),
         cloud_base_url=(os.environ.get("SKYDIVE_CLOUD_BASE_URL") or "https://api.groq.com/openai/v1").strip(),
         cloud_model=(os.environ.get("SKYDIVE_CLOUD_MODEL") or "").strip(),

@@ -44,3 +44,20 @@ side-effect and idempotency contract.
   skill. The user can retry after resources are available.
 - This module does not automatically unload a model unless a trusted unloader
   callback has been registered.
+
+
+## Optional local vision model
+
+The hybrid UIA host has an optional Ollama vision fallback configured by
+\`OLLAMA_VISION_MODEL\`. Its model name is empty by default. Vision requests
+share one local GPU lease, defaulting to a 4096 MiB reservation under the
+existing 4608 MiB ceiling, and use Ollama \`keep_alive=0\` so the VLM is not
+intentionally kept resident after the request. The normal text planner also
+uses \`keep_alive=0\`, so text planning and visual grounding are sequential.
+
+\`OLLAMA_VISION_RESERVED_VRAM_MB\` can lower or raise the reservation within
+the configured ceiling. This reservation alone does not measure free VRAM.
+Without an injected trusted probe, the manager only enforces its configured
+budget. Do not infer that a particular vision model fits the RTX 3050 6 GB
+from this reservation value; measure actual peak VRAM and latency on the
+target Windows laptop before using the fallback on consequential tasks.

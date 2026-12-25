@@ -82,3 +82,38 @@ shown to the model. Expired, stale, or cross-observation selections are rejected
 These IDs and boxes are grounding references, not permission tokens and not
 direct Windows input coordinates. The host still needs a separate approved
 action contract and fresh verification before dispatch.
+
+
+## Optional local VLM fallback
+
+The Windows hybrid host can enable a visual candidate fallback by setting
+\`OLLAMA_VISION_MODEL\` to an already-installed local Ollama vision model.
+The option is disabled when the variable is empty; the default text planner
+continues to use its existing local text model.
+
+The fallback runs only after the UIA/text proposer returns no next action. It
+captures the same privacy-approved foreground window, verifies the process,
+HWND, title hash and UIA fingerprint against the current observation, builds a
+fresh Set-of-Mark overlay, and sends one cropped JPEG to the localhost-only
+Ollama endpoint. The VLM must return strict JSON containing an action and a
+candidate ID bound to the exact observation ID and fingerprint. It cannot
+return coordinates, URLs, shell commands, or arbitrary inputs.
+
+Only unique, visible, enabled, non-sensitive UIA controls can become actionable.
+OCR text and OpenCV geometry candidates remain hints and are rejected for
+click/type proposals. Text entry must be an exact substring of the user's
+objective and is moved into the ephemeral SessionVault before proposal
+construction. The normal evidence-bound approval, PolicyGate risk
+classification, UIA revalidation, and postcondition verification still apply.
+
+Each vision request uses the single-slot GPU lease and an explicit reservation
+(default 4096 MiB, manager ceiling 4608 MiB). Ollama receives \`keep_alive=0\`
+for both the existing text planner and vision request, so model residency is
+not intentionally retained between calls. The default configuration has no
+vision model name and performs no VLM request. No cloud fallback is present.
+
+The reservation is a configured budget, not a measurement of actual free VRAM:
+unless a trusted VRAM probe is injected, the manager does not claim to know what
+the display driver or other applications currently consume. The target laptop's
+6 GB RTX 3050 still requires physical load/latency testing with the exact
+installed model before enabling this option for real tasks.
