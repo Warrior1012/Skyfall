@@ -295,14 +295,18 @@ def test_synthesis_rejects_same_artifact_twice_and_missing_local_generator(tmp_p
         plan_id="synthesis-task", node_id="synthesis", workspace=workspace,
         cancellation=CancellationToken(), policy_receipt=object(),
     )
+    duplicate_params = bind_sensitive_values(
+        context, "research_synthesize_sources",
+        source_a=source, source_b=source,
+    )
     with pytest.raises(research.ResearchSkillError, match="two distinct"):
-        research._execute_synthesis(
-            context, {"source_a": source, "source_b": source}, lambda *_a, **_k: "",
-        )
+        research._execute_synthesis(context, duplicate_params, lambda *_a, **_k: "")
+    different_params = bind_sensitive_values(
+        context, "research_synthesize_sources",
+        source_a=source, source_b=source + ".other",
+    )
     with pytest.raises(research.ResearchSkillError, match="not configured"):
-        research._execute_synthesis(
-            context, {"source_a": source, "source_b": source + ".other"}, None,
-        )
+        research._execute_synthesis(context, different_params, None)
 
 
 def test_synthesis_skill_is_local_only_workspace_write_and_marks_outputs_untrusted():
