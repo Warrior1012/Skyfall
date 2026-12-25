@@ -1,11 +1,11 @@
 # Skyfall V4 implementation status
 
 **Last updated:** 2026-12-26  
-**Tracking branch:** `v4-hybrid-runtime`  
-**Review:** [Draft PR #17](https://github.com/Warrior1012/Skyfall/pull/17), targeting `v4-foundation`  
-**Release state:** Development only. This checklist tracks implementation, not physical acceptance.
+**Tracking branch:** `integration/v4-release`  
+**Integrated milestones:** M21–M29 are consolidated on this branch. M21 and M22 were merged through PRs [#28](https://github.com/Warrior1012/Skyfall/pull/28) and [#29](https://github.com/Warrior1012/Skyfall/pull/29).  
+**Release state:** Development only. This checklist tracks software implementation and hosted evidence, not physical acceptance or production readiness.
 
-This is the working source of truth for the M21–M29 backlog. Status is based on the code present on the tracking branch, not on the architecture specification alone.
+This is the source of truth for M21–M29 on `integration/v4-release`. Status is based on code present on this branch, not on architecture plans or PR descriptions alone.
 
 ## Status legend
 
@@ -13,7 +13,7 @@ This is the working source of truth for the M21–M29 backlog. Status is based o
 - **NOT STARTED** — the milestone's main deliverable is not implemented as a usable integrated feature.
 - **COMPLETE** — all implementation deliverables are present and reviewed. This does not automatically mean physical acceptance has passed.
 
-M21 through M29 are complete for software implementation on the current feature branches and review PRs. Hosted Windows CI evidence is recorded per milestone; physical desktop acceptance is tracked separately.
+M21 through M29 are integrated and complete for their documented software scope on `integration/v4-release`. Hosted Windows CI evidence is recorded per milestone; physical target-desktop acceptance and release gates remain separate and outstanding.
 
 ## Milestone tracker
 
@@ -36,13 +36,13 @@ These details prevent the status table from being interpreted too optimistically
 1. The V4 DAG executor and hybrid desktop path use the same `PolicyGate` instance in production composition. The hybrid task loop, approval manager and LIVE dispatcher re-evaluate through that authority. `SafetyGate` remains the pre-capture privacy/cloud gate; it is not a second hybrid action-risk classifier.
 2. New DAG and hybrid approval writes use the unified schema-v3 `v4_approval_receipts` table. Migration 3 copies older approval rows into this table without deleting legacy tables. Receipts are metadata-only, single-use and bound to the relevant digests and target identity. Executable proposals remain process-local and are not restored after restart.
 3. `SessionVault` stores mutable UTF-8 buffers and overwrites its owned buffers on take, expiry, discard, clear and shutdown. V4 DAG sensitive inputs and tainted outputs are represented by references; registered skills receive values only through a scoped `v4_skill:<name>` capability. Hybrid text entry requires `windows_host.text_entry`. Approval previews are redacted. Python strings/bytes returned to a trusted sink and interpreter copies cannot be guaranteed zeroized.
-4. The typed capture API binds frame and UIA state to one PID/HWND, title hash, UIA fingerprint and TTL. Analysis rechecks the same UIA fingerprint after OCR/OpenCV processing. OCR and OpenCV candidates remain non-actionable hints. The optional VLM may select only an eligible UIA-backed candidate. The current visual pipeline is not a general canvas-control clicker.
-5. `GpuLeaseManager` enforces reservations and serializes GPU-bound work. It is not yet a full Ollama model lifecycle manager and its configured reservation is not a measurement of actual VRAM usage.
-6. The current MCP implementation is custom JSON-RPC with four restricted tools. A stdio entry point exists, but the persistent Central Host and Named Pipe bridge in Rev 2.0 are not implemented.
-7. The hybrid runtime is not yet a general multi-application DAG executor. Existing V4 DAG execution and hybrid foreground-window interaction are separate capabilities.
-8. Voice adapters do not yet constitute a continuous hybrid voice-and-screen session.
+4. The typed capture API binds frame and UIA state to one PID/HWND, process incarnation, title hash, UIA fingerprint and TTL. Analysis rechecks the same UIA fingerprint after OCR/OpenCV processing. M22 adds source-level sensitive metadata redaction and browser screenshot denial before whole-window pixels are acquired. OCR and OpenCV candidates remain non-actionable hints; the optional VLM may select only an eligible UIA-backed candidate. The current visual pipeline is not a general canvas-control clicker.
+5. M23 adds a shared GPU lease and model lifecycle state machine, readiness probes, cancellation-safe cleanup and `vram_epoch` invalidation. A configured reservation is still not a measurement of actual VRAM usage; peak VRAM and latency must be measured on the target RTX 3050 laptop.
+6. M27 provides a persistent Central Host, protected Windows Named Pipe IPC, and an official MCP SDK v2 Gateway with six bounded tools. The Gateway does not create a fallback Host; verify that the Host is already running and that local transport authentication remains enforced.
+7. M26 provides policy-gated cross-application DAG execution with TaskScope and per-node process/application identity. This does not imply every hybrid UIA interaction can target arbitrary windows or that unsupported accessibility providers are safe to automate; preserve the explicit boundary between DAG orchestration and foreground desktop interaction.
+8. M28 provides an opt-in local voice session and bounded exact-HWND live frame sampling. It is not yet a persistent multimodal realtime AI session that continuously streams screen frames and microphone audio to a model; that remains a separate architecture decision and must preserve M21/M22 privacy and approval boundaries.
 
-## Recommended implementation order
+## Original implementation order (historical)
 
 1. M21 — unify PolicyGate, approval receipts and secret handling.
 2. M22 — consolidate privacy-safe capture and typed observation contracts.
@@ -54,7 +54,7 @@ These details prevent the status table from being interpreted too optimistically
 8. M28 — integrate V3 voice and live interaction.
 9. M29 — packaging and operational hardening.
 
-Do not parallelize edits to shared policy, StateStore, approval or execution contracts. Independent documentation, adapters and isolated tests may be developed in parallel after their interfaces are fixed.
+This sequence is retained for project history; M21–M29 are now integrated for their documented software scope. Do not parallelize edits to shared policy, StateStore, approval or execution contracts. Independent documentation, adapters and isolated tests may be developed in parallel after their interfaces are fixed.
 
 ## Definition of implementation complete
 
@@ -100,3 +100,4 @@ The following repository-hygiene tasks are complete on the tracking branch:
 
 - **2026-12-26:** M21 secret-flow hardening completed for software scope on PR #28 head `34bb9767f170de41a35e4c4a572254a5a4cb822b`. Windows/Python 3.11 run #51829723178 passed **1,102 tests, 19 skipped, 0 failed**; focused M21 run #51829723190 passed **210**; focused M26/M27 passed **141**; packaging/install/upgrade/uninstall checks passed. Credential scanning remains heuristic, workspace binary contents are not universally DLP-scanned, historical node-less artifact metadata requires manual provenance review, Python/provider/OS copies cannot be reliably zeroized, and physical acceptance remains separate.
 - **2026-12-26:** M22 capture privacy and observation-integrity completed for software scope on PR #29 head `70407b67c17da072efc0b49da5bca252eba1a5f3`. Windows/Python 3.11 run #51830006522 passed **1,100 tests, 19 skipped, 0 failed**; focused M26/M27 passed **127**, focused M21 passed **81**, focused M22 passed **142**; packaging/install/upgrade/uninstall checks passed. Browser screenshot/OCR remains disabled until verified viewport-only capture exists; physical multi-monitor/DPI acceptance and OS/driver buffer zeroization remain unclaimed.
+- **2026-12-26:** M21 PR #28 merged into `integration/v4-release` as `8473570d8a2361ca2bc5857bca5210393450734b`; M22 PR #29 merged immediately afterwards as `5f86e20ea5bebf4e56c01cfa48f4c1dff1a42627`. Each PR's latest pre-merge Windows CI passed. The consolidated branch push triggered new Windows CI runs #51833861291 and #51833886477; their completion must be checked before treating the combined post-merge branch as green.
