@@ -352,6 +352,7 @@ def test_wake_word_ignores_ambient_speech_and_routes_command_through_v4(monkeypa
     assert runtimes[0][1].closed is True
     assert runtimes[0][1].loop.approval_prompter is not None
     assert len(watchers) == 1 and watchers[0].started and watchers[0].stopped
+    assert watchers[0].kwargs["fail_closed"] is True
     assert len(listener.calls) == 2
     assert all(call["force_cpu"] is True for call in listener.calls)
     assert all(callable(call["stop_check"]) for call in listener.calls)
