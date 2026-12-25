@@ -1,4 +1,5 @@
 """Optional model adapters for Skyfall V2. PRIVATE mode never calls a cloud endpoint."""
+import base64
 import json
 import math
 import re
@@ -22,6 +23,8 @@ MAX_CLOUD_REQUEST_BYTES = 512 * 1024
 MAX_CLOUD_RESPONSE_BYTES = 2 * 1024 * 1024
 MAX_OLLAMA_PROMPT_BYTES = 64 * 1024
 MAX_OLLAMA_RESPONSE_BYTES = 2 * 1024 * 1024
+MAX_OLLAMA_VISION_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_OLLAMA_VISION_PROMPT_BYTES = 48 * 1024
 MAX_OUTPUT_TOKENS = 2048
 
 
@@ -242,6 +245,149 @@ class LLMProvider:
             payload_cropped=False,
         )
         return content
+
+    def ollama_generate_vision(
+        self,
+        prompt: str,
+        image_bytes: bytes,
+        *,
+        model: str,
+        task_id=None,
+        stop_check=None,
+        max_tokens: int = 192,
+    ) -> str:
+        """Generate from one in-memory cropped image using localhost Ollama only.
+
+        The model is explicit and may differ from the text planner. The image
+        must be JPEG/PNG bytes produced in memory by a privacy-approved caller.
+        keep_alive=0 asks Ollama to unload the model after this request so a
+        separate text model is not left resident beside it.
+        """
+        base_url = _validate_local_url(self.config.ollama_base_url)
+        model_id = str(model or "").strip()
+        if (
+            not model_id or len(model_id) > 200
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", model_id)
+        ):
+            raise ProviderError("E_API_02", "Ollama vision model name is invalid.")
+        max_tokens = _valid_max_tokens(max_tokens)
+        if max_tokens > 512:
+            raise ProviderError("E_API_02", "Ollama vision output is limited to 512 tokens.")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ProviderError("E_API_02", "Ollama vision prompt must be non-empty text.")
+        if len(prompt.encode("utf-8")) > MAX_OLLAMA_VISION_PROMPT_BYTES:
+            raise ProviderError("E_API_02", "Ollama vision prompt exceeds the 48 KiB limit.")
+        if not isinstance(image_bytes, (bytes, bytearray)) or not image_bytes:
+            raise ProviderError("E_API_02", "Ollama vision requires one non-empty encoded image.")
+        image = bytes(image_bytes)
+        if len(image) > MAX_OLLAMA_VISION_IMAGE_BYTES:
+            raise ProviderError("E_API_02", "Ollama vision image exceeds the 2 MiB limit.")
+        is_jpeg = image.startswith(b"\xff\xd8\xff")
+        is_png = image.startswith(b"\x89PNG\r\n\x1a\n")
+        if not (is_jpeg or is_png):
+            raise ProviderError("E_API_02", "Ollama vision accepts JPEG or PNG image bytes only.")
+        if stop_check is not None:
+            stop_check()
+
+        body = json.dumps({
+            "model": model_id,
+            "prompt": prompt,
+            "images": [base64.b64encode(image).decode("ascii")],
+            "stream": False,
+            "keep_alive": 0,
+            "options": {"num_ctx": 4096, "num_predict": max_tokens},
+        }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}/api/generate",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        start = time.monotonic()
+        try:
+            with self._open_no_redirect(req) as response:
+                raw = _read_limited(response, MAX_OLLAMA_RESPONSE_BYTES, stop_check=stop_check)
+                status = getattr(response, "status", 200)
+        except SafetyError:
+            raise
+        except urllib.error.HTTPError as exc:
+            elapsed = int((time.monotonic() - start) * 1000)
+            self._safe_log_call(
+                provider="ollama", model=model_id, privacy_mode=self.safety.privacy_mode.value,
+                task_id=task_id, latency_ms=elapsed, http_status=exc.code,
+                payload_cropped=True,
+            )
+            raise ProviderError(
+                "E_API_02" if exc.code == 404 else "E_API_05",
+                f"Ollama vision returned HTTP {exc.code}.",
+                http_status=exc.code,
+            ) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            elapsed = int((time.monotonic() - start) * 1000)
+            self._safe_log_call(
+                provider="ollama", model=model_id, privacy_mode=self.safety.privacy_mode.value,
+                task_id=task_id, latency_ms=elapsed, payload_cropped=True,
+            )
+            raise ProviderError("E_API_05", f"Ollama vision unreachable: {type(exc).__name__}.") from None
+
+        elapsed = int((time.monotonic() - start) * 1000)
+        try:
+            data = json.loads(raw)
+            content = data["response"]
+        except (json.JSONDecodeError, KeyError, TypeError):
+            self._safe_log_call(
+                provider="ollama", model=model_id, privacy_mode=self.safety.privacy_mode.value,
+                task_id=task_id, latency_ms=elapsed, http_status=status,
+                payload_cropped=True,
+            )
+            raise ProviderError("E_API_03", "Malformed JSON response from Ollama vision.") from None
+        if not isinstance(content, str) or not content.strip() or len(content.encode("utf-8")) > 4096:
+            raise ProviderError("E_API_03", "Ollama vision returned an empty or oversized response.")
+
+        self._safe_log_call(
+            provider="ollama",
+            model=model_id,
+            privacy_mode=self.safety.privacy_mode.value,
+            task_id=task_id,
+            input_tokens=int(data.get("prompt_eval_count") or 0),
+            output_tokens=int(data.get("eval_count") or 0),
+            cost_usd=0.0,
+            latency_ms=elapsed,
+            http_status=status,
+            payload_cropped=True,
+        )
+        return content
+
+    def ollama_unload_model(self, model: str, *, stop_check=None) -> bool:
+        """Ask localhost Ollama to unload one named model; never touches a cloud API."""
+        base_url = _validate_local_url(self.config.ollama_base_url)
+        model_id = str(model or "").strip()
+        if (
+            not model_id or len(model_id) > 200
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", model_id)
+        ):
+            raise ProviderError("E_API_02", "Ollama model name is invalid for unload.")
+        if stop_check is not None:
+            stop_check()
+        body = json.dumps({
+            "model": model_id,
+            "prompt": "",
+            "stream": False,
+            "keep_alive": 0,
+            "options": {"num_predict": 1},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"{base_url}/api/generate",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with self._open_no_redirect(req) as response:
+                _read_limited(response, 64 * 1024, stop_check=stop_check)
+            return True
+        except Exception:
+            return False
 
     def cloud_chat(
         self,

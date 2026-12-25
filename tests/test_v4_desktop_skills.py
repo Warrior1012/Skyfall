@@ -10,6 +10,7 @@ from orchestrator.registry import SkillRegistry
 from orchestrator.skills.base import CancellationToken, ExecutionContext, SkillRuntimeRegistry
 from orchestrator.skills.desktop import DesktopSkillError, desktop_skill_specs, register_desktop_skills
 from orchestrator.workspace import Workspace
+from tests.sensitive_helpers import bind_sensitive_values
 
 
 class FakeSafety:
@@ -58,6 +59,30 @@ def _context(tmp_path, receipt):
         cancellation=CancellationToken(), policy_receipt=receipt,
     )
 
+def _inspect(runtime, context, target="Notepad"):
+    params = bind_sensitive_values(
+        context, "desktop_inspect_window", target=target,
+    )
+    return runtime.get("desktop_inspect_window").execute(context, params)["snapshot"]
+
+
+def _click(runtime, context, *, target, control_name, control_type="Button", snapshot):
+    params = bind_sensitive_values(
+        context, "desktop_click_control",
+        target=target, control_name=control_name, snapshot=snapshot,
+    )
+    params["control_type"] = control_type
+    return runtime.get("desktop_click_control").execute(context, params)
+
+
+def _set_text(runtime, context, *, target, control_name, automation_id, text, snapshot):
+    params = bind_sensitive_values(
+        context, "desktop_set_edit_text",
+        target=target, control_name=control_name, automation_id=automation_id,
+        text=text, snapshot=snapshot,
+    )
+    return runtime.get("desktop_set_edit_text").execute(context, params)
+
 
 def test_desktop_contracts_mark_snapshot_sensitive_and_click_non_idempotent():
     specs = {spec.name: spec for spec in desktop_skill_specs()}
@@ -74,7 +99,7 @@ def test_inspect_snapshot_does_not_retain_url_hwnd_bounds_or_ocr(monkeypatch, tm
     _, runtime = _runtime(gate)
     monkeypatch.setattr(desktop_automation, "observe_active_window", lambda *_a, **_k: _raw_snapshot())
     context = _context(tmp_path, SimpleNamespace(risk_level=RiskLevel.L2_CONFIRM, approved=True))
-    snapshot = runtime.get("desktop_inspect_window").execute(context, {"target": "Notepad"})["snapshot"]
+    snapshot = _inspect(runtime, context)
     assert snapshot["target"] == "Notepad"
     assert snapshot["process_name"] == "notepad.exe"
     assert snapshot["elements"][0]["name"] == "Save"
@@ -105,10 +130,10 @@ def test_click_uses_fresh_snapshot_and_typed_l3_receipt(monkeypatch, tmp_path):
         lambda name, _gate, **kwargs: called.append((name, kwargs)) or {"verified": True},
     )
     context = _context(tmp_path, SimpleNamespace(risk_level=RiskLevel.L3_EXPLICIT, approved=True))
-    snapshot = runtime.get("desktop_inspect_window").execute(context, {"target": "Notepad"})["snapshot"]
-    result = runtime.get("desktop_click_control").execute(
-        context,
-        {"target": "Notepad", "control_name": "Save", "control_type": "Button", "snapshot": snapshot},
+    snapshot = _inspect(runtime, context)
+    result = _click(
+        runtime, context, target="Notepad", control_name="Save",
+        control_type="Button", snapshot=snapshot,
     )
     assert result["verified"] is True
     assert called[0][0] == "Save"
@@ -127,12 +152,10 @@ def test_click_refuses_stale_snapshot_before_dispatch(monkeypatch, tmp_path):
         lambda *_a, **_k: called.append("clicked") or {"verified": True},
     )
     context = _context(tmp_path, SimpleNamespace(risk_level=RiskLevel.L3_EXPLICIT, approved=True))
-    snapshot = runtime.get("desktop_inspect_window").execute(context, {"target": "Notepad"})["snapshot"]
+    snapshot = _inspect(runtime, context)
     raw["fingerprint"] = "b" * 64
     with pytest.raises(DesktopSkillError, match="changed after inspection"):
-        runtime.get("desktop_click_control").execute(
-            context, {"target": "Notepad", "control_name": "Save", "snapshot": snapshot},
-        )
+        _click(runtime, context, target="Notepad", control_name="Save", snapshot=snapshot)
     assert called == []
 
 
@@ -162,11 +185,10 @@ def test_set_text_requires_fresh_snapshot_l3_receipt_and_never_returns_typed_val
         lambda name, value, _gate, **kwargs: called.append((name, value, kwargs)) or {"verified": True},
     )
     context = _context(tmp_path, SimpleNamespace(risk_level=RiskLevel.L3_EXPLICIT, approved=True))
-    snapshot = runtime.get("desktop_inspect_window").execute(context, {"target": "Notepad"})["snapshot"]
-    result = runtime.get("desktop_set_edit_text").execute(
-        context,
-        {"target": "Notepad", "control_name": "Search query", "automation_id": "search-edit",
-         "text": "Find the quarterly report", "snapshot": snapshot},
+    snapshot = _inspect(runtime, context)
+    result = _set_text(
+        runtime, context, target="Notepad", control_name="Search query",
+        automation_id="search-edit", text="Find the quarterly report", snapshot=snapshot,
     )
     assert result == {
         "verified": True,
@@ -189,13 +211,12 @@ def test_set_text_refuses_stale_snapshot_and_wrong_control_type(monkeypatch, tmp
         lambda *_a, **_k: called.append("typed") or {"verified": True},
     )
     context = _context(tmp_path, SimpleNamespace(risk_level=RiskLevel.L3_EXPLICIT, approved=True))
-    snapshot = runtime.get("desktop_inspect_window").execute(context, {"target": "Notepad"})["snapshot"]
+    snapshot = _inspect(runtime, context)
     raw["fingerprint"] = "b" * 64
     with pytest.raises(DesktopSkillError, match="changed after inspection"):
-        runtime.get("desktop_set_edit_text").execute(
-            context,
-            {"target": "Notepad", "control_name": "Search query", "automation_id": "search-edit",
-             "text": "hello world", "snapshot": snapshot},
+        _set_text(
+            runtime, context, target="Notepad", control_name="Search query",
+            automation_id="search-edit", text="hello world", snapshot=snapshot,
         )
     assert called == []
 
@@ -206,10 +227,9 @@ def test_set_text_refuses_stale_snapshot_and_wrong_control_type(monkeypatch, tmp
         for item in snapshot["elements"]
     ]
     with pytest.raises(DesktopSkillError, match="absent or ambiguous"):
-        runtime.get("desktop_set_edit_text").execute(
-            context,
-            {"target": "Notepad", "control_name": "Search query", "automation_id": "search-edit",
-             "text": "hello world", "snapshot": invalid_snapshot},
+        _set_text(
+            runtime, context, target="Notepad", control_name="Search query",
+            automation_id="search-edit", text="hello world", snapshot=invalid_snapshot,
         )
     assert called == []
 

@@ -17,8 +17,9 @@ from uuid import uuid4
 
 from .contracts import ParamRef, RiskLevel, SideEffect
 from .registry import SkillRegistry
+from .secret_vault import SecretParamRef
 
-V4_SCHEMA_VERSION = 1
+V4_SCHEMA_VERSION = 3
 _PLAN_STATUSES = frozenset({
     "validated", "awaiting_approval", "running", "paused", "interrupted",
     "completed", "failed", "cancelled", "blocked", "abandoned",
@@ -125,7 +126,78 @@ _MIGRATIONS = {
         "CREATE INDEX IF NOT EXISTS idx_v4_nodes_state ON v4_plan_nodes(plan_id,state,ordinal)",
         "CREATE INDEX IF NOT EXISTS idx_v4_approvals_lookup ON v4_approvals(plan_id,node_id,used_at)",
         "CREATE INDEX IF NOT EXISTS idx_v4_artifacts_plan ON v4_artifacts(plan_id,created_at)",
+    ),
+    2: (
+        """CREATE TABLE IF NOT EXISTS v4_hybrid_approval_receipts (
+            approval_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            proposal_id TEXT NOT NULL,
+            proposal_digest TEXT NOT NULL CHECK(length(proposal_digest)=64),
+            evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256)=64),
+            risk_level TEXT NOT NULL CHECK(risk_level IN ('L1_AUTO','L2_CONFIRM','L3_EXPLICIT')),
+            channel TEXT NOT NULL CHECK(channel IN ('auto','typed','voice')),
+            approved INTEGER NOT NULL CHECK(approved IN (0,1)),
+            expires_at TEXT NOT NULL,
+            consumed_at TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE(session_id,proposal_id)
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_v4_hybrid_receipts_session ON v4_hybrid_approval_receipts(session_id,created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_v4_hybrid_receipts_expiry ON v4_hybrid_approval_receipts(expires_at,consumed_at)",
+    ),
+
+    3: (
+        """CREATE TABLE IF NOT EXISTS v4_approval_receipts (
+            approval_id TEXT PRIMARY KEY,
+            scope TEXT NOT NULL CHECK(scope IN ('dag','hybrid')),
+            owner_id TEXT NOT NULL,
+            step_id TEXT NOT NULL,
+            proposal_id TEXT,
+            task_id TEXT NOT NULL,
+            plan_version INTEGER NOT NULL CHECK(plan_version > 0),
+            action_type TEXT NOT NULL,
+            target_pid INTEGER,
+            target_hwnd INTEGER,
+            approval_hash TEXT NOT NULL CHECK(length(approval_hash)=64),
+            evidence_sha256 TEXT CHECK(evidence_sha256 IS NULL OR length(evidence_sha256)=64),
+            risk_level TEXT NOT NULL CHECK(risk_level IN ('L1_AUTO','L2_CONFIRM','L3_EXPLICIT','L4_NEVER')),
+            channel TEXT NOT NULL CHECK(channel IN ('auto','typed','voice','legacy')),
+            approved INTEGER NOT NULL CHECK(approved IN (0,1)),
+            expires_at TEXT NOT NULL,
+            consumed_at TEXT,
+            approved_by TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )""",
+        """INSERT OR IGNORE INTO v4_approval_receipts
+           (approval_id,scope,owner_id,step_id,proposal_id,task_id,plan_version,
+            action_type,target_pid,target_hwnd,approval_hash,evidence_sha256,
+            risk_level,channel,approved,expires_at,consumed_at,approved_by,created_at)
+           SELECT a.approval_id,'dag',a.plan_id,a.node_id,NULL,a.plan_id,p.plan_version,
+                  n.skill_name,NULL,NULL,a.approval_hash,NULL,a.risk_level,
+                  CASE
+                    WHEN a.approved_by LIKE 'typed:%' THEN 'typed'
+                    WHEN a.approved_by LIKE 'voice:%' THEN 'voice'
+                    WHEN a.approved_by LIKE 'auto:%' THEN 'auto'
+                    ELSE 'legacy'
+                  END,
+                  1,a.expires_at,a.used_at,a.approved_by,a.created_at
+           FROM v4_approvals a
+           JOIN v4_plans p ON p.plan_id=a.plan_id
+           JOIN v4_plan_nodes n ON n.plan_id=a.plan_id AND n.node_id=a.node_id""",
+        """INSERT OR IGNORE INTO v4_approval_receipts
+           (approval_id,scope,owner_id,step_id,proposal_id,task_id,plan_version,
+            action_type,target_pid,target_hwnd,approval_hash,evidence_sha256,
+            risk_level,channel,approved,expires_at,consumed_at,approved_by,created_at)
+           SELECT h.approval_id,'hybrid',h.session_id,h.proposal_id,h.proposal_id,
+                  h.session_id,1,'legacy_hybrid_action',NULL,NULL,h.proposal_digest,
+                  h.evidence_sha256,h.risk_level,h.channel,h.approved,h.expires_at,
+                  h.consumed_at,h.channel,h.created_at
+           FROM v4_hybrid_approval_receipts h""",
+        "CREATE INDEX IF NOT EXISTS idx_v4_receipts_owner ON v4_approval_receipts(scope,owner_id,created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_v4_receipts_expiry ON v4_approval_receipts(expires_at,consumed_at)",
+        "CREATE INDEX IF NOT EXISTS idx_v4_receipts_target ON v4_approval_receipts(target_pid,target_hwnd,created_at)",
     )
+
 }
 
 
@@ -156,6 +228,10 @@ def _timestamp(value: str | datetime) -> str:
 def _json_value(value: Any) -> Any:
     if isinstance(value, ParamRef):
         return {"$ref": {"node": value.from_node, "output": value.output_name}}
+    if isinstance(value, SecretParamRef):
+        # Approval hashes may bind an ephemeral handle, but must never contain
+        # the referenced plaintext value.
+        return {"$secret_ref": value.token}
     if isinstance(value, Mapping):
         return {str(key): _json_value(child) for key, child in value.items()}
     if isinstance(value, (tuple, list)):
@@ -633,6 +709,7 @@ class StateStore:
         self, plan_id: str, node_id: str, *, approval_hash: str,
         risk_level: RiskLevel | str, expires_at: str | datetime, approved_by: str = "user",
     ) -> str:
+        """Record a DAG approval in the unified V4 approval-receipt ledger."""
         risk = risk_level.name if isinstance(risk_level, RiskLevel) else str(risk_level)
         if risk not in {"L1_AUTO","L2_CONFIRM","L3_EXPLICIT","L4_NEVER"}:
             raise StateError("Invalid approval risk level.")
@@ -649,12 +726,23 @@ class StateStore:
             raise StateError("Approval expiry must be in the future.")
         if not isinstance(approved_by,str) or not approved_by or len(approved_by)>80:
             raise StateError("approved_by must be a non-empty identifier of at most 80 characters.")
+        channel_prefix = approved_by.split(":",1)[0].casefold()
+        channel = channel_prefix if channel_prefix in {"typed","voice","auto"} else "legacy"
+        # PolicyGate enforces typed-only L3 before persistence. "legacy" preserves
+        # compatibility for callers that use this low-level StateStore API directly.
+        if risk == "L3_EXPLICIT" and channel not in {"typed", "legacy"}:
+            raise StateError("L3_EXPLICIT approval requires typed confirmation.")
+        if channel == "auto" and risk != "L1_AUTO":
+            raise StateError("Automatic approval is permitted only for L1_AUTO.")
         approval_id = uuid4().hex
         now = utc_now()
         def insert(con):
-            plan = con.execute("SELECT status FROM v4_plans WHERE plan_id=?",(plan_id,)).fetchone()
+            plan = con.execute(
+                "SELECT status,plan_version FROM v4_plans WHERE plan_id=?",(plan_id,)
+            ).fetchone()
             node = con.execute(
-                "SELECT state FROM v4_plan_nodes WHERE plan_id=? AND node_id=?",(plan_id,node_id)
+                "SELECT state,skill_name FROM v4_plan_nodes WHERE plan_id=? AND node_id=?",
+                (plan_id,node_id),
             ).fetchone()
             if plan is None or node is None:
                 raise StateError("Approval must reference an existing plan node.")
@@ -663,10 +751,13 @@ class StateStore:
             if node["state"] not in {"pending","awaiting_approval","paused"}:
                 raise StateError("Node is not awaiting an approval decision.")
             con.execute(
-                """INSERT INTO v4_approvals
-                   (approval_id,plan_id,node_id,approval_hash,risk_level,expires_at,approved_by,created_at)
-                   VALUES (?,?,?,?,?,?,?,?)""",
-                (approval_id,plan_id,node_id,approval_hash,risk,expiry,approved_by,now),
+                """INSERT INTO v4_approval_receipts
+                   (approval_id,scope,owner_id,step_id,proposal_id,task_id,plan_version,
+                    action_type,target_pid,target_hwnd,approval_hash,evidence_sha256,
+                    risk_level,channel,approved,expires_at,consumed_at,approved_by,created_at)
+                   VALUES (?,'dag',?,?,NULL,?,?,?,NULL,NULL,?,NULL,?,?,1,?,NULL,?,?)""",
+                (approval_id,plan_id,node_id,plan_id,plan["plan_version"],node["skill_name"],
+                 approval_hash,risk,channel,expiry,approved_by,now),
             )
         self._write(insert)
         return approval_id
@@ -674,26 +765,253 @@ class StateStore:
     def consume_approval(
         self, approval_id: str, *, expected_hash: str, now: str | datetime | None = None,
     ) -> dict:
-        """Atomically consume a matching, unexpired approval exactly once."""
+        """Atomically consume a matching DAG receipt exactly once."""
         current = _timestamp(now or datetime.now(timezone.utc))
         def consume(con):
-            row = con.execute("SELECT * FROM v4_approvals WHERE approval_id=?",(approval_id,)).fetchone()
+            row = con.execute(
+                "SELECT * FROM v4_approval_receipts WHERE approval_id=? AND scope='dag'",
+                (approval_id,),
+            ).fetchone()
             if row is None:
                 raise StateError("Unknown approval.")
             if not hmac.compare_digest(row["approval_hash"],str(expected_hash)):
                 raise StateError("Approval does not match the current plan/node/parameters/risk.")
-            if row["used_at"] is not None:
+            if row["consumed_at"] is not None:
                 raise StateError("Approval has already been consumed.")
             if row["expires_at"] <= current:
                 raise StateError("Approval has expired.")
             updated = con.execute(
-                "UPDATE v4_approvals SET used_at=? WHERE approval_id=? AND used_at IS NULL AND expires_at>?",
+                """UPDATE v4_approval_receipts SET consumed_at=?
+                   WHERE approval_id=? AND scope='dag' AND consumed_at IS NULL AND expires_at>?""",
                 (current,approval_id,current),
             )
             if updated.rowcount != 1:
                 raise StateError("Approval was consumed concurrently or expired.")
+            result = dict(row)
+            result["plan_id"] = row["owner_id"]
+            result["node_id"] = row["step_id"]
+            result["used_at"] = row["consumed_at"]
+            return result
+        return self._write(consume)
+
+    def record_hybrid_approval(
+        self,
+        *,
+        session_id: str,
+        proposal_id: str,
+        proposal_digest: str,
+        evidence_sha256: str,
+        risk_level: RiskLevel | str,
+        channel: str,
+        approved: bool,
+        expires_at: str | datetime,
+        task_id: str | None = None,
+        step_id: str | None = None,
+        plan_version: int = 1,
+        action_type: str = "hybrid_action",
+        target_pid: int | None = None,
+        target_hwnd: int | None = None,
+    ) -> str:
+        """Persist a redacted hybrid receipt in the same ledger used by V4 DAG approvals.
+
+        Only hashes, action metadata and target identity are durable. Proposal
+        parameters, target labels, typed text and screenshots are never stored.
+        """
+        for name, value in (("session_id", session_id), ("proposal_id", proposal_id)):
+            if not isinstance(value, str) or not value or len(value) > 128:
+                raise StateError(f"{name} must be a non-empty identifier of at most 128 characters.")
+        task_id = session_id if task_id is None else task_id
+        step_id = proposal_id if step_id is None else step_id
+        for name,value in (("task_id",task_id),("step_id",step_id)):
+            if not isinstance(value,str) or not value or len(value)>128:
+                raise StateError(f"{name} must be a non-empty identifier of at most 128 characters.")
+        if type(plan_version) is not int or plan_version < 1:
+            raise StateError("plan_version must be a positive integer.")
+        if not isinstance(action_type,str) or not action_type or len(action_type)>80:
+            raise StateError("action_type must contain 1–80 characters.")
+        if (target_pid is None) != (target_hwnd is None):
+            raise StateError("target_pid and target_hwnd must either both be provided or both omitted.")
+        if target_pid is not None and (type(target_pid) is not int or target_pid <= 0):
+            raise StateError("target_pid must be a positive integer.")
+        if target_hwnd is not None and (type(target_hwnd) is not int or target_hwnd <= 0):
+            raise StateError("target_hwnd must be a positive integer.")
+        for name, value in (("proposal_digest", proposal_digest), ("evidence_sha256", evidence_sha256)):
+            if not isinstance(value, str) or len(value) != 64:
+                raise StateError(f"{name} must be a SHA-256 hex digest.")
+            try:
+                int(value, 16)
+            except ValueError:
+                raise StateError(f"{name} must be a SHA-256 hex digest.") from None
+        risk = risk_level.name if isinstance(risk_level, RiskLevel) else str(risk_level)
+        if risk not in {"L1_AUTO", "L2_CONFIRM", "L3_EXPLICIT"}:
+            raise StateError("Hybrid approval receipt has an invalid or prohibited risk level.")
+        if channel not in {"auto", "typed", "voice"}:
+            raise StateError("Hybrid approval receipt has an invalid approval channel.")
+        if risk == "L3_EXPLICIT" and channel != "typed":
+            raise StateError("L3_EXPLICIT approval requires typed confirmation.")
+        if channel == "auto" and risk != "L1_AUTO":
+            raise StateError("Automatic approval is permitted only for L1_AUTO.")
+        if type(approved) is not bool:
+            raise StateError("Hybrid approval decision must be a boolean.")
+        expiry = _timestamp(expires_at)
+        now = utc_now()
+        if expiry <= now:
+            raise StateError("Hybrid approval expiry must be in the future.")
+
+        approval_id = uuid4().hex
+        def insert(con):
+            existing = con.execute(
+                """SELECT 1 FROM v4_approval_receipts
+                   WHERE scope='hybrid' AND owner_id=? AND step_id=? LIMIT 1""",
+                (session_id,step_id),
+            ).fetchone()
+            if existing is not None:
+                raise StateError("A hybrid approval receipt already exists for this session proposal.")
+            con.execute(
+                """INSERT INTO v4_approval_receipts
+                   (approval_id,scope,owner_id,step_id,proposal_id,task_id,plan_version,
+                    action_type,target_pid,target_hwnd,approval_hash,evidence_sha256,
+                    risk_level,channel,approved,expires_at,consumed_at,approved_by,created_at)
+                   VALUES (?,'hybrid',?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?)""",
+                (approval_id,session_id,step_id,proposal_id,task_id,plan_version,
+                 action_type,target_pid,target_hwnd,proposal_digest,evidence_sha256,
+                 risk,channel,int(approved),expiry,channel,now),
+            )
+        self._write(insert)
+        return approval_id
+
+    def consume_hybrid_approval(
+        self,
+        approval_id: str,
+        *,
+        session_id: str,
+        proposal_id: str,
+        proposal_digest: str,
+        evidence_sha256: str,
+        risk_level: RiskLevel | str,
+        now: str | datetime | None = None,
+        task_id: str | None = None,
+        step_id: str | None = None,
+        plan_version: int | None = None,
+        action_type: str | None = None,
+        target_pid: int | None = None,
+        target_hwnd: int | None = None,
+    ) -> dict:
+        """Atomically consume one redacted hybrid receipt bound to current action evidence."""
+        if not isinstance(approval_id, str) or not approval_id:
+            raise StateError("A hybrid approval receipt ID is required.")
+        current = _timestamp(now or datetime.now(timezone.utc))
+        risk = risk_level.name if isinstance(risk_level, RiskLevel) else str(risk_level)
+        expected_task = session_id if task_id is None else task_id
+        expected_step = proposal_id if step_id is None else step_id
+
+        def consume(con):
+            row = con.execute(
+                "SELECT * FROM v4_approval_receipts WHERE approval_id=? AND scope='hybrid'",
+                (approval_id,),
+            ).fetchone()
+            if row is None:
+                raise StateError("Unknown hybrid approval receipt.")
+            if row["owner_id"] != session_id or row["proposal_id"] != proposal_id:
+                raise StateError("Hybrid approval receipt belongs to another session or proposal.")
+            if row["task_id"] != expected_task or row["step_id"] != expected_step:
+                raise StateError("Hybrid approval receipt task or step mismatch.")
+            if plan_version is not None and row["plan_version"] != plan_version:
+                raise StateError("Hybrid approval receipt plan version mismatch.")
+            if action_type is not None and row["action_type"] != action_type:
+                raise StateError("Hybrid approval receipt action type mismatch.")
+            if target_pid is not None and row["target_pid"] != target_pid:
+                raise StateError("Hybrid approval receipt target PID mismatch.")
+            if target_hwnd is not None and row["target_hwnd"] != target_hwnd:
+                raise StateError("Hybrid approval receipt target HWND mismatch.")
+            if not hmac.compare_digest(row["approval_hash"], str(proposal_digest)):
+                raise StateError("Hybrid approval receipt proposal digest mismatch.")
+            if not hmac.compare_digest(row["evidence_sha256"], str(evidence_sha256)):
+                raise StateError("Hybrid approval receipt evidence mismatch.")
+            if row["risk_level"] != risk:
+                raise StateError("Hybrid approval receipt risk level mismatch.")
+            if not row["approved"]:
+                raise StateError("Hybrid proposal was denied by the user.")
+            if row["consumed_at"] is not None:
+                raise StateError("Hybrid approval receipt has already been consumed.")
+            if row["expires_at"] <= current:
+                raise StateError("Hybrid approval receipt has expired.")
+            updated = con.execute(
+                """UPDATE v4_approval_receipts SET consumed_at=?
+                   WHERE approval_id=? AND scope='hybrid' AND consumed_at IS NULL AND expires_at>?""",
+                (current, approval_id, current),
+            )
+            if updated.rowcount != 1:
+                raise StateError("Hybrid approval receipt was consumed concurrently or expired.")
             return dict(row)
         return self._write(consume)
+
+    def list_hybrid_approval_receipts(self, session_id: str) -> tuple[dict, ...]:
+        """List safe hybrid receipt metadata from the unified approval ledger."""
+        if not isinstance(session_id, str) or not session_id or len(session_id) > 128:
+            raise StateError("A valid hybrid session ID is required.")
+        return self._read(lambda con: tuple(
+            dict(row) for row in con.execute(
+                """SELECT approval_id,owner_id AS session_id,proposal_id,
+                          approval_hash AS proposal_digest,evidence_sha256,
+                          risk_level,channel,approved,expires_at,consumed_at,created_at,
+                          task_id,step_id,plan_version,action_type,target_pid,target_hwnd
+                   FROM v4_approval_receipts
+                   WHERE scope='hybrid' AND owner_id=?
+                   ORDER BY created_at,approval_id""",
+                (session_id,),
+            ).fetchall()
+        ))
+
+    def redact_node_outputs(self, plan_id: str, node_id: str, output_names) -> tuple[str, ...]:
+        """Remove selected outputs from historical JSON without changing node state.
+
+        Used when a newer sensitivity contract determines that older history
+        contains values that must no longer remain durable.
+        """
+        if not isinstance(plan_id, str) or not plan_id or not isinstance(node_id, str) or not node_id:
+            raise StateError("A valid plan and node ID are required.")
+        if not isinstance(output_names, (set, frozenset, tuple, list)):
+            raise StateError("Output names must be a collection of strings.")
+        names = set(output_names)
+        if not names or any(
+            not isinstance(name, str) or not name or len(name) > 80 for name in names
+        ):
+            raise StateError("At least one valid output name is required.")
+        now = utc_now()
+
+        def redact(con):
+            row = con.execute(
+                "SELECT state,output_json FROM v4_plan_nodes WHERE plan_id=? AND node_id=?",
+                (plan_id,node_id),
+            ).fetchone()
+            if row is None:
+                raise StateError("Unknown plan node.")
+            if not row["output_json"]:
+                return ()
+            try:
+                outputs = json.loads(row["output_json"])
+            except (TypeError, json.JSONDecodeError):
+                raise StateError("Persisted node outputs are corrupt; refusing redaction.") from None
+            if not isinstance(outputs, dict):
+                raise StateError("Persisted node outputs have an invalid shape.")
+            removed = tuple(sorted(names & set(outputs)))
+            if not removed:
+                return ()
+            for name in removed:
+                outputs.pop(name, None)
+            con.execute(
+                "UPDATE v4_plan_nodes SET output_json=?,updated_at=? WHERE plan_id=? AND node_id=?",
+                (_json_dump(outputs),now,plan_id,node_id),
+            )
+            con.execute(
+                """INSERT INTO v4_state_events
+                   (plan_id,node_id,from_state,to_state,event_code,created_at)
+                   VALUES (?,?,?,?,?,?)""",
+                (plan_id,node_id,row["state"],row["state"],"SENSITIVE_OUTPUT_REDACTED",now),
+            )
+            return removed
+        return self._write(redact)
 
     def add_artifact(
         self, plan_id: str, *, relative_path: str, sha256: str, size_bytes: int,

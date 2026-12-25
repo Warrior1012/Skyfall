@@ -27,6 +27,44 @@ def _require_windows():
     if os.name != "nt":
         raise DesktopAutomationError("Skyfall V2 desktop automation requires Windows 10/11.")
 
+def _ensure_per_monitor_dpi_awareness_v2():
+    """Keep this thread's Win32 geometry APIs in physical PMv2 coordinates."""
+    _require_windows()
+    try:
+        import ctypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        set_context = user32.SetThreadDpiAwarenessContext
+        get_context = user32.GetThreadDpiAwarenessContext
+        are_equal = user32.AreDpiAwarenessContextsEqual
+        set_context.argtypes = [ctypes.c_void_p]
+        set_context.restype = ctypes.c_void_p
+        get_context.argtypes = []
+        get_context.restype = ctypes.c_void_p
+        are_equal.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        are_equal.restype = ctypes.c_bool
+
+        per_monitor_v2 = ctypes.c_void_p(-4)
+        previous = set_context(per_monitor_v2)
+        if not previous:
+            error_code = ctypes.get_last_error()
+            raise DesktopAutomationError(
+                f"Windows could not set Per-Monitor DPI Awareness v2 (error {error_code})."
+            )
+        current = get_context()
+        if not are_equal(current, per_monitor_v2):
+            set_context(previous)
+            raise DesktopAutomationError(
+                "Windows did not activate Per-Monitor DPI Awareness v2; coordinate capture is blocked."
+            )
+    except DesktopAutomationError:
+        raise
+    except Exception as exc:
+        raise DesktopAutomationError(
+            f"Per-Monitor DPI Awareness v2 could not be verified ({type(exc).__name__})."
+        ) from None
+
+
 def _active_window():
     _require_windows()
     try:
@@ -124,6 +162,7 @@ def _window_handle(window):
 
 
 def _context(safety_gate, target=None):
+    _ensure_per_monitor_dpi_awareness_v2()
     if safety_gate is None or not callable(getattr(safety_gate, "assert_capture_allowed", None)):
         raise DesktopAutomationError("A privacy SafetyGate is required for desktop observation.")
     if target:
@@ -302,6 +341,69 @@ def observe_active_window(safety_gate, *, target=None, max_elements: int = 80, s
     window, context = _context(safety_gate, target=target)
     return _observe_window(window, context, max_elements=max_elements, stop_check=stop_check)
 
+def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: int = 80, stop_check=None):
+    """Return ephemeral, privacy-filtered UIA metadata for hybrid action contracts.
+
+    No screenshots or control values are captured. _context() applies the
+    existing privacy gate before UIA traversal and validates browser origins.
+    Password Edit controls are marked sensitive; an unknown IsPassword value
+    causes a fail-closed error.
+    """
+    _stop(stop_check)
+    if type(max_elements) is not int or not 1 <= max_elements <= 80:
+        raise DesktopAutomationError("Hybrid UIA observation is limited to 1–80 controls.")
+    window, context = _context(safety_gate, target=target)
+    records = []
+    try:
+        for control in _iter_controls(
+            window, max_nodes=max_elements, timeout_seconds=1.5,
+            stop_check=stop_check, raise_on_limit=False,
+        ):
+            _stop(stop_check)
+            try:
+                record = _element_record(control)
+                sensitive = False
+                if str(record.get("control_type") or "").casefold() == "edit":
+                    try:
+                        sensitive = _is_password_edit_control(control, control.element_info)
+                    except Exception as exc:
+                        raise SafetyError(
+                            "E_PRIV_02",
+                            "Hybrid observation blocked because Edit sensitivity could not be verified.",
+                        ) from exc
+                if record["name"] or record["control_type"]:
+                    records.append({
+                        "name": record["name"][:160],
+                        "control_type": record["control_type"][:40],
+                        "automation_id": record["automation_id"][:100],
+                        "enabled": record["enabled"],
+                        "visible": record["visible"],
+                        "sensitive": sensitive,
+                        "bounds": record.get("bounds"),
+                    })
+            except SafetyError:
+                raise
+            except Exception:
+                continue
+    except SafetyError:
+        raise
+    except Exception as exc:
+        raise DesktopAutomationError(
+            f"Hybrid UIA observation failed ({type(exc).__name__})."
+        ) from None
+    return {
+        "window": {
+            "title_sha256": hashlib.sha256(context["title"].casefold().encode("utf-8")).hexdigest(),
+            "process_name": context["process_name"],
+            "process_id": context["process_id"],
+            "hwnd": context["hwnd"],
+        },
+        "elements": records,
+        "element_count": len(records),
+        "uia_fingerprint": _fingerprint(records),
+        "source": "uia",
+    }
+
 def _window_is_foreground(window):
     try:
         import win32gui
@@ -312,16 +414,20 @@ def _window_is_foreground(window):
         return False
 
 
-def click_control_exact(name: str, safety_gate, *, window_target=None, control_type: str = "", stop_check=None):
+def click_control_exact(name: str, safety_gate, *, window_target=None, control_type: str = "", automation_id: str = "", expected_fingerprint: str = "", stop_check=None):
     """Search the full UIA tree; prefer InvokePattern and only use click_input in foreground."""
     wanted = (name or "").strip()
     if not wanted:
         raise DesktopAutomationError("Control name cannot be empty.")
+    if automation_id and (not isinstance(automation_id, str) or len(automation_id) > 100):
+        raise DesktopAutomationError("Automation ID is invalid or too long.")
     _stop(stop_check)
     if window_target:
         focus_target_window(window_target, safety_gate, stop_check=stop_check)
     window, context = _context(safety_gate, target=window_target)
     before = _observe_window(window, context, stop_check=stop_check)
+    if expected_fingerprint and before["fingerprint"] != expected_fingerprint:
+        raise DesktopAutomationError("The UIA fingerprint changed immediately before clicking.")
     matches = []
     try:
         for control in _iter_controls(window, max_nodes=5000, timeout_seconds=3.0, stop_check=stop_check):
@@ -333,6 +439,7 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
             if (record["name"].casefold() == wanted.casefold()
                 and record["control_type"] in CLICKABLE_CONTROL_TYPES
                 and (not control_type or record["control_type"].casefold() == control_type.casefold())
+                and (not automation_id or record["automation_id"] == automation_id)
                 and record["enabled"] and record["visible"]):
                 matches.append(control)
     except Exception as exc:
@@ -573,8 +680,10 @@ def _crop_to_window(frame, window_bounds, monitor_bounds):
     return np.ascontiguousarray(frame[top:bottom, left:right])
 
 
-def capture_screen(safety_gate, *, target=None, stop_check=None):
-    """Capture and crop the selected window from its containing monitor; frame remains in memory."""
+def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target: bool = True):
+    """Capture a selected window; scoped read-only callers may require it already foreground."""
+    if type(activate_target) is not bool:
+        raise DesktopAutomationError("activate_target must be a boolean.")
     _stop(stop_check)
     # Resolve and privacy-check the target before changing foreground focus.
     # Password inspection also happens before activation so sensitive windows
@@ -583,7 +692,7 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
     _stop(stop_check)
     _assert_no_password_fields(window, stop_check=stop_check)
 
-    if target:
+    if target and activate_target:
         focus_target_window(
             target, safety_gate, stop_check=stop_check,
             _prevalidated=(window, context),
@@ -591,6 +700,8 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
 
     try:
         import win32gui
+        import win32api
+        import win32con
         hwnd = int(context.get("hwnd") or _window_handle(window))
         # DXcam captures the monitor, then Skyfall crops to the target window.
         # A different foreground HWND could cover the target and contaminate
@@ -632,11 +743,22 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
         height, width = cropped.shape[:2]
         frame_origin = (max(monitor_bounds[0], window_bounds[0]),
                         max(monitor_bounds[1], window_bounds[1]))
+        virtual_left = int(win32api.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN))
+        virtual_top = int(win32api.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN))
+        virtual_width = int(win32api.GetSystemMetrics(win32con.SM_CXVIRTUALSCREEN))
+        virtual_height = int(win32api.GetSystemMetrics(win32con.SM_CYVIRTUALSCREEN))
+        if virtual_width <= 0 or virtual_height <= 0:
+            raise DesktopAutomationError("Windows did not provide valid virtual desktop bounds.")
         return cropped, {"window": context, "width": int(width), "height": int(height),
                          "stored": False, "monitor_device_idx": device_idx,
                          "monitor_output_idx": output_idx, "cropped": True,
                          "frame_origin": [int(frame_origin[0]), int(frame_origin[1])],
-                         "window_bounds": [int(value) for value in window_bounds]}
+                         "window_bounds": [int(value) for value in window_bounds],
+                         "virtual_screen_bounds": [
+                             virtual_left, virtual_top,
+                             virtual_left + virtual_width, virtual_top + virtual_height,
+                         ],
+                         "dpi_scale": [1.0, 1.0]}
     except DesktopAutomationError:
         raise
     except Exception as exc:

@@ -273,3 +273,46 @@ def test_network_read_only_receives_untrusted_outputs_without_exfiltration_escal
     )
     assert decision.risk_level == RiskLevel.L2_CONFIRM
     assert decision.approval_hash is not None
+
+
+def test_sensitive_param_contract_taints_only_declared_output_dependencies():
+    registry = SkillRegistry([
+        SkillSpec(
+            "read_private", 1, "Read a private local input.",
+            params=(ParamSpec("path", ValueType.STRING, sensitive=True),),
+            outputs=(
+                OutputSpec("content", ValueType.STRING, taint_from_params=("path",)),
+                OutputSpec("public_marker", ValueType.BOOLEAN, taint_from_params=()),
+            ),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    registry.freeze()
+    node = TaskNode("read", "read_private", {"path": "C:/private/notes.txt"})
+    ledger = TaintLedger()
+    recorded = ledger.record_outputs("read", registry.get("read_private"), node.params)
+
+    assert recorded["content"] == frozenset({TaintLabel.SENSITIVE})
+    assert recorded["public_marker"] == frozenset()
+
+
+def test_sensitive_literal_param_escalates_external_write_to_l3():
+    registry = SkillRegistry([
+        SkillSpec(
+            "send_private", 1, "Send private data externally.",
+            params=(ParamSpec("body", ValueType.STRING, sensitive=True),),
+            base_risk=RiskLevel.L2_CONFIRM, side_effect=SideEffect.NETWORK,
+            uses_network=True, idempotent=False,
+        )
+    ])
+    registry.freeze()
+    node = TaskNode("send", "send_private", {"body": "private customer details"})
+    decision = PolicyGate(registry).assess(
+        plan_digest="c" * 64,
+        plan_id="sensitive-plan",
+        node=node,
+        resolved_params={"body": "private customer details"},
+    )
+    assert decision.risk_level == RiskLevel.L3_EXPLICIT
+    assert decision.requires_approval
+    assert decision.tainted_inputs == ("body",)

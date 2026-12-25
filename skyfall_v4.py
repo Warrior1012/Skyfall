@@ -8,7 +8,9 @@ from pathlib import Path
 from config import DATA_DIR
 from llm_provider import ProviderError
 from orchestrator.app import V4AppError, build_v4_session
+from orchestrator.action_contract import ExecutionMode
 from orchestrator.contracts import ParamRef, RiskLevel
+from orchestrator.windows_host import VisibleStopControl, WindowsHostError, build_windows_hybrid_runtime
 from orchestrator.locking import InstanceAlreadyRunning, SingleInstanceLock
 from orchestrator.memory import MemoryStore, MemoryStoreError
 from orchestrator.planner_llm import PlannerError
@@ -193,6 +195,91 @@ def _capture_voice_objective(*, confirmed: bool, listen=None, preflight=None):
         raise VoiceCommandError("Speech confidence is too low or unavailable; transcript discarded. Type the task instead.")
     return text_value, float(confidence)
 
+def _run_hybrid_task(session, objective: str) -> None:
+    """Run the opt-in one-step Windows UIA hybrid loop for one task."""
+    if not objective.strip() or len(objective) > 500:
+        print("Hybrid objective must contain 1–500 characters.")
+        return
+    print("\\nHybrid UIA task: " + objective)
+    print("Only UI Automation control metadata is sent to local Ollama; screenshots are not sent to the planner.")
+    mode_answer = input("Type LIVE to permit one-step Windows actions; anything else selects DRY_RUN > ").strip()
+    mode = ExecutionMode.LIVE if mode_answer == "LIVE" else ExecutionMode.DRY_RUN
+
+    def preview(proposal):
+        print("\\nUIA proposal:")
+        print(f"  Action: {proposal.action_type}")
+        print(f"  Target: {proposal.target_label}")
+        print(f"  Control window: {proposal.window.process_name} (PID {proposal.window.pid})")
+        print(f"  Computed risk: {proposal.risk_level.name}")
+        if proposal.action_type == "type_text":
+            try:
+                preview_value = runtime.secret_vault.peek(proposal.params.get("secret_ref", ""))
+            except Exception:
+                preview_value = "[unavailable; action will be blocked]"
+            print("  Exact text to enter: " + repr(preview_value))
+        print("  The proposal expires with its current UIA evidence.")
+
+    def approve(proposal, observation):
+        expected = "APPROVE" if proposal.risk_level == RiskLevel.L3_EXPLICIT else "YES"
+        print("\\nHuman approval required for exactly one action.")
+        print(f"  Type {expected} to authorize this action; NO denies it; any other input defers approval.")
+        answer = input("  > ").strip().upper()
+        if answer != expected:
+            if answer == "NO":
+                return runtime.approvals.record_decision(
+                    proposal.proposal_id, approved=False, channel="typed",
+                    current_observation=observation, reason="user_denied",
+                )
+            return None
+        return runtime.approvals.record_decision(
+            proposal.proposal_id, approved=True, channel="typed",
+            current_observation=observation, reason="console_typed_approval",
+        )
+
+    def verify_completion(task, observation, prior_results):
+        print("\\nThe local planner proposed no further action.")
+        print("Inspect the target application yourself before confirming completion.")
+        return input("Type DONE only if the requested outcome is visibly complete > ").strip() == "DONE"
+
+    runtime = build_windows_hybrid_runtime(
+        session,
+        objective=objective,
+        mode=mode,
+        approval_prompter=approve,
+        completion_verifier=verify_completion,
+        proposal_preview=preview,
+    )
+    stop_window = None
+    if mode == ExecutionMode.LIVE:
+        print("\\nLIVE mode: use the visible STOP SKYFALL window, double-tap Esc, or Ctrl+Alt+Esc to cancel.")
+        print("Ctrl+C also stops the CLI. Physical input during a dispatched action takes control away.")
+        print("Keep the target app visible and do not use a window containing secrets.")
+        if not runtime.start_windows_controls():
+            runtime.stop_windows_controls()
+            print("LIVE refused: native keyboard/mouse takeover hooks could not be installed.")
+            return
+        stop_window = VisibleStopControl(runtime.controller)
+        if not stop_window.start():
+            stop_window.stop()
+            runtime.stop_windows_controls()
+            print("LIVE refused: the visible STOP SKYFALL window could not be created.")
+            return
+    try:
+        result = runtime.loop.run()
+        print(f"\\nHybrid task status: {result.status}")
+        print(f"Steps: {result.steps}; dispatches: {result.metrics.dispatched}; replans: {result.metrics.replans}")
+        if result.error_code:
+            print("Result code: " + result.error_code)
+        if result.pending_proposal_id:
+            print("Pending approval proposal: " + result.pending_proposal_id)
+        if result.status == "outcome_unknown":
+            print("The action may have run. Inspect the application before taking any further action; Skyfall did not retry.")
+    finally:
+        if stop_window is not None:
+            stop_window.stop()
+        runtime.stop_windows_controls()
+
+
 def _handle_memory_command(memory, line: str) -> bool:
     """Handle explicit local-memory commands without involving the planner."""
     if not line.startswith(":"):
@@ -203,7 +290,7 @@ def _handle_memory_command(memory, line: str) -> bool:
         return False
 
     if command == ":help":
-        print("Commands: :voice (one-shot local task dictation), :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
+        print("Commands: :voice, :hybrid <task>, :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
         return True
     if memory is None:
         print("Local memory is unavailable on this SQLite build; no notes were stored.")
@@ -317,6 +404,20 @@ def main() -> int:
                         else:
                             print(f"Voice task not created: {exc}")
                         continue
+                if objective.startswith(":hybrid"):
+                    _, _, hybrid_objective = objective.partition(" ")
+                    if not hybrid_objective.strip():
+                        print("Usage: :hybrid <task objective>")
+                        continue
+                    try:
+                        _run_hybrid_task(session, hybrid_objective.strip())
+                    except (KeyboardInterrupt, EOFError):
+                        print("\\nHybrid task interrupted. Any uncertain action must be inspected before resuming.")
+                    except (WindowsHostError, ProviderError, PlannerError, V4AppError) as exc:
+                        print(f"Hybrid task not started or safely stopped: {type(exc).__name__}: {exc}")
+                    except Exception as exc:
+                        print(f"Hybrid task failed safely ({type(exc).__name__}).")
+                    continue
                 if _handle_memory_command(memory, objective):
                     continue
 

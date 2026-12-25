@@ -50,6 +50,19 @@ class PolicyReceipt:
     approved: bool
 
 
+@dataclass(frozen=True)
+class HybridPolicyDecision:
+    """Trusted policy result for one evidence-bound desktop action."""
+
+    action_type: str
+    risk_level: RiskLevel
+    requires_approval: bool
+    blocked: bool
+    reasons: tuple[str, ...]
+    target_pid: int
+    target_hwnd: int
+
+
 _SIDE_EFFECT_FLOOR = {
     SideEffect.NONE: RiskLevel.L1_AUTO,
     SideEffect.WORKSPACE_WRITE: RiskLevel.L2_CONFIRM,
@@ -109,6 +122,9 @@ class TaintLedger:
         if not isinstance(node_id, str) or not node_id:
             raise PolicyError("Output provenance requires a node ID.")
         inputs = self.input_taints(params)
+        sensitive_inputs = {
+            param.name for param in spec.params if param.sensitive
+        }
         recorded = {}
         for output in spec.outputs:
             source_names = (
@@ -117,6 +133,8 @@ class TaintLedger:
             labels = set()
             for source_name in source_names:
                 labels.update(inputs.get(source_name, ()))
+                if source_name in sensitive_inputs:
+                    labels.add(TaintLabel.SENSITIVE)
             if spec.reads_untrusted:
                 labels.add(TaintLabel.UNTRUSTED)
             if output.sensitive:
@@ -188,6 +206,149 @@ class PolicyGate:
         self.blocklist_provider = blocklist_provider
         self.approval_ttl_seconds = approval_ttl_seconds
 
+    @staticmethod
+    def classify_hybrid_action(action_type: str, params: Mapping[str, Any] | None = None) -> RiskLevel:
+        """Return the deterministic minimum risk for a bounded desktop action.
+
+        This is the sole hybrid action risk map. Planner-provided risk is never
+        consulted here and callers may only add stricter handling, never lower it.
+        """
+        values = params if isinstance(params, Mapping) else {}
+        if action_type == "inspect_window":
+            return RiskLevel.L1_AUTO
+        if action_type == "click_control":
+            return RiskLevel.L2_CONFIRM
+        if action_type == "type_text":
+            return RiskLevel.L3_EXPLICIT
+        if action_type == "scroll":
+            return RiskLevel.L2_CONFIRM
+        if action_type == "press_key":
+            key = str(values.get("key", "")).strip().upper()
+            allowed = {
+                "TAB", "ESC", "HOME", "END", "LEFT", "RIGHT", "UP", "DOWN",
+                "PAGEUP", "PAGEDOWN", "ENTER", "SPACE", "BACKSPACE",
+            }
+            if key not in allowed:
+                return RiskLevel.L4_NEVER
+            return RiskLevel.L3_EXPLICIT if key in {"ENTER", "SPACE", "BACKSPACE"} else RiskLevel.L2_CONFIRM
+        return RiskLevel.L4_NEVER
+
+    def assess_hybrid_action(self, proposal, *, context_text: str = "") -> HybridPolicyDecision:
+        """Evaluate a hybrid proposal through the V4 PolicyGate authority.
+
+        The method consumes only bounded proposal metadata. It never executes
+        input, creates approvals, or trusts the risk level supplied by a model.
+        Existing SafetyGate capture checks remain mandatory at observation time.
+        """
+        from .action_contract import ActionProposal
+
+        if not isinstance(proposal, ActionProposal):
+            raise PolicyError("Hybrid policy requires a validated ActionProposal.")
+        if not isinstance(context_text, str) or len(context_text) > 1000:
+            raise PolicyError("Hybrid policy context must be a bounded string of at most 1000 characters.")
+        window = proposal.window
+        if (
+            type(window.pid) is not int or window.pid <= 0
+            or type(window.handle) is not int or window.handle <= 0
+            or not isinstance(window.process_name, str) or not window.process_name
+        ):
+            raise PolicyError("Hybrid target window identity is incomplete; action blocked.")
+        if any(not isinstance(key, str) for key in proposal.params):
+            return HybridPolicyDecision(
+                proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                ("Desktop action parameter keys must be strings.",),
+                window.pid, window.handle,
+            )
+        parameter_keys = set(proposal.params)
+        if proposal.action_type == "click_control":
+            control_type = proposal.params.get("control_type")
+            if (
+                parameter_keys - {"control_type", "automation_id"}
+                or control_type not in {
+                    "Button", "Hyperlink", "TabItem", "MenuItem", "CheckBox", "RadioButton"
+                }
+            ):
+                return HybridPolicyDecision(
+                    proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                    ("Desktop click requires an allowlisted UIA control type and bounded parameters.",),
+                    window.pid, window.handle,
+                )
+        if proposal.action_type == "type_text":
+            if parameter_keys - {"secret_ref", "automation_id"}:
+                return HybridPolicyDecision(
+                    proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                    ("Only a SecretParamRef and AutomationId are allowed for text entry.",),
+                    window.pid, window.handle,
+                )
+            secret_ref = proposal.params.get("secret_ref")
+            if not isinstance(secret_ref, str) or not secret_ref.startswith("sv1:"):
+                return HybridPolicyDecision(
+                    proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                    ("Text entry requires an ephemeral SecretParamRef.",),
+                    window.pid, window.handle,
+                )
+        if proposal.action_type == "inspect_window" and parameter_keys:
+            return HybridPolicyDecision(
+                proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                ("Window inspection does not accept action parameters.",),
+                window.pid, window.handle,
+            )
+        if proposal.action_type == "press_key" and parameter_keys - {"key"}:
+            return HybridPolicyDecision(
+                proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                ("Key actions accept only an allowlisted key name.",),
+                window.pid, window.handle,
+            )
+        if proposal.action_type == "scroll":
+            if parameter_keys - {"direction", "steps"}:
+                return HybridPolicyDecision(
+                    proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                    ("Scroll actions accept only direction and bounded steps.",),
+                    window.pid, window.handle,
+                )
+            direction = proposal.params.get("direction")
+            steps = proposal.params.get("steps", 1)
+            if direction not in {"up", "down"} or type(steps) is not int or not 1 <= steps <= 5:
+                return HybridPolicyDecision(
+                    proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                    ("Scroll direction or step count is outside the bounded policy.",),
+                    window.pid, window.handle,
+                )
+        risk = self.classify_hybrid_action(proposal.action_type, proposal.params)
+        if risk == RiskLevel.L4_NEVER:
+            return HybridPolicyDecision(
+                proposal.action_type, risk, False, True,
+                ("Desktop action is outside the deterministic V4 allowlist.",),
+                window.pid, window.handle,
+            )
+
+        reasons = [f"V4 PolicyGate desktop-action floor: {risk.name}."]
+        if self.blocklist_provider is not None:
+            try:
+                entries = tuple(self.blocklist_provider())
+            except Exception as exc:
+                raise PolicyError(
+                    f"Privacy blocklist could not be read; desktop action blocked ({type(exc).__name__})."
+                ) from None
+            blocked_reason = _matches_block_all(
+                entries, f"{window.process_name} {proposal.target_label} {context_text}"
+            )
+            if blocked_reason:
+                reasons.append(blocked_reason)
+                return HybridPolicyDecision(
+                    proposal.action_type, RiskLevel.L4_NEVER, False, True,
+                    tuple(reasons), window.pid, window.handle,
+                )
+        return HybridPolicyDecision(
+            action_type=proposal.action_type,
+            risk_level=risk,
+            requires_approval=risk >= RiskLevel.L2_CONFIRM,
+            blocked=False,
+            reasons=tuple(reasons),
+            target_pid=window.pid,
+            target_hwnd=window.handle,
+        )
+
     def record_node_outputs(self, node: TaskNode) -> dict[str, frozenset[TaintLabel]]:
         spec = self.registry.get(node.skill_name)
         return self.taint_ledger.record_outputs(node.node_id, spec, node.params)
@@ -240,6 +401,10 @@ class PolicyGate:
             input_taints = self.taint_ledger.input_taints(node.params)
         except PolicyError:
             raise
+        input_taints = dict(input_taints)
+        for param in spec.params:
+            if param.sensitive and param.name in input_taints:
+                input_taints[param.name] = input_taints[param.name] | frozenset({TaintLabel.SENSITIVE})
 
         reasons = [f"Base skill risk: {spec.base_risk.name}."]
         risk = max(spec.base_risk, _SIDE_EFFECT_FLOOR[spec.side_effect])

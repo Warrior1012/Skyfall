@@ -118,10 +118,21 @@ class V4Session:
             quota_bytes=4 * 1024 ** 3,
             max_artifact_bytes=2 * 1024 ** 3,
         )
-        return self.executor.run(
-            proposal.validated_plan, plan_id=proposal.plan_id, workspace=workspace,
-            approval_handler=approval_handler, cancellation=cancellation,
-        )
+        try:
+            result = self.executor.run(
+                proposal.validated_plan, plan_id=proposal.plan_id, workspace=workspace,
+                approval_handler=approval_handler, cancellation=cancellation,
+            )
+        except Exception:
+            self.executor.clear_plan_secrets(proposal.plan_id)
+            raise
+        if result.status != "paused":
+            self.executor.clear_plan_secrets(proposal.plan_id)
+        return result
+
+    def close(self) -> None:
+        """Wipe ephemeral sensitive task payloads when the V4 session closes."""
+        self.executor.clear_all_secrets()
 
     def scan_recovery(self) -> RecoveryScan:
         """Inspect interrupted and paused work. This method never resumes execution."""

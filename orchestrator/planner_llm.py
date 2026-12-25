@@ -103,6 +103,34 @@ class ConstrainedPlanner:
             raise PlannerError("Registered skill catalog and objective exceed the planner prompt limit.")
         return prompt
 
+    def generate_bounded_text(
+        self, prompt: str, *, max_tokens: int = 256,
+        stop_check: Callable[[], None] | None = None,
+    ) -> str:
+        """Generate one bounded local-only text response for a typed sub-planner.
+
+        The caller owns the strict output schema validator. This method still
+        uses the injected local Ollama provider and never tries cloud fallback.
+        """
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise PlannerError("Bounded local prompt must be non-empty text.")
+        if len(prompt.encode("utf-8")) > MAX_PLANNER_PROMPT_BYTES:
+            raise PlannerError("Bounded local prompt exceeds the planner size limit.")
+        if type(max_tokens) is not int or not 1 <= max_tokens <= 512:
+            raise PlannerError("Bounded local output is limited to 1–512 tokens.")
+        if stop_check is not None:
+            stop_check()
+        raw = self._ollama_generate(
+            prompt, task_id=None, stop_check=stop_check, max_tokens=max_tokens,
+        )
+        if stop_check is not None:
+            stop_check()
+        if not isinstance(raw, str) or not raw.strip():
+            raise PlannerError("Local model returned an empty bounded response.")
+        if len(raw.encode("utf-8")) > 4096:
+            raise PlannerError("Local bounded response exceeds 4 KiB.")
+        return raw
+
     def propose(
         self,
         objective: str,

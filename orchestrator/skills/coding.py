@@ -233,9 +233,11 @@ def _execute_proposal(context: ExecutionContext, params: Mapping[str, Any],
     if not callable(local_generator):
         raise CodingSkillError("Local Ollama is not configured; code proposals are unavailable.")
     context.check_cancelled()
-    source_path, source_text, source_bytes = _read_source(context, params.get("source"))
+    source_path, source_text, source_bytes = _read_source(
+        context, context.read_sensitive_param("source"),
+    )
     suffix = PurePosixPath(source_path).suffix.casefold()
-    instruction = params.get("instruction")
+    instruction = context.read_sensitive_param("instruction")
     prompt = _build_prompt(PurePosixPath(source_path).name, source_text, instruction)
     context.check_cancelled()
     raw = local_generator(
@@ -291,7 +293,9 @@ def _verify_proposal(context: ExecutionContext, params: Mapping[str, Any],
     ):
         return False
     try:
-        source_path, source_text, source_bytes = _read_source(context, params.get("source"))
+        source_path, source_text, source_bytes = _read_source(
+            context, context.read_sensitive_param("source"),
+        )
         candidate = context.workspace.read_bytes(candidate_path, max_bytes=MAX_EDIT_BYTES)
         diff = context.workspace.read_bytes(diff_path, max_bytes=MAX_EDIT_BYTES)
         text = candidate.decode("utf-8")
@@ -415,8 +419,8 @@ def _execute_bundle_proposal(
     if not callable(local_generator):
         raise CodingSkillError("Local Ollama is not configured; multi-file code proposals are unavailable.")
     context.check_cancelled()
-    source_a = _read_source(context, params.get("source_a"))
-    source_b = _read_source(context, params.get("source_b"))
+    source_a = _read_source(context, context.read_sensitive_param("source_a"))
+    source_b = _read_source(context, context.read_sensitive_param("source_b"))
     if source_a[0] == source_b[0]:
         raise CodingSkillError("Multi-file proposals require two different imported artifacts.")
     sources = {"a": source_a, "b": source_b}
@@ -425,7 +429,7 @@ def _execute_bundle_proposal(
         raise CodingSkillError(
             f"Combined imported source exceeds the {MAX_BUNDLE_SOURCE_CHARS}-character model context budget."
         )
-    instruction = params.get("instruction")
+    instruction = context.read_sensitive_param("instruction")
     prompt = _build_bundle_prompt(sources, instruction)
     context.check_cancelled()
     raw = local_generator(
@@ -493,7 +497,7 @@ def _verify_bundle_proposal(
         ):
             return False
         try:
-            source = _read_source(context, params.get(f"source_{key}"))
+            source = _read_source(context, context.read_sensitive_param(f"source_{key}"))
             candidate = context.workspace.read_bytes(candidate_path, max_bytes=MAX_EDIT_BYTES)
             candidate_text = candidate.decode("utf-8")
             suffix = PurePosixPath(source[0]).suffix.casefold()

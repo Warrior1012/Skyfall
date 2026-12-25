@@ -2,363 +2,113 @@
 
 **Windows-first · Local-first · Safety-first desktop automation**
 
-Skyfall is an early-stage Windows desktop automation project. It is being built toward a desktop operator that can discover applications, inspect their state, perform bounded actions, verify outcomes, and accept user corrections.
+Skyfall is an experimental Windows desktop agent project. It combines a deterministic task engine with bounded desktop automation, local inference, privacy controls, and human approval. The goal is to let a user describe a task, inspect the proposed work, approve consequential actions, and verify the result.
 
-Skyfall is **not yet a general autonomous agent**. The command router is deterministic and allowlisted. P0–P3 capabilities are now present on `main`, but they remain bounded tools with explicit limitations; they do not amount to autonomous multi-step planning.
+**Security boundary:** Skyfall is **not a sandbox** and is **not a general natural-language computer-use operator**. Any permitted action runs with the current Windows user's privileges. Use it only with explicit task scope, supervised approvals and disposable test data until release acceptance is complete.
 
-| Project detail | Current value |
+Skyfall is **not yet a universal or production-ready desktop operator**. Application support depends on Windows accessibility (UIA), the exact workflow, and explicit safety boundaries. Unsupported or ambiguous targets must be rejected rather than guessed.
+
+---
+
+## Current project status
+
+| Item | Current state |
 |---|---|
-| Platform | Windows 10 / 11 |
-| Language | Python 3.11 recommended |
-| Interface | PowerShell / terminal CLI |
-| Default privacy mode | `PRIVATE` |
-| Persistence | SQLite |
-| Default inference | Local/offline where supported; no cloud fallback in PRIVATE mode |
 | Repository | [Warrior1012/Skyfall](https://github.com/Warrior1012/Skyfall) |
+| Active hybrid development branch | `v4-hybrid-runtime` |
+| Hybrid review | [Draft PR #17](https://github.com/Warrior1012/Skyfall/pull/17) |
+| PR base | `v4-foundation` |
+| Default branch | `main` |
+| Platform | Windows 10/11; Windows 11 is the primary target |
+| Python | 3.11 |
+| Default privacy mode | `PRIVATE` |
+| Hybrid execution default | `DRY_RUN` |
+| Local inference | Ollama; no silent cloud fallback |
+| Release status | Development/review branch; not production-ready |
 
----
-
-## Contents
+**Branch warning:** the V4 hybrid work is on `v4-hybrid-runtime`, based on `v4-foundation`. It is not merged into `main`. Do not assume that a feature documented for the review branch exists on `main`.
 
-- [Project status](#project-status)
-- [Capabilities by phase](#capabilities-by-phase)
-- [Architecture](#architecture)
-- [Execution flow](#execution-flow)
-- [Safety and privacy](#safety-and-privacy)
-- [Requirements and installation](#requirements-and-installation)
-- [Run Skyfall](#run-skyfall)
-- [Command reference](#command-reference)
-- [Voice input setup](#voice-input-setup)
-- [Testing and acceptance](#testing-and-acceptance)
-- [Known limitations](#known-limitations)
-- [Roadmap](#roadmap)
-- [Development principles](#development-principles)
-
----
+The maintained implementation checklist is in [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md). The documentation index is [docs/README.md](docs/README.md).
 
-## Project status
+## What is in the repository
 
-### What is on `main`
+### V1/V2 safe desktop foundation
 
-The current `main` branch contains the V1 safe core, V2 desktop-observation foundation, and the merged P0–P3 capabilities:
+The legacy Windows CLI and safety foundation provide:
 
-- Deterministic command routing; unsupported instructions are rejected rather than run as shell commands.
-- Windows application discovery and launch, URL opening, bounded folder lookup, file search, and numbered selection when results are ambiguous.
-- SQLite task, step, settings, provider-usage, artifact, and security-event persistence.
-- Privacy modes, permission levels, hard-block rules, and cooperative stop controls.
-- Windows UI Automation (UIA) window discovery, bounded observation, and exact-name control clicking.
-- Privacy-gated, confirmation-gated DXcam capture cropped to the selected window and held in memory.
-- Local RapidOCR / ONNX Runtime CPU text recognition.
-- Generic foreground keyboard/mouse input, bounded coordinate actions, and exact unique OCR-grounded text clicking.
-- Opt-in Windows cross-application acceptance tests for UIA, capture, and OCR.
-- Local OpenCV geometric visual candidates, exposed through screen analysis and a dedicated command.
-- Optional, explicitly confirmed push-to-talk voice input using local VAD and CPU transcription.
-- **V3 (branch `v3-voice-creator`, not yet merged):** hands-free voice sessions (wake word, Hindi/Hinglish commands, spoken confirmations, spoken stop), local text-to-speech, and deterministic creator tools for FFmpeg video edits, HTML pages/thumbnails and Blender low-poly characters.
-- **V2.1 audit fixes (same branch):** audit rows for input/voice actions now save, monthly budget no longer forgets spend, safer window targeting, stricter risky-click approval.
+- Deterministic command routing and allowlisted application/file operations.
+- SQLite task history, audit records, configuration and security events.
+- Privacy modes, permission checks, blocklists and cancellation controls.
+- Windows UI Automation (UIA) inspection and exact-control operations.
+- Privacy-gated window capture, local OCR and OpenCV geometric candidates.
+- Bounded keyboard/mouse input and optional local voice input.
 
-These are controlled, bounded capabilities. Skyfall does not yet plan and execute arbitrary multi-step tasks autonomously.
+These features are bounded tools; they do not turn arbitrary natural-language requests into unrestricted shell or desktop actions.
 
-### Implemented phases on `main`
+### V3 voice and creator components
 
-| Phase | Scope | GitHub status |
-|---|---|---|
-| V1 / V1.1 | Safe core, Windows/file tools, SQLite, privacy and permission hardening | On `main` |
-| V2.0-alpha | UIA observation, privacy-gated screen capture, OCR, controlled UIA clicks | On `main` |
-| P0 | Generic desktop input, OCR-grounded text click, traversal/stop/privacy hardening | Merged ([PR #1](https://github.com/Warrior1012/Skyfall/pull/1)) |
-| P1 | Opt-in real-Windows cross-application acceptance suite | Merged ([PR #7](https://github.com/Warrior1012/Skyfall/pull/7)) |
-| P2 | Local OpenCV geometric visual-control candidate detection | Merged ([PR #8](https://github.com/Warrior1012/Skyfall/pull/8)) |
-| P3 | Local push-to-talk voice command input | Merged ([PR #9](https://github.com/Warrior1012/Skyfall/pull/9)) |
-| V2.1 | Audit fixes: DB layer migration, budget retention, window targeting, risky-label approval, search roots | Branch `v3-voice-creator` |
-| V3 | Hands-free voice (wake word, TTS, spoken confirm/stop, Hindi/Hinglish) and creator tools (FFmpeg, HTML/thumbnail, Blender) | Branch `v3-voice-creator` |
+The repository contains local voice and creator components, including optional Whisper/VAD/SAPI integration and scoped creator workflows for FFmpeg, HTML/thumbnail generation and Blender. Voice dependencies are separate from the core install. The V4 hybrid runtime does not yet provide a complete continuous voice-controlled desktop session. The V3.1 natural-language understanding/planning layer remains planned, not implemented; deterministic phrase normalization is not a general NLU system.
 
-P1 is an acceptance-testing phase, **not** the autonomous task planner. Hosted CI validates the automated suite; interactive desktop and physical microphone acceptance still require testing on a real Windows machine.
+### V4 guided task engine
 
----
+The V4 foundation on `v4-foundation` and its descendant review branch includes:
 
-## Capabilities by phase
+- Versioned typed contracts and a frozen skill registry.
+- Strict local-Ollama plan proposals and deterministic validation.
+- V4 `PolicyGate`, SQLite `StateStore`, typed single-use approvals and output taint/provenance.
+- Sequential DAG execution, task workspaces, artifact hashes/quotas and conservative recovery.
+- Desktop, file-import, research, coding-proposal, creator, memory and editable PowerPoint skill families.
 
-### V1.0 — Safe-core foundation
+The coding proposal workflow is review-only: it produces candidate files/diffs in a workspace; it does not silently modify an arbitrary repository or run arbitrary generated code.
 
-The original core is organized around six responsibilities:
+### V4 hybrid desktop runtime (`v4-hybrid-runtime`)
 
-- `agent.py` — CLI entry point and task execution.
-- `router.py` — deterministic parsing of supported commands.
-- `llm_provider.py` — optional provider adapters, separated from OS execution.
-- `safety.py` — privacy policy, permission checks, and stop controls.
-- `tools.py` — Windows and filesystem operations.
-- `db.py` — SQLite persistence and audit records.
+The review branch adds an opt-in hybrid UIA runtime:
 
-The V1 architecture established a local-first default, a fail-closed command policy, permission levels, task history, and separation between model providers and Windows actions.
+- Bounded observe → propose → review → re-observe → dispatch → verify flow.
+- Evidence-bound action proposals, short-lived observations and UIA fingerprint revalidation.
+- Exact visible UIA control clicks and approved text entry into non-sensitive Edit controls.
+- Native Windows input monitoring, user-takeover handling, held-input release and visible Stop control.
+- Observation-local numbered UIA candidates; duplicate/ambiguous controls are excluded.
+- OCR/OpenCV visual hints and Set-of-Mark overlays. OCR and geometry hints are **not** directly actionable.
+- Explicit crop/window/virtual-desktop coordinate transforms and a coarse frame-change gate.
+- Optional local Ollama VLM selection, disabled unless `OLLAMA_VISION_MODEL` is configured. It may select a current UIA-backed candidate; it cannot return click coordinates or dispatch input.
+- Metadata-only hybrid approval receipts and an ephemeral process-local SessionVault.
+- A restricted localhost JSON-RPC/MCP-style surface and a Windows stdio Host entry point.
 
-### V1.1 — Reliability and security hardening
+### Important current architecture boundary
 
-The V1.1 series improved:
+The V4 DAG executor and hybrid desktop path now use the same session `PolicyGate` instance for hybrid action risk and LIVE dispatch. `SafetyGate` remains the pre-capture privacy/cloud policy layer. DAG and hybrid approval writes use the schema-v3 `v4_approval_receipts` ledger, with metadata-only, target-bound, single-use receipts. Sensitive V4 DAG `ParamRef` inputs and inherited-sensitive outputs now use plan-scoped `SecretParamRef` handles and per-skill capabilities; sensitive output values are excluded from SQLite history. Executable hybrid proposals remain process-local and cannot resume after restart. M21 is still partial pending a full secret-consumer audit and Windows acceptance.
 
-- Privacy blocklist seeding for sensitive apps, browser contexts, and financial/password-related windows.
-- Fail-closed permission classification and hard-block patterns for destructive system operations.
-- Path validation for UNC/device paths and executable/script launches.
-- Provider endpoint, credential, privacy-mode, and budget checks.
-- SQLite WAL mode, foreign keys, constraints, indexes, connection cleanup, retention, and migrations.
-- Bounded file-search traversal, generated-directory exclusions, and cooperative stop checks.
-- Regression coverage for safety, database, provider, app-discovery, and file-selection behavior.
+### Scoped capture boundary
 
-### V1.1.1 — Application and folder discovery
-
-- Safe discovery of common Windows applications and popular installed apps.
-- Trusted executable locations and exact Start Menu shortcut lookup.
-- Restricted system utilities and command shells remain blocked from ordinary app launch.
-- Folder lookup by name with bounded depth and excluded system/dependency directories.
-- Numbered candidate selection when multiple folders match; no silent guessing.
-
-### V1.1.2 — File-search selection
-
-- Search returns files by name, not directory names.
-- Results show numbered choices and full paths.
-- The user selects a result or enters `0` to cancel.
-- Invalid selection is rejected and requested again.
-- The selected path still passes path-safety and permission checks.
-- Executable and script files require explicit approval.
-
-### V2.0-alpha — Desktop observation and controlled UIA
-
-Implemented on `main`:
-
-- Active and selected top-level window discovery.
-- Target resolution by process name, title text, PID, or HWND.
-- Bounded UIA metadata observation: visible controls, names, types, automation IDs, enabled state, bounds, and a fingerprint.
-- Browser URL discovery for supported browsers. Capture fails closed if the URL cannot be verified.
-- Privacy checks before UIA inspection or capture.
-- DXcam monitor/output selection, selected-window crop, in-memory frame handling, and camera cleanup.
-- OpenCV frame comparison as a supporting signal after a UIA click.
-- Local RapidOCR / ONNX Runtime CPU text extraction with confidence and desktop-coordinate bounds.
-- An expected-text postcondition for a bounded single click-and-check workflow.
-
-A UIA or frame change is evidence that the interface changed; it does not prove that the user's broader goal was completed.
-
-### P0 — Generic input and privacy hardening (on main)
-
-Implemented capabilities:
-
-- Foreground-window text entry.
-- Validated key combinations, with protected Windows secure-attention sequence blocked.
-- Bounded scrolling.
-- Coordinate clicks restricted to the selected window's bounds.
-- Exact unique OCR-text matching before a coordinate click.
-- Cooperative stop checks around input dispatch.
-- Bounded UIA traversal and capture blocking when the standard UIA IsPassword property marks an Edit control as a password; unavailable/erroring metadata fails closed.
-
-Input dispatch is reported as dispatched, not as semantic success. Some UIA providers expose eager descendant enumeration that can block inside the provider before Python can enforce a timeout.
-
-### P1 — Real Windows acceptance suite (on main)
-
-Implemented opt-in test framework for real, interactive desktop applications:
-
-- Opt-in tests for actual app-window resolution, UIA observation, in-memory capture, and local OCR.
-- Configurable process targets via `SKYFALL_TEST_APP_TARGETS`.
-- Browser URL verification against a local test fixture.
-- A real-browser Observe-Act-Verify acceptance test: confirm initial text, invoke one exact UIA button, then require the expected OCR postcondition.
-- Instructions and app matrix in [tests/CROSS_APP_ACCEPTANCE.md](tests/CROSS_APP_ACCEPTANCE.md).
-
-These tests are deliberately separate from ordinary CI because a GitHub-hosted runner does not provide a dependable interactive user desktop. Calculator may be hosted by `ApplicationFrameHost.exe`; process names should be verified rather than assumed.
-
-### P2 — Visual control candidates (on main)
-
-Implemented local OpenCV geometry analysis:
-
-- Finds plausible rectangular or compact regions from image edges and contours.
-- Returns candidate bounds, center coordinates, and heuristic ranking scores.
-- Integrates with screen analysis and the `detect visual controls` command.
-- Keeps frames in memory and does not call a cloud vision API.
-
-This is **not** a trained object detector or a visual-language model. It does not know whether a candidate is a Save button, icon, card, or decoration. Scores are heuristics, not probabilities. Candidate detection is observation-only; it does not automatically click a candidate.
-
-### P3 — Local voice command input (on main)
-
-Implemented push-to-talk voice input:
-
-1. User types `voice` in the CLI.
-2. Skyfall asks for L2 confirmation before microphone capture.
-3. The default microphone is sampled at 16 kHz.
-4. Silero VAD detects speech and trailing silence.
-5. Faster-Whisper transcribes the in-memory audio on CPU using `int8`.
-6. The transcript is passed through the same deterministic command router and action safety checks as typed text.
-7. Unsupported or ambiguous wording is rejected; Skyfall does not invent an action.
-
-Voice input is command dictation, not an always-listening assistant. There is no wake-word service, continuous conversation, TTS, or free-form LLM task planner in this phase.
-
----
-
-### V2.1 — Audit fixes (on branch `v3-voice-creator`)
-
-- `task_steps` now accepts the layers the agent really uses (`INPUT`, `VISUAL_INPUT`, `VOICE_LOCAL`, `CREATOR`). Before this fix, audit rows for P0 input actions, OCR clicks and voice actions failed to save (the error was swallowed). Existing databases are migrated automatically (schema version 3).
-- `update_task` changes only the fields it is given, so a status update no longer wipes a saved checkpoint.
-- The monthly spend cap keeps the current month's cost rows (they hold no prompt content), so startup cleanup cannot make Skyfall forget spend.
-- App targeting prefers a real process match; a browser tab whose title contains the app name no longer shadows the app. Confirmation prompts show the window that will be acted on.
-- Clicking a control whose label means delete / send / pay / submit / install / reset etc. needs explicit approval (L3), not just YES.
-- More dangerous file types are treated as executable (macro Office files, `.chm`, `.iso`, `.vhd(x)`, `.appx`, `.rdp`, `.settingcontent-ms`, `.library-ms`, `.search-ms`, and others).
-- File search also covers Desktop/Documents/Downloads redirected into OneDrive.
-
-### V3 — Hands-free voice and creator tools (on branch `v3-voice-creator`)
-
-**Voice (all local; audio is never saved):**
-
-- `voice session` starts hands-free control after a typed L2 YES (or run `python agent.py --voice`). Say the wake word **“Skyfall”** then a command. Speech without the wake word is discarded.
-- Commands can be English, Hindi (Devanagari) or Hinglish, for example “Skyfall, notepad kholo”, “resume dhundo”, “windows dikhao”. **`voice_normalizer.py` is a deterministic phrase normalizer** (fixed patterns and word lists) that rewrites a small set of known phrasings into the existing router commands. It is **not a general natural-language-understanding system and not a task planner**: it does not support arbitrary natural-language requests or multi-step workflows, and anything it does not recognise is refused, never guessed. A separate V3.1 layer (local NLU + task planning that produces validated, structured tool plans for the existing router and safety gate) is planned but **not implemented**.
-- Confirmations are spoken: L2 needs a clear “yes / haan”; L3 needs “approve” plus a random two-digit code read aloud, so TV audio or a stray “yes” cannot approve a dangerous action. Unclear, noisy or low-confidence answers count as **no**.
-- Numbered file/folder choices can be answered by voice (“two”, “दो”, “cancel”).
-- While an action runs, a stop-word watcher listens for “stop / ruko / रुको” and triggers the same stop signal as Ctrl+Alt+Esc.
-- Results are spoken as short privacy-safe summaries; OCR/UI text is never read aloud and full folder paths are shortened to file names.
-- Text-to-speech uses Windows SAPI (no network). Hindi text is only spoken if a Hindi voice is installed.
-- Transcripts carry a confidence score; the Whisper model is loaded once per run. CUDA is opt-in with `SKYFALL_WHISPER_DEVICE=cuda`.
-
-**Creator tools (fixed templates, no model-written code):**
-
-- FFmpeg: `video info | trim | audio | vertical | compress | frame`. Runs without a shell, never overwrites, writes only to the Skyfall creator folder, and verifies each output by probing it. NVENC is used when FFmpeg's `-encoders` listing (printed on stdout) reports a `h264_nvenc` encoder; if that encode fails (for example no NVIDIA GPU), Skyfall automatically retries with libx264. `SKYFALL_VIDEO_ENCODER` can force `libx264` or `h264_nvenc`.
-- Child processes: FFmpeg, Blender and the headless browser run in their own process group (POSIX) or Windows Job Object. On a stop request, timeout or Ctrl+C the **whole process tree** is terminated and reaped (with `taskkill /T /F` as a Windows fallback), and stragglers are cleaned up after a normal exit. The Windows branch is covered by mock-based unit tests on every platform plus an opt-in real-Windows test (`windows_real` in `tests/test_v3_review_fixes.py`, which runs in the Windows CI job).
-- HTML: `make html landing | portfolio | links` and `make thumbnail` (1280x720 PNG rendered by headless Edge/Chrome). All text is escaped, colours are validated, images are checked by their real file signature and embedded, and every page carries a Content-Security-Policy that blocks scripts and network access.
-- Blender: `make blender character robot | hero | creature` runs one shipped script in a separate background Blender process, with `PYTHON*`, `BLENDER_USER_*` and `BLENDER_SYSTEM_*` environment variables removed and the output folder as working directory. Before every run an AST validator checks the script against an **exact allow-list of the Python constructs and `bpy` APIs the script uses** (five imported modules, no aliasing, no `from` imports, no extra file/process/data-loading APIs, file paths only from the sanitised parameters). **This is an integrity tripwire for the bundled file, not a Python sandbox**: Blender still runs with your user privileges, and anyone who can edit this repository can edit the validator. The script receives only sanitised parameters and produces `.blend`, `.glb` and a preview PNG.
-- Outputs go to `%LOCALAPPDATA%\Skydive-Lite\creator` (override with `SKYFALL_CREATOR_DIR`).
-
----
-
-## Architecture
-
-### Main modules
-
-| File | Responsibility |
-|---|---|
-| `agent.py` | CLI lifecycle, task execution, safety authorization, dispatch, stop handling, and outcome recording. |
-| `router.py` | Maps explicit supported command patterns to structured actions; returns `unknown` for unsupported input. |
-| `llm_provider.py` | Optional model-provider abstraction; it is separate from Windows execution and is not a general autonomous planner. |
-| `safety.py` | Privacy modes, permission levels, authorization, hard-block rules, and cooperative stop controller. |
-| `tools.py` | App discovery/launch, safe path opening, folder lookup, and file search. |
-| `desktop_automation.py` | Window targeting, UIA inspection/clicking, browser URL verification, DXcam capture, and frame comparison. |
-| `visual_perception.py` | Local OCR, screen analysis, and geometric visual candidate integration. |
-| `input_automation.py` | P0 foreground text/key/mouse input primitives with bounds and stop checks. |
-| `visual_control_detection.py` | P2 OpenCV geometric candidate detection; not semantic object recognition. |
-| `voice_input.py` | P3 in-memory microphone capture, Silero VAD, and Faster-Whisper transcription. |
-| `voice_normalizer.py` | V3 deterministic phrase normalizer (fixed patterns; not NLU, not a planner): Hindi/Hinglish/English to router commands, wake-word, yes/no/stop and spoken-code parsing. |
-| `voice_output.py` | V3 local text-to-speech through Windows SAPI with interrupt support. |
-| `voice_confirm.py` | V3 spoken L2/L3 confirmations (approval code) and numbered choices. |
-| `voice_session.py` | V3 wake-word session loop and the spoken stop-word watcher. |
-| `creator_commands.py` | V3 strict grammar for creator commands (pure parsing). |
-| `creator_common.py` | V3 safe paths, time/colour parsing, and the bounded subprocess runner (stdout/stderr capture, timeout, cooperative stop, process-tree termination) shared by creator tools. |
-| `creator_ffmpeg.py` | V3 FFmpeg workflows with output verification. |
-| `creator_html.py` | V3 HTML templates and thumbnail rendering. |
-| `creator_blender.py`, `blender_scripts/` | V3 Blender character builder, script validator and the vetted script. |
-| `creator.py` | V3 dispatcher for creator actions. |
-| `db.py` | SQLite schema, migrations, settings, task history, steps, provider usage, artifacts, and security events. |
-| `config.py` | Application configuration and environment-based settings. |
-| `tests/` | Unit/regression tests and opt-in Windows acceptance instructions. |
-
-All modules listed above are included in the current `main` codebase.
-
-### SQLite data model
-
-The database is local (`skydive.db`) and uses SQLite WAL mode, foreign keys, schema migrations, and bounded retention. The schema includes:
-
-- `schema_migrations` — applied schema versions.
-- `settings` — local settings such as privacy mode, budget, task limits, and retention.
-- `privacy_blocklist` — built-in and user-managed capture-block rules.
-- `tasks` and `task_steps` — task state, action, permission, and verification metadata.
-- `llm_calls` — provider usage metadata.
-- `artifacts` — references/metadata for generated artifacts.
-- `security_events` — safety and privacy events.
-
-API secrets and raw screenshots must not be stored in SQLite. Screen pixels and voice recordings are processed in memory, not saved as task artifacts.
-
-### Execution layers
-
-The architecture prefers structured, bounded tools over arbitrary shell execution:
-
-1. Windows APIs / Python operations. (V3 creator tools are also fixed, bounded tools: FFmpeg, headless browser rendering and Blender run with argument lists, never a shell.)
-2. Explicit scripts and shortcuts.
-3. UI Automation for controls exposed by an application.
-4. Visual perception for text and geometric candidates.
-5. Optional local model support where configured.
-
-A visual detection result is not itself permission to act. Actions remain subject to the safety gate and, where required, explicit confirmation.
-
----
-
-## Execution flow
-
-For typed commands:
-
-1. Read one CLI instruction.
-2. Parse it into a known action with the deterministic router.
-3. Classify its permission level.
-4. Ask for confirmation or explicit approval if required.
-5. Execute the bounded Windows/filesystem/UIA/input tool.
-6. Check stop state at supported checkpoints.
-7. Record task outcome and security metadata in SQLite.
-8. Report completion, failure, cancellation, or a request for disambiguation.
-
-For P3 voice input, microphone capture is an explicit, separately confirmed step. Its transcript re-enters the same router; it does not bypass permissions.
-
-The agent does not run arbitrary PowerShell, CMD, or user-supplied shell strings as a fallback for unknown instructions.
-
----
+The visual analysis pipeline now uses a typed, privacy-gated capture request. It observes the target through UIA, captures only the same already-foreground HWND without activating another window, and verifies the target identity and UIA fingerprint again after capture and analysis. Frames remain in memory, are released after analysis and are not saved as screenshots. OCR/OpenCV output remains read-only evidence, not permission to click.
 
 ## Safety and privacy
 
-### Privacy modes
+- `PRIVATE` is the default mode.
+- V4 guided planning uses the local Ollama provider; network/cloud inference is not used as a silent fallback.
+- The hybrid runtime defaults to `DRY_RUN`. LIVE mode must be explicitly selected and requires its Windows safety controls to initialize.
+- Each hybrid action is separately reviewed. L2 requires typed `YES`; L3 requires typed `APPROVE`. L3 cannot be approved by voice or an MCP client.
+- The visible `STOP SKYFALL` control, double-Esc and `Ctrl+Alt+Esc` provide cancellation paths. Physical user input can trigger takeover.
+- Password/sensitive Edit controls are excluded from hybrid text entry.
+- Uncertain dispatched actions are not blindly retried; they are treated as unknown and require human reconciliation.
+- Screenshots, raw OCR, typed values and secret values must not be sent in MCP responses or stored in approval receipts.
 
-| Mode | Policy |
-|---|---|
-| `PRIVATE` | Default. Cloud inference is blocked. Optional local inference may be used. |
-| `FREE_CLOUD_OPT_IN` | Cloud use requires explicit consent and cropped/minimized payloads; sensitive payloads are blocked. |
-| `PAID_BYOK` | User-provided provider credentials, explicit consent, minimized payloads, and configured budget controls. |
+**Memory note:** the SessionVault stores mutable UTF-8 buffers, overwrites vault-owned buffers on consume/expiry/discard/clear, and requires a `windows_host.text_entry` capability for local text entry. The approval UI shows a redacted summary. Python strings/bytes returned to the input sink and interpreter copies cannot be guaranteed zeroized; cleanup remains best-effort, not cryptographic erasure.
 
-There is no silent fallback from `PRIVATE` to a cloud provider.
+## Requirements
 
-### Permission levels
+- Windows 10/11, with an interactive desktop for UIA and capture features.
+- Python 3.11.
+- Git and PowerShell.
+- Ollama running locally for V4 task planning.
+- A microphone only for optional voice features.
+- A compatible local vision model only if you explicitly enable the optional VLM fallback.
 
-| Level | Meaning |
-|---|---|
-| `L1_AUTO` | Low-risk action may proceed automatically. |
-| `L2_CONFIRM` | Requires the user to type `YES`. |
-| `L3_EXPLICIT` | Requires explicit `APPROVE`. |
-| `L4_NEVER` | Hard-blocked; cannot be approved through the normal CLI. |
+The target development hardware is an RTX 3050 6 GB laptop with 16 GB RAM. A configured GPU reservation is **not** proof that a model fits or stays under a memory ceiling; model peak VRAM and latency still need to be measured on the target machine.
 
-The safety layer blocks destructive operations such as drive formatting and attempts to disable Windows security protections. Executable/script launches require explicit approval.
-
-### Screen and audio handling
-
-- Sensitive windows/domains are checked against a privacy blocklist before screen capture.
-- Browser capture is refused if the current URL cannot be confirmed.
-- Capture is cropped to the selected window and held in memory.
-- Capture queries the Windows UI Automation IsPassword property for Edit controls and blocks on TRUE or query failure. Some custom/native providers may still report incomplete accessibility metadata.
-- OCR output may contain sensitive visible text. It is returned to the CLI for the current operation and must not be copied into persistent task logs.
-- P3 microphone audio is held in memory and discarded after transcription; the voice module does not write audio recordings to disk.
-- V3 hands-free sessions listen continuously but transcribe locally and discard anything that does not start with the wake word. Audio and transcripts of ambient speech are never saved or logged. The console always shows what was heard.
-- Spoken output never includes OCR text or full file paths.
-- Whisper model weights may be downloaded/cached on first use. This is model setup, not upload of microphone audio.
-- Do not test with real passwords, OTPs, banking screens, private messages, or sensitive documents visible.
-
-### Stop controls
-
-- CLI `stop` command.
-- Global `Ctrl+Alt+Esc` hotkey when the keyboard hook is available.
-- Double-tap Escape as an additional stop gesture.
-- Cooperative stop checks in supported loops and input/capture stages.
-
-A stop request cannot guarantee that an OS call already in progress is instantly reversible.
-
----
-
-## Requirements and installation
-
-### Requirements
-
-- Windows 10 or Windows 11.
-- Python 3.11 recommended.
-- Git.
-- PowerShell.
-- A working display session for UIA/DXcam desktop features.
-- A microphone only if using the optional P3 voice feature.
-
-### Clone and create a virtual environment
+## Installation
 
 Open PowerShell:
 
@@ -368,398 +118,124 @@ cd Skyfall
 
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
+
+python -m pip install --upgrade pip
+python -m pip install -r requirements-dev.txt
+python -m pip check
 ```
 
-If PowerShell blocks activation in the current session:
+If PowerShell blocks virtual-environment activation for the current session:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 ```
 
-### Install core dependencies
-
-Run from the repository root:
-
-```powershell
-python -m pip install --upgrade pip
-
-# Remove conflicting OpenCV wheel variants before installing the headless build.
-python -m pip uninstall -y opencv-python opencv-python-headless opencv-contrib-python opencv-contrib-python-headless
-
-python -m pip install -r requirements-dev.txt     # runtime + tests (includes requirements.txt)
-# runtime only: python -m pip install -r requirements.txt
-python -m pip check
-```
-
-The core dependency file includes the Windows automation, capture, OCR, and database support packages. The optional voice packages are intentionally separate.
-
-### Update the current `main` branch
-
-After the phase PRs are merged, update your local checkout with:
-
-```powershell
-git switch main
-git pull origin main
-```
-
-This keeps your local work on the single integration branch. Optional voice dependencies are installed separately in the voice setup section below.
-
----
-
-## Run Skyfall
-
-From the repository root with the virtual environment active:
-
-```powershell
-python agent.py
-```
-
-The CLI accepts one instruction at a time. Use:
-
-```text
-You > exit
-```
-
-to exit normally.
-
----
-
-## Command reference
-
-The command router is deliberately deterministic. Use supported patterns rather than expecting arbitrary natural language to work.
-
-### App, file, folder, and URL operations
-
-```text
-open Notepad
-open Chrome
-open VS Code
-open Blender
-
-open a folder Downloads
-open the folder Projects
-open folder named tanishq
-open folder "C:\Users\YourName\Desktop\Projects"
-
-open file "C:\Users\YourName\Documents\notes.pdf"
-open https://youtube.com
-
-search files for resume
-```
-
-If folder/file search returns multiple matches, Skyfall displays numbered candidates. Choose the intended number or enter `0` to cancel. Executables and scripts require explicit approval.
-
-### Window discovery and observation
-
-```text
-list windows
-inspect window
-inspect app Notepad
-focus app Chrome
-capture screen
-capture screen for Chrome
-analyze screen
-analyze screen for Notepad
-```
-
-Screen capture and analysis require L2 confirmation. Browser capture fails closed if the browser URL cannot be verified.
-
-### UIA controls and expected-text verification
-
-```text
-click control "Save" in "Visual Studio Code"
-click control "Preview registration" in Brave expect text "Preview ready. Nothing was submitted."
-```
-
-The first form finds one uniquely named supported UIA control. The second adds an explicit OCR text postcondition after the click. A changed frame or UIA tree is not proof that the broader workflow succeeded.
-
-### P0 generic input (on main)
-
-```text
-type text "Hello from Skyfall" in Notepad
-press keys CTRL+S in Notepad
-scroll down 3 in Notepad
-click point 500,400 in Notepad
-click text "Save" in Notepad
-```
-
-These actions pass through the safety gate and may require confirmation according to the action permission level. Coordinates are desktop coordinates and must fall inside the selected target window. OCR text clicking requires one exact unique text match. Input dispatch is not semantic verification.
-
-### P2 visual candidates (on main)
-
-```text
-detect visual controls
-detect visual controls for Brave
-```
-
-This reports possible geometric control regions only. It does not click them.
-
-### P3 voice input (on main)
-
-```text
-voice
-```
-
-After L2 confirmation, speak one short supported command, for example “Open Notepad”. The transcript is displayed and routed like typed input. If the transcript does not match a supported command, nothing is executed.
-
-### V3 voice session (branch `v3-voice-creator`)
-
-```text
-voice session          (or start with: python agent.py --voice)
-exit voice session     (typed, or say: "Skyfall exit voice")
-```
-
-### V3 creator tools (branch `v3-voice-creator`)
-
-```text
-video info "C:\clips\a.mp4"
-video trim "C:\clips\a.mp4" from 00:00:05 to 00:00:20
-video audio "C:\clips\a.mp4"
-video vertical "C:\clips\a.mp4"          # 1080x1920 centre crop for Reels/Shorts
-video compress "C:\clips\a.mp4"
-video frame "C:\clips\a.mp4" at 00:00:03
-make html landing My Launch Page tagline Fast and private accent #ff3b30 and preview
-make html portfolio | make html links  (same options)
-make thumbnail iPad mini vs Mac mini tagline Which one to buy accent #0a84ff image "C:\pics\cutout.png"
-make blender character robot named Bolt color blue and open     (robot | hero | creature)
-```
-
-Titles and taglines need no quotes, so they can be spoken. All creator actions need L2 confirmation. Install FFmpeg with `winget install Gyan.FFmpeg`; thumbnails need Microsoft Edge or Chrome; Blender characters need Blender from blender.org.
-
-### Stop and exit
-
-```text
-stop
-exit
-```
-
----
-
-## Voice input setup
-
-Voice dependencies are optional and are not installed with the normal core requirements.
+Optional voice dependencies:
 
 ```powershell
 python -m pip install -r requirements-voice.txt
-python -m pip check
 ```
 
-The voice module uses:
+Do not install the voice stack unless you need microphone features. Keep generated databases, local configuration, model data and runtime artifacts out of Git.
 
-- `sounddevice` for microphone input.
-- `silero-vad` for speech segmentation and trailing-silence detection.
-- `faster-whisper` for local transcription.
-- `torch` and NumPy for model/audio processing.
+## Run Skyfall
 
-The default Faster-Whisper model is `base`, using CPU `int8`. For a faster but less accurate test, select a smaller model:
+### Legacy V1/V2 CLI
 
 ```powershell
-$env:SKYFALL_WHISPER_MODEL = "tiny"
 python agent.py
 ```
 
-Model weights may need to be downloaded once and cached locally. After the model is available, transcription runs locally; microphone audio is not sent to a cloud speech API.
+### V4 guided task engine
 
-For a complete microphone test, see [tests/P3_VOICE_ACCEPTANCE.md](tests/P3_VOICE_ACCEPTANCE.md).
-
-**Voice feature boundaries:** push-to-talk only; no wake word, always-on listening, TTS, streaming conversation, or general-purpose natural-language planner.
-
----
-
-## Testing and acceptance
-
-### Unit and regression tests
-
-Install development dependencies, then run:
+Switch to the V4 development branch first:
 
 ```powershell
-python -m pytest -v
-python -m compileall -q .
-```
-
-The automated suite covers routing, safety, privacy checks, database behavior, app/path/file tools, UIA/capture helper logic, input validation, visual candidate geometry, and voice transcription/routing behavior.
-
-### Current CI evidence
-
-GitHub Actions runs the Windows regression suite for pull requests targeting `main` and for pushes to `main`. Check the latest run attached to the exact commit being reviewed; an older successful run does not validate a newer commit.
-
-The suite covers voice command routing and local CPU transcription configuration with mocked model calls. It does **not** prove that a physical microphone, audio driver, Silero VAD runtime, or every installed Windows application works on your machine. Follow [tests/P3_VOICE_ACCEPTANCE.md](tests/P3_VOICE_ACCEPTANCE.md) for the separate microphone check.
-
-### Verified V2 acceptance snapshot (19 December 2026)
-
-The combined acceptance runner was executed on a real, unlocked Windows 11 desktop
-with Notepad and the local browser fixture open. The reported results were:
-
-| Check | Result |
-|---|---:|
-| Offline unit/regression suite | 141 passed, 7 skipped |
-| Real Windows integration suite | 5 passed, 0 failed |
-| Combined executed tests | 146 passed |
-
-The five real-desktop checks covered Notepad UIA observation, Notepad capture and
-local OCR, local browser origin verification, browser Observe-Act-Verify, and
-generic application resolution without an app-specific adapter.
-
-This is evidence for the tested Windows setup and those scenarios only. It does
-not establish compatibility with every Windows application or UI framework.
-The seven skipped unit/regression tests were not accompanied by skip-reason
-output in this run, so their individual reasons remain unverified; use the
-acceptance runner's skip summary on the next run before treating them as reviewed.
-Hosted CI is tracked separately against the exact Git commit.
-
-### Real Windows cross-app acceptance (P1 test suite on main)
-
-The opt-in procedure is documented in [tests/CROSS_APP_ACCEPTANCE.md](tests/CROSS_APP_ACCEPTANCE.md). The suite covers real app resolution, UIA, capture, OCR, visual candidates, verified browser origin, and a safe browser Observe-Act-Verify flow using the local registration fixture.
-
-For one combined run after opening the application targets, use:
-
-```powershell
-.\tests\run_v2_acceptance.ps1 -AppTargets "notepad.exe,Code.exe"
-```
-
-The runner starts and cleans up the local fixture server, opens the fixture in the default browser, runs unit/regression tests, and then runs the opt-in real Windows suite. The default app target is `notepad.exe`; additional process names must already be open.
-
-Baseline Notepad test:
-
-```powershell
-$env:SKYFALL_RUN_WINDOWS_INTEGRATION = "1"
-$env:SKYFALL_TEST_APP_TARGETS = "notepad.exe"
-python -m pytest -v -m windows_integration tests/windows_integration
-```
-
-To add apps that are already installed and open:
-
-```powershell
-$env:SKYFALL_TEST_APP_TARGETS = "notepad.exe,Code.exe,blender.exe"
-python -m pytest -v -m windows_integration tests/windows_integration
-```
-
-For the browser fixture, start a local server and use the exact HWND selector as described in the acceptance guide. Do not use a real registration form or submit personal data.
-
-### Local visual acceptance (V2)
-
-[tests/PHASE2_MANUAL_ACCEPTANCE.md](tests/PHASE2_MANUAL_ACCEPTANCE.md) describes a local-only registration preview page. It uses fake values, does not create an account, and does not submit anything. It checks OCR, UIA control discovery, and an expected-text postcondition.
-
-### V3 acceptance (voice session, FFmpeg, thumbnails, Blender)
-
-See `tests/V3_ACCEPTANCE.md`. The automated V3 tests use real FFmpeg where installed and fakes for the microphone, SAPI, browser and Blender.
-
-### Local microphone acceptance (P3)
-
-[tests/P3_VOICE_ACCEPTANCE.md](tests/P3_VOICE_ACCEPTANCE.md) covers permission denial, a safe spoken command, missing microphone, no-speech behavior, unsupported transcripts, and stop behavior.
-
-### Validation rules
-
-- A test file existing is not evidence that the test passed.
-- Check CI for the exact commit you are using.
-- Run real desktop tests on an unlocked Windows session with non-sensitive content only.
-- Report app-specific failures instead of adding hardcoded app-specific success paths.
-- Do not claim microphone acceptance until it has been tested with a real microphone on the target machine.
-
----
-
-## Known limitations
-
-1. **Not an autonomous agent yet.** The router supports a finite set of explicit patterns. It does not reliably understand arbitrary requests, plan long tasks, or recover autonomously from every failure.
-2. **UIA coverage varies by app.** Electron, games, custom-rendered apps, and canvas-based interfaces may expose incomplete or no useful accessibility controls.
-3. **OCR is text recognition, not understanding.** It returns text, confidence, and bounds; it does not infer intent or guarantee correct button semantics.
-4. **P2 visual detection is geometric only.** It can return false positives from borders, cards, panels, and decorative shapes. Scores are heuristic.
-5. **Input dispatch is not task verification.** Typing/clicking may be dispatched without proving the intended application state changed.
-6. **UIA provider calls can block.** Cooperative Python stop checks cannot interrupt a provider call that is blocked internally.
-7. **Screen privacy is not perfect.** Blocklists and explicit password-field detection reduce exposure but cannot identify every sensitive window or every password field. The user must keep sensitive content out of view during testing.
-8. **Voice input is push-to-talk.** It requires optional dependencies, a working default microphone, model weights, and CPU time. Accents, noise, and small models can reduce transcription accuracy.
-9. **First-use model setup may need internet.** Whisper model weights may need downloading once; PRIVATE mode still does not permit cloud inference.
-10. **Stop is cooperative.** An OS operation already in progress may not be instantly reversible.
-12. **V3 voice has only been tested with fakes in CI.** Real microphone, wake-word reliability, Hindi accuracy, speaker echo and the stop-word watcher need the manual checks in `tests/V3_ACCEPTANCE.md`. Background audio can still trigger an L2 yes; L3 approval needs a spoken random code for that reason.
-13. **The wake-word loop transcribes every utterance locally** (CPU). It is the cost of staying hands-free; leave the session with “Skyfall exit voice”.
-14. **Blender output is validated, not artistic.** Characters are simple low-poly primitives (robot, hero, creature). The Blender script has been tested against a stand-in `bpy`, so confirm it once on your Blender version.
-17. **The Blender validator is not a sandbox.** It rejects edits to the bundled script that go beyond its exact API surface, but it cannot make arbitrary Python safe, and it does not protect against someone who can modify the repository or Blender itself. Blender runs with your user's privileges.
-18. **The voice layer is not NLU.** `voice_normalizer.py` knows a fixed set of phrasings. It cannot interpret open-ended requests or chain several steps; that is the planned V3.1 work.
-19. **Process-tree cleanup on Windows was not executed on Linux CI.** The logic is unit-tested with mocks, the POSIX behaviour is tested with real process trees, and a real-Windows test exists but must be run on a Windows machine. Children created in the few milliseconds before a Job Object is attached are covered by the `taskkill /T` fallback, not by the job itself. Browsers or Blender may also ignore a polite terminate, so a force-kill follows after a short grace period.
-20. **NVENC detection reports availability, not a working GPU.** A listed encoder can still fail at run time (driver, no NVIDIA GPU); that case falls back to libx264 automatically and the encoder actually used is reported.
-15. **Thumbnail rendering depends on Edge/Chrome headless behaviour.** Skyfall checks the PNG is exactly 1280x720 and reports a mismatch instead of hiding it.
-16. **Video editing is scripted, not interactive.** Trim/crop/compress are fixed recipes; there is no timeline, captions or generative video.
-11. **Hardware and app compatibility are not universal.** Multi-monitor capture, DPI scaling, app process hosting, UIA providers, and audio drivers vary between Windows machines.
-
----
-
-## Roadmap
-
-The frozen project direction is to improve generic automation without hardcoding one app's workflow.
-
-### V2 — Desktop observation and controlled interaction
-
-- UIA-based window and control discovery.
-- Privacy-gated in-memory capture.
-- Local OCR and frame-difference observation.
-- Controlled UIA clicks and explicit postconditions.
-- P0 generic keyboard/mouse primitives and P2 geometric candidates are implemented on main.
-
-### V3 — Voice and creator workflows
-
-- Voice track: P3 push-to-talk dictation is on `main`. Hands-free wake-word sessions, spoken confirmations/stop, TTS and Hindi/Hinglish commands are implemented on branch `v3-voice-creator`.
-- Creator track: FFmpeg workflows, HTML/thumbnail generation and Blender character building are implemented on branch `v3-voice-creator` (fixed templates, no model-written code). Captions, timeline editing and richer 3D are future work.
-
-### V3.1 — Planned (not implemented)
-
-- A separate local NLU and task-planning layer using local inference. It would produce **validated, structured tool plans** that are executed only through the existing deterministic router, permission levels and safety gate. No arbitrary shell execution and no model-generated Python execution.
-- Until then, V3 supports only the fixed command patterns documented above; it does not support arbitrary natural-language or multi-step workflows.
-
-### V4 — Guided and cross-app agent
-
-- Desktop overlay and Teach-Me / guide mode.
-- More robust Observe–Act–Verify loops.
-- Real-time mid-task steering: user can interrupt, redirect, and replan between supported actions.
-- Richer cross-application workflows.
-
-A running OS action may not be instantly interruptible. Roadmap items are intentions, not claims of current implementation.
-
----
-
-## Development principles
-
-- Local-first and PRIVATE by default.
-- No silent cloud fallback or hidden upload of screenshots/audio.
-- Keep provider code separate from Windows execution.
-- Prefer Windows APIs and UIA over brittle coordinate-only actions.
-- Use OCR/visual candidates as evidence, not unquestionable truth.
-- Never silently choose between ambiguous targets.
-- Fail closed for unknown or unsafe commands.
-- Keep destructive system operations in the never-allowed category.
-- Preserve working behavior with regression tests.
-- Document limitations and distinguish CI evidence from real-machine acceptance.
-
----
-
-**Current snapshot:** V1/V2 and P0–P3 are integrated on `main`. Real interactive desktop coverage and physical microphone acceptance remain separate checks from hosted CI.
-
-## V4 foundation branch (active development)
-
-The experimental v4-foundation branch now contains a guided local-first runtime:
-strict Ollama plan proposals, typed policy approvals, sequential execution,
-task-scoped artifacts, startup recovery inspection, V3 creator adapters,
-editable offline PowerPoint output, limited UIA inspect/exact-click/exact-Edit-text actions,
-explicit local file import, opt-in FTS5 notes, bounded public HTTPS source
-capture, fixed-provider DuckDuckGo search discovery, local quote-grounded two-source research synthesis and a local review-only single-file and coordinated two-file code edit proposal workbench.
-
-To try it from that branch:
-
-```powershell
-python -m pip install -r requirements-dev.txt
+git fetch origin
+git switch --track origin/v4-hybrid-runtime
 python skyfall_v4.py
 ```
 
-Ollama must be running locally with the configured model already pulled. There
-is no cloud fallback. Review each proposal, type RUN, and provide typed
-approval for L2/L3 operations. Each research fetch node captures one HTTPS URL. A separate planned synthesis
-node can send two captured sources to local Ollama and produce a quote-grounded
-draft that still requires human review. The code proposal skills take one or two
-explicitly imported files and write candidate/diff artifacts only to the task workspace. After execution, the guided CLI prints registered artifact paths that it verifies are confined to the task workspace. Search discovery uses one fixed DuckDuckGo endpoint; there is no automatic result fetching, multi-query search or crawling. Local memory is disabled by default and stores only notes the user
-explicitly saves.
+Ollama must be running locally and the configured text model must already be available. The V4 flow asks for a task, creates a bounded proposal, shows the plan, requires typed `RUN`, and obtains typed approvals for consequential nodes.
 
-This is **not yet a V4 release** and is not merged into main. Wake-word/hands-free
-V4 voice, richer keyboard/app-launch workflows and full repository-level coding
-automation remain unfinished. Code proposal skills only emit candidate and
-diff artifacts; they do not apply patches or run tests. Physical Windows desktop,
-microphone, Edge, FFmpeg, Blender and SAPI acceptance is still required.
+### Hybrid desktop mode
+
+From the V4 CLI, use the opt-in command:
+
+```text
+:hybrid Save the current Notepad document
+```
+
+Choose `DRY_RUN` unless you are deliberately performing a controlled, supervised action. LIVE requires the Windows hooks and visible Stop control to initialize. Each action needs its required typed approval. The runtime currently supports exact UIA controls and non-sensitive Edit fields; it is not a general-purpose coordinate clicker.
+
+### Local stdio MCP Host
+
+Close the V4 CLI first because both entry points use the same single-instance lock. Then run:
+
+```powershell
+python -m orchestrator.mcp_stdio
+```
+
+This starts the current interactive stdio Host implementation. It is not yet the Rev 2.0 background Central Host/Named Pipe architecture and it does not use the official Python MCP SDK. The available surface is intentionally restricted; see [docs/V4_MCP_HOST.md](docs/V4_MCP_HOST.md).
+
+## Development
+
+Run the automated suite from the repository root:
+
+```powershell
+python -m pytest -q
+python -m pytest -q -rs
+```
+
+Check dependencies:
+
+```powershell
+python -m pip check
+```
+
+Interactive desktop tests may be opt-in or skipped on hosted CI. A successful CI run does not establish physical Windows input-hook, foreground-window, DPI, microphone, VLM/VRAM or application compatibility on a developer's laptop. See the acceptance procedures under [docs/README.md](docs/README.md).
+
+## Known limitations
+
+The following are still development gaps:
+
+1. The hybrid desktop task loop, approval manager and LIVE dispatcher now use the V4 `PolicyGate`; completing the shared sensitive-data path through V4 DAG `ParamRef` outputs remains M21 work.
+2. SessionVault's vault-owned buffers are mutable and best-effort wiped; immutable strings/bytes produced for local sinks cannot be reliably zeroized.
+3. The current GPU manager is a single-slot reservation/lease abstraction, not the complete Rev 2.0 model lifecycle manager with observation epochs and guaranteed unload/readiness handling.
+4. OCR and OpenCV candidates are hints only. Weak-UIA canvas controls cannot yet be safely clicked through a complete semantic visual-action backend.
+5. Hybrid task execution is not yet a complete multi-window, cross-application DAG runtime.
+6. MCP currently uses a custom JSON-RPC implementation with four restricted tools. Official SDK/FastMCP integration, a persistent Central Host and Named Pipe IPC remain open.
+7. V3 voice components are not yet integrated into a continuous hybrid live-interaction loop.
+8. The repository does not yet ship a polished Windows installer/updater or a production release channel.
+9. Hardware-specific Windows acceptance and release sign-off remain separate gates.
+
+See [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) for the milestone-by-milestone backlog. Do not describe Skyfall as production-ready until the implementation gaps are closed and the separate acceptance process is completed.
+
+## Documentation
+
+Start with [docs/README.md](docs/README.md) for the full documentation map.
+
+| Document | Purpose |
+|---|---|
+| [Project status](docs/PROJECT_STATUS.md) | Current M21–M29 implementation checklist |
+| [V4 foundation plan](docs/V4_FOUNDATION_PLAN.md) | V4 M0–M20 foundation scope and history |
+| [V4 policy model](docs/V4_POLICY_MODEL.md) | DAG PolicyGate, risk and provenance |
+| [Hybrid integration](docs/hybrid_integration.md) | Hybrid runtime architecture and current authority boundaries |
+| [Reference-derived features](docs/V4_REFERENCE_FEATURES.md) | Open Skydive/Freefall-inspired patterns implemented natively |
+| [GPU resources](docs/V4_GPU_RESOURCES.md) | GPU lease, reservations and optional vision resource policy |
+| [MCP Host](docs/V4_MCP_HOST.md) | Current stdio Host and restricted MCP tools |
+| [V4 physical acceptance](docs/V4_PHYSICAL_ACCEPTANCE.md) | Existing V4 Windows acceptance procedure |
+| [Hybrid physical acceptance](docs/HYBRID_PHYSICAL_ACCEPTANCE.md) | Hybrid input, approval, privacy and MCP acceptance procedure |
+| [V3 audit](docs/V3_AUDIT.md) | Historical V3 stabilization and audit findings |
+
+## Development principles
+
+- Preserve working V1–V4 behavior; do not rebuild the project from scratch.
+- Prefer Windows APIs and UIA over brittle coordinate-only automation.
+- Treat screen content, OCR, browser text and model output as untrusted data.
+- Keep permissions deterministic and outside the planner/VLM.
+- Default to local execution and fail closed when privacy or target identity is uncertain.
+- Keep code changes small, reviewable and covered by focused regression tests.
+- Distinguish implemented code, partial integration, CI evidence and physical acceptance.
+- Never claim support for an application or workflow without concrete evidence.

@@ -11,14 +11,15 @@ from llm_provider import MAX_OLLAMA_PROMPT_BYTES, MAX_OUTPUT_TOKENS
 from orchestrator.skills.base import CancellationToken, ExecutionContext
 from orchestrator.skills.coding import (
     CodingSkillError,
-    _execute_proposal,
-    _execute_bundle_proposal,
+    _execute_proposal as _execute_proposal_impl,
+    _execute_bundle_proposal as _execute_bundle_proposal_impl,
     _validate_candidate,
     _validate_bundle_candidate,
-    _verify_proposal,
-    _verify_bundle_proposal,
+    _verify_proposal as _verify_proposal_impl,
+    _verify_bundle_proposal as _verify_bundle_proposal_impl,
     coding_skill_specs,
 )
+from tests.sensitive_helpers import bind_sensitive_values
 from orchestrator.skills.imports import _ALLOWED_EXTENSIONS
 from orchestrator.workspace import Workspace
 
@@ -37,6 +38,26 @@ def _context(tmp_path):
 def _source(context, text, path="imports/manual/source.py"):
     artifact = context.workspace.write_bytes(path, text.encode("utf-8"))
     return artifact.relative_path
+
+def _execute_proposal(context, params, generator):
+    refs = bind_sensitive_values(context, "coding_propose_edit", **dict(params))
+    return _execute_proposal_impl(context, refs, generator)
+
+
+def _execute_bundle_proposal(context, params, generator):
+    refs = bind_sensitive_values(context, "coding_propose_bundle", **dict(params))
+    return _execute_bundle_proposal_impl(context, refs, generator)
+
+
+def _verify_proposal(context, params, output):
+    refs = bind_sensitive_values(context, "coding_propose_edit", **dict(params))
+    return _verify_proposal_impl(context, refs, output)
+
+
+def _verify_bundle_proposal(context, params, output):
+    refs = bind_sensitive_values(context, "coding_propose_bundle", **dict(params))
+    return _verify_bundle_proposal_impl(context, refs, output)
+
 
 
 def test_code_proposal_is_local_review_only_and_never_overwrites_imported_source(tmp_path):

@@ -5,12 +5,14 @@ engine, executor, or another skill adapter.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import json
 import threading
 from typing import Any, Callable, Mapping
 
 from ..contracts import SideEffect
 from ..workspace import Workspace
+from ..secret_vault import SecretParamRef, SecretSinkCapability, SecretVaultError
 
 
 class SkillBindingError(RuntimeError):
@@ -50,9 +52,39 @@ class ExecutionContext:
     cancellation: CancellationToken
     policy_receipt: object
     gpu_lease: object | None = None
+    secret_vault: object | None = field(default=None, repr=False)
+    secret_inputs: Mapping[str, SecretParamRef] = field(default_factory=dict, repr=False)
+    secret_sink: str | None = field(default=None, repr=False)
+    secret_capability: SecretSinkCapability | None = field(default=None, repr=False)
 
     def check_cancelled(self) -> None:
         self.cancellation.check()
+
+    def read_sensitive_param(self, name: str) -> Any:
+        """Read one declared sensitive input through this skill's scoped capability.
+
+        The vault returns a transient decoded copy. Python cannot guarantee
+        zeroization of that copy; skill adapters must keep its lifetime narrow.
+        """
+        if (
+            not isinstance(name, str) or name not in self.secret_inputs
+            or self.secret_vault is None
+            or not isinstance(self.secret_sink, str)
+            or not isinstance(self.secret_capability, SecretSinkCapability)
+        ):
+            raise SkillBindingError("Sensitive skill input is not available through this execution context.")
+        reference = self.secret_inputs[name]
+        if not isinstance(reference, SecretParamRef):
+            raise SkillBindingError("Sensitive skill input reference is invalid.")
+        try:
+            payload = self.secret_vault.peek_for_local_sink(
+                reference,
+                caller_skill=self.secret_sink,
+                capability=self.secret_capability,
+            )
+            return json.loads(payload)
+        except (SecretVaultError, TypeError, ValueError):
+            raise SkillBindingError("Sensitive skill input is missing, expired or invalid.") from None
 
 
 @dataclass(frozen=True)
