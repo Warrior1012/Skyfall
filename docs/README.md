@@ -2,11 +2,13 @@
 
 This directory contains architecture notes, feature guides, operational instructions and acceptance procedures.
 
-Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21–M29 implementation tracker.
+Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21–M32 implementation tracker.
 
 ## Current project status
 
-- [PROJECT_STATUS.md](PROJECT_STATUS.md) — authoritative M21–M29 integrated implementation tracker, including hosted CI evidence and separate physical acceptance gates.
+- [PROJECT_STATUS.md](PROJECT_STATUS.md) — authoritative M21–M29 integration tracker plus explicit dependent-branch status for M30–M32.
+- [M30_CORE_IMPLEMENTATION.md](M30_CORE_IMPLEMENTATION.md) — typed realtime session/provider contract, consent, bounded media and M28 frame handoff.
+- [M31_M32_REALTIME_OPERATOR.md](M31_M32_REALTIME_OPERATOR.md) — grounded realtime context and V4-approved realtime action/feedback integration.
 - [CLAUDE_INDEPENDENT_REVIEW.md](CLAUDE_INDEPENDENT_REVIEW.md) — adversarial Claude review charter, scope, safety constraints and report format.
 - [M21_SECRET_FLOW_AUDIT.md](M21_SECRET_FLOW_AUDIT.md) — M21 sensitive-data source-to-sink audit.
 - [M22_CAPTURE_PRIVACY_AUDIT.md](M22_CAPTURE_PRIVACY_AUDIT.md) — M22 capture privacy, browser restrictions, process identity and DPI audit.
