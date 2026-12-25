@@ -241,8 +241,10 @@ def test_windows_host_uses_opt_in_local_vision_fallback_for_grounded_uia_action(
     uia_fingerprint = hashlib.sha256(b"v4-uia-tree").hexdigest()
     context = {
         "title": "Untitled - Notepad",
+        "title_sha256": "a" * 64,
         "process_name": "notepad.exe",
         "process_id": 123,
+        "process_created_at": 1700000000.0,
         "hwnd": 456,
     }
     capture = {

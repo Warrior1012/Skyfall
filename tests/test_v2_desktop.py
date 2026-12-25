@@ -67,6 +67,10 @@ def patch_window(monkeypatch, window, process="notepad.exe"):
         desktop_automation, "_active_window",
         lambda: (window, window._title, process, 1234),
     )
+    # Deterministic stand-in for the OS process-incarnation timestamp.
+    monkeypatch.setattr(
+        desktop_automation, "_process_created_at", lambda _pid: 1700000000.0,
+    )
 
 
 def test_v2_router_recognizes_observe_capture_and_exact_click():
@@ -174,6 +178,9 @@ def test_browser_origin_preserves_port_without_exposing_url_userinfo(monkeypatch
         lambda *_args: "https://user:secret@127.0.0.1:8765/unfamiliar_registration.html",
     )
     safety = FakeSafety()
+    monkeypatch.setattr(
+        desktop_automation, "_process_created_at", lambda _pid: 1700000000.0,
+    )
 
     _resolved, context = desktop_automation._context(
         safety, target="Skyfall Local Registration Test"

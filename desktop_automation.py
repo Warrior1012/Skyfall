@@ -667,8 +667,12 @@ def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None
             try:
                 info = control.element_info
                 record = _element_record(control)
+            except SafetyError:
+                raise
             except Exception:
                 continue
+            if record.get("sensitive") and record.get("control_type", "").casefold() == "edit":
+                raise DesktopAutomationError("Password fields are never eligible for automated text entry.")
             if record["name"] or record["control_type"]:
                 records.append(record)
             if (
