@@ -20,8 +20,7 @@ from safety import SafetyGate
 from ..action_contract import (
     ActionProposal, DesktopObservation, ExecutionMode,
 )
-from ..approval_review import ApprovalReviewManager, ToolCallReview if False else ApprovalReviewManager
-from ..approval_review import build_evidence_proposal
+from ..approval_review import ApprovalReviewManager, build_evidence_proposal
 from ..runtime_control import HybridActionDispatcher, TaskController
 from ..secret_vault import SessionVault, contains_credential_material
 from .context import (
@@ -294,7 +293,7 @@ class RealtimeActionCoordinator:
         dispatcher: HybridActionDispatcher,
         observer: Callable[[], DesktopObservation],
         approval_handler: Callable[[ActionProposal, ToolCallReview], TypedApprovalResponse | None] | None,
-        result_sink: Callable[[RealtimeToolExecutionResult], Any],
+        result_sink: Callable[[Mapping[str, Any]], Any],
         context_builder: RealtimeContextBuilder | None = None,
         visual_snapshot_provider: Callable[[DesktopObservation], Any] | None = None,
         external_context_authorizer: Callable[[RealtimeContextSnapshot], bool] | None = None,
@@ -351,7 +350,24 @@ class RealtimeActionCoordinator:
                 await forwarded
             return
         result = await asyncio.to_thread(self._execute_review, event)
-        delivered = self.result_sink(result)
+        # Convert to a minimal provider payload here so cloud callers cannot
+        # accidentally serialize context without the separate external privacy gate.
+        try:
+            payload = result.to_provider_payload(
+                external=self.provider_mode == ProviderMode.CLOUD,
+                external_context_authorizer=self.external_context_authorizer,
+            )
+        except RealtimeContextError:
+            payload = RealtimeToolExecutionResult(
+                call_id=result.call_id,
+                proposal_id=result.proposal_id,
+                status=result.status,
+                verified=result.verified,
+                error_code=result.error_code,
+                duration_ms=result.duration_ms,
+                context=None,
+            ).to_provider_payload()
+        delivered = self.result_sink(payload)
         if inspect.isawaitable(delivered):
             await delivered
 
