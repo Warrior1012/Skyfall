@@ -22,6 +22,19 @@ _URL_QUERY_SECRET = re.compile(
 )
 _SECRET_HEADER = re.compile(r"(?i)\b(x-api-key|x-auth-token)\s*:\s*[^\s,;]+")
 
+_OPAQUE_CREDENTIALS = re.compile(
+    r"(?i)\b(?:"
+    r"sk-[A-Za-z0-9_-]{20,}|"
+    r"gh[pousr]_[A-Za-z0-9_]{20,}|"
+    r"github_pat_[A-Za-z0-9_]{20,}|"
+    r"AKIA[0-9A-Z]{16}|"
+    r"AIza[0-9A-Za-z_-]{30,}|"
+    r"xox[baprs]-[A-Za-z0-9-]{10,}"
+    r")\b|"
+    r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b|"
+    r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
+)
+
 
 def redact_sensitive_text(value: object) -> str:
     """Return a best-effort redacted string without mutating the caller value."""
