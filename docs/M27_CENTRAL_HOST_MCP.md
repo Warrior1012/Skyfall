@@ -2,17 +2,16 @@
 
 ## Status and branch
 
-M27 is implemented on `agent/m27-central-host` and reviewed in [PR #23](https://github.com/Warrior1012/Skyfall/pull/23), targeting `v4-hybrid-runtime`. These instructions and APIs apply only when that branch (or a descendant containing it) is checked out. The work is not assumed to exist on `main`.
+M27 is integrated into `integration/v4-release` through [integration PR #26](https://github.com/Warrior1012/Skyfall/pull/26), using the implementation reviewed in [PR #23](https://github.com/Warrior1012/Skyfall/pull/23). These instructions and APIs apply to `integration/v4-release` and descendants that contain the integration. The work is not assumed to exist on `main` or `v4-hybrid-runtime`.
 
 M27 is a software/process-boundary milestone. Interactive desktop acceptance for a real UIA workflow is a separate V4/Windows acceptance activity and is not a prerequisite for the Host, IPC or MCP transport tests.
 
 ### Verified implementation status
 
-The M27 software definition of done is complete. Final Windows/Python 3.11 CI passed on PR #23 head `388f7f312cfbbc025bca7168a6b882bf6afc8c1f` (run #595):
+The M27 software definition of done is complete. The milestone's focused and full Windows/Python 3.11 evidence is summarized in [PROJECT_STATUS.md](PROJECT_STATUS.md). Earlier M27 PR #23 CI counts are historical and are not the current integrated-branch test result:
 
-- Focused M27 + adjacent regressions: **62 passed, 0 failed**.
-- Complete repository suite: **908 passed, 19 skipped, 0 failed**.
-- Workflow: [Windows CI run #595](https://github.com/Warrior1012/Skyfall/actions/runs/51813828574).
+- The implementation includes focused Named Pipe, DACL, token impersonation, SID validation, mutex contention/abandoned-owner recovery, separate-process lifecycle/restart, reconnect, real SDK stdio/Streamable HTTP clients, concurrent MCP clients and priority Stop tests.
+- Use the latest `integration/v4-release` Windows workflow as the authoritative combined-branch result.
 
 The skipped tests are POSIX-only checks and interactive-desktop M26 smoke tests. The M27 Named Pipe, DACL, token impersonation, SID validation, mutex contention/abandoned-owner recovery, separate-process lifecycle/restart, reconnect, real SDK stdio/Streamable HTTP clients, concurrent MCP clients and priority Stop tests executed on the Windows runner. Physical target-laptop UIA/multi-monitor acceptance remains separate and is not a software completion gate.
 
