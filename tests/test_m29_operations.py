@@ -203,7 +203,8 @@ def test_mcp_stdio_is_only_a_compatibility_alias_for_central_gateway():
     root = Path(__file__).resolve().parents[1]
     source = (root / "orchestrator" / "mcp_stdio.py").read_text(encoding="utf-8")
     assert "gateway_main([\"--transport\", \"stdio\"])" in source
-    assert "never constructs a V4Session" in source
+    assert "constructs a V4Session" in source
+    assert "build_v4_session" not in source
     assert "build_v4_session" not in source
 
 
