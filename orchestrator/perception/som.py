@@ -505,7 +505,7 @@ def build_som_snapshot(
     ))
     label_counts = Counter(item["normalized_label"] for item in normalized_uia)
     automation_counts = Counter(
-        (item["control_type"], item["automation_id"])
+        item["automation_id"]
         for item in normalized_uia if item["automation_id"]
     )
     ambiguous_spatial = set()
@@ -543,7 +543,7 @@ def build_som_snapshot(
             label_counts[item["normalized_label"]] == 1
             and (
                 not item["automation_id"]
-                or automation_counts[(item["control_type"], item["automation_id"])] == 1
+                or automation_counts[item["automation_id"]] == 1
             )
             and index not in ambiguous_spatial
         )
@@ -695,6 +695,8 @@ def locate_target(
     if len(matches) != 1:
         raise GroundingError("Target description is ambiguous in this observation.")
     candidate = matches[0]
+    if candidate.source == "uia" and not candidate.actionable:
+        raise GroundingError("UIA target is ambiguous because its control identity is duplicated.")
     return GroundingMatch(
         candidate_id=candidate.candidate_id,
         source=candidate.source,
