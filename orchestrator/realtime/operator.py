@@ -168,6 +168,14 @@ class CoordinatedRealtimePolicyBridge(RealtimePolicyBridge):
                     self._reviewed.pop(proposal_id, None)
             raise
 
+    @classmethod
+    def _validate_proposal_matches_tool(cls, tool_call, proposal):
+        if tool_call.name == "skyfall_inspect_window":
+            if proposal.action_type != "inspect_window" or dict(proposal.params):
+                raise RealtimePolicyBridgeError("Inspection proposal must be a read-only parameter-free action.")
+            return
+        super()._validate_proposal_matches_tool(tool_call, proposal)
+
     def take_reviewed_tool(self, review: ToolCallReview) -> _ReviewedTool:
         if not isinstance(review, ToolCallReview):
             raise RealtimeOperatorError("A typed M30 ToolCallReview is required.")
@@ -222,14 +230,14 @@ def build_realtime_proposal_factory(
                 target_label="Pinned window",
                 intended_result="Read the current safe context of the already pinned window.",
                 postcondition="Read-only observation; no desktop input is dispatched.",
-                params={"target": "pinned"},
+                params={},
                 safety_gate=safety_gate,
             )
 
         label = args["target_label"]
         target = find_unique_target(observation, label)
         if tool_call.name == "skyfall_click_control":
-            if target.control_type not in {"Button", "Hyperlink", "TabItem", "MenuItem", "CheckBox", "RadioButton"}:
+            if target.control_type not in {"Button", "Hyperlink", "MenuItem"}:
                 raise RealtimeOperatorError("Only allowlisted clickable UIA controls can be clicked.")
             params = {"control_type": target.control_type}
             if target.automation_id:
