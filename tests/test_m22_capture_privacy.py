@@ -218,7 +218,7 @@ def test_password_edit_name_and_automation_id_are_redacted_at_uia_source(monkeyp
     record = desktop_automation._element_record(control)
 
     assert record["sensitive"] is True
-    assert record["name"] == ""
+    assert record["name"] == "[protected]"
     assert record["automation_id"] == ""
     assert record["control_type"] == "Edit"
     assert "PASSWORD-VALUE-SECRET" not in repr(record)
