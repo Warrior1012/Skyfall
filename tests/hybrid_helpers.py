@@ -39,6 +39,18 @@ def typed_postcondition_hooks(*, adapter_id="tests.hybrid_runtime_control", matc
         )
 
     def observe_after_action():
+        # Windows runners may expose a coarse monotonic clock. A test adapter
+        # must model a genuinely post-dispatch capture, not reuse the dispatch
+        # timestamp because two immediate reads landed in the same clock tick.
+        started = time.monotonic()
+        deadline = started + 0.25
+        while True:
+            now = time.monotonic()
+            if now > started:
+                break
+            if now >= deadline:
+                raise RuntimeError("test monotonic clock did not advance")
+            time.sleep(0.001)
         return observation("post-action", label="Saved")
 
     def provide_evidence(proposal, spec, post_observation, _output):
