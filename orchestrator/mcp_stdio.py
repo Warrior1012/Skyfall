@@ -65,9 +65,11 @@ def main() -> int:
                 host = SkyfallMCPDesktopHost(session)
                 return serve_stdio(host.service)
             finally:
-                if host is not None:
-                    host.close()
-                session.close()
+                try:
+                    if host is not None:
+                        host.close()
+                finally:
+                    session.close()
     except InstanceAlreadyRunning:
         sys.stderr.write(
             "Another Skyfall V4 desktop Host is already running. Close it before starting the MCP stdio Host.\n"
