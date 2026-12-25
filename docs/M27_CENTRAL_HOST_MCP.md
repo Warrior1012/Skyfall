@@ -6,6 +6,16 @@ M27 is implemented on `agent/m27-central-host` and reviewed in [PR #23](https://
 
 M27 is a software/process-boundary milestone. Interactive desktop acceptance for a real UIA workflow is a separate V4/Windows acceptance activity and is not a prerequisite for the Host, IPC or MCP transport tests.
 
+### Verified implementation status
+
+The M27 software definition of done is complete. Final Windows/Python 3.11 CI passed on PR #23 head `be24955c41cd2c6ee3f3b5c94c5af5520153d3a0`:
+
+- Focused M27 + adjacent regressions: **58 passed**.
+- Complete repository suite: **904 passed, 19 skipped, 0 failed**.
+- Workflow: [Windows CI run #581](https://github.com/Warrior1012/Skyfall/actions/runs/51811488435).
+
+The skipped tests are POSIX-only checks and interactive-desktop M26 smoke tests. The M27 transport, DACL, token impersonation, SID matching, mutex, separate-process lifecycle, reconnect, real SDK stdio/Streamable HTTP clients, concurrent MCP clients and priority Stop tests executed on the Windows runner. Physical target-laptop UIA/multi-monitor acceptance remains separate and is not a software completion gate.
+
 ## Process and authority model
 
 ```text

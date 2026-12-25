@@ -172,7 +172,7 @@ Choose `DRY_RUN` unless you are deliberately performing a controlled, supervised
 
 ### M27 persistent Central Host and official MCP Gateway
 
-The M27 implementation is under review on `agent/m27-central-host` in [PR #23](https://github.com/Warrior1012/Skyfall/pull/23), targeting `v4-hybrid-runtime`. It is not yet part of `main` or the V4 base branch. These commands require the M27 branch.
+The M27 software implementation is complete and Windows-verified on `agent/m27-central-host` in [PR #23](https://github.com/Warrior1012/Skyfall/pull/23), targeting `v4-hybrid-runtime`. It is not yet merged into `main` or the V4 base branch. These commands require the M27 branch.
 
 ```powershell
 git fetch origin
@@ -213,7 +213,7 @@ python -m orchestrator.central_host_process --shutdown
 
 A Gateway never starts a fallback in-process V4Session. If the Host is unavailable, IPC requests fail closed; a later request reconnects to the named pipe after the Host restarts. The deprecated `python -m orchestrator.mcp_stdio` command is only a compatibility alias to the official stdio Gateway and also requires the Central Host to be running.
 
-See [docs/M27_CENTRAL_HOST_MCP.md](docs/M27_CENTRAL_HOST_MCP.md) for the protocol, DACL, token, mutex, recovery, transport and security details.
+Windows CI on the final M27 PR head passed: 58 focused M27 tests and 904 repository tests, with 19 platform/interactive-desktop skips and zero failures. See [docs/M27_CENTRAL_HOST_MCP.md](docs/M27_CENTRAL_HOST_MCP.md) for the protocol, DACL, token, mutex, recovery, transport and security details.
 ## Development
 
 Run the automated suite from the repository root:

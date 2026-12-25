@@ -15,7 +15,8 @@ Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21�
 
 - [V4_POLICY_MODEL.md](V4_POLICY_MODEL.md) — V4 DAG PolicyGate, monotonic risk floors, approvals and taint/provenance.
 - [V4_GPU_RESOURCES.md](V4_GPU_RESOURCES.md) — GPU lease/reservation behavior and optional local vision model limits.
-- [V4_MCP_HOST.md](V4_MCP_HOST.md) — current stdio Host entry point and restricted MCP-style tool surface.
+- [V4_MCP_HOST.md](V4_MCP_HOST.md) — historical in-process MCP host notes.
+- [M27_CENTRAL_HOST_MCP.md](M27_CENTRAL_HOST_MCP.md) — persistent Windows Central Host, secure Named Pipe IPC, and official MCP SDK v2 Gateway.
 - [V3_AUDIT.md](V3_AUDIT.md) — historical V3 stabilization record and audit findings.
 
 ## Usage and feature guides
