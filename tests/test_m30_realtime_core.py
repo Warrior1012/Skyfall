@@ -29,6 +29,10 @@ from orchestrator.realtime.contracts import (
 from orchestrator.realtime.policy_bridge import (
     RealtimePolicyBridge, RealtimePolicyBridgeError,
 )
+from orchestrator.realtime.m28_bridge import (
+    M28FrameHandoffError, make_m28_change_callback,
+    submit_scoped_frame_from_m28_callback,
+)
 from orchestrator.realtime.queues import BoundedPacketQueue, RealtimeQueueError
 from orchestrator.realtime.session import RealtimeSession, RealtimeSessionError
 
@@ -838,3 +842,50 @@ async def test_start_refuses_already_interrupted_task_before_provider_connect():
     assert provider.connected is False
     assert provider.closed is True
     assert session.state == RealtimeSessionState.FAILED
+
+
+@_run_async_test
+async def test_m28_callback_waits_until_m30_has_copied_scoped_frame():
+    class Scoped:
+        released = False
+        copied = False
+
+    class Session:
+        async def submit_scoped_frame(self, scoped):
+            await asyncio.sleep(0.02)
+            assert scoped.released is False
+            scoped.copied = True
+            return True
+
+    loop = asyncio.get_running_loop()
+    scoped = Scoped()
+    callback = make_m28_change_callback(Session(), loop, timeout_seconds=1)
+
+    def run_m28_callback():
+        callback(scoped, object())
+        # LiveFrameLoop releases the scoped observation immediately after
+        # on_change returns, so this models its release boundary.
+        scoped.released = True
+
+    await asyncio.to_thread(run_m28_callback)
+    assert scoped.copied is True
+    assert scoped.released is True
+
+
+@_run_async_test
+async def test_m28_callback_rejects_same_event_loop_thread_and_times_out():
+    class Scoped:
+        pass
+
+    class Session:
+        async def submit_scoped_frame(self, _scoped):
+            await asyncio.sleep(1)
+            return True
+
+    loop = asyncio.get_running_loop()
+    with pytest.raises(M28FrameHandoffError, match="worker thread"):
+        submit_scoped_frame_from_m28_callback(Session(), loop, Scoped())
+
+    callback = make_m28_change_callback(Session(), loop, timeout_seconds=0.05)
+    with pytest.raises(M28FrameHandoffError, match="deadline"):
+        await asyncio.to_thread(callback, Scoped(), object())
