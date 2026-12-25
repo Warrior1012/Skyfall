@@ -836,7 +836,20 @@ def _crop_to_window(frame, window_bounds, monitor_bounds):
     bottom = max(top, min(int(min(mb, wb) - mt), frame.shape[0]))
     if right <= left or bottom <= top:
         raise DesktopAutomationError("Target window does not intersect the captured monitor frame.")
-    return np.ascontiguousarray(frame[top:bottom, left:right])
+    # Always return an independent crop so the temporary full-monitor copy
+    # can be overwritten before the crop leaves this function.
+    return np.array(frame[top:bottom, left:right], copy=True, order="C")
+
+
+def _wipe_capture_buffer(frame) -> bool:
+    """Overwrite one temporary app-owned capture buffer when it is mutable."""
+    if frame is None:
+        return True
+    try:
+        frame.fill(0)
+        return True
+    except Exception:
+        return False
 
 
 def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target: bool = True):
@@ -844,6 +857,8 @@ def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target
     if type(activate_target) is not bool:
         raise DesktopAutomationError("activate_target must be a boolean.")
     _stop(stop_check)
+    frame = None
+    cropped = None
     # Resolve and privacy-check the target before changing foreground focus.
     # Password inspection also happens before activation so sensitive windows
     # are never focused merely to be rejected.
@@ -907,6 +922,13 @@ def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target
         if target:
             _assert_foreground_window(hwnd)
         cropped = _crop_to_window(frame, window_bounds, monitor_bounds)
+        if not _wipe_capture_buffer(frame):
+            _wipe_capture_buffer(cropped)
+            cropped = None
+            raise DesktopAutomationError(
+                "Temporary full-monitor frame could not be cleared safely."
+            )
+        frame = None
         height, width = cropped.shape[:2]
         frame_origin = (max(monitor_bounds[0], window_bounds[0]),
                         max(monitor_bounds[1], window_bounds[1]))
@@ -927,9 +949,17 @@ def capture_screen(safety_gate, *, target=None, stop_check=None, activate_target
                          ],
                          "dpi_scale": [1.0, 1.0]}
     except DesktopAutomationError:
+        if frame is not None:
+            _wipe_capture_buffer(frame)
+        if cropped is not None:
+            _wipe_capture_buffer(cropped)
         raise
     except Exception as exc:
-        raise DesktopAutomationError(f"Screen capture failed ({type(exc).__name__}).") from exc
+        if frame is not None:
+            _wipe_capture_buffer(frame)
+        if cropped is not None:
+            _wipe_capture_buffer(cropped)
+        raise DesktopAutomationError(f"Screen capture failed ({type(exc).__name__}).") from None
 
 
 def compare_frames(previous, current, *, pixel_threshold: int = 24):

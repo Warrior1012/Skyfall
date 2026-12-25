@@ -198,6 +198,62 @@ def test_browser_tab_title_is_not_returned_in_target_description_or_ambiguity(mo
     assert "Browser window" in str(error.value)
 
 
+def test_foreground_drift_during_capture_discards_and_wipes_temporary_frame(monkeypatch):
+    import sys
+
+    frame = np.full((80, 100, 3), 177, dtype=np.uint8)
+    camera = SimpleNamespace(is_capturing=False)
+
+    def start(**_kwargs):
+        camera.is_capturing = True
+
+    def stop():
+        camera.is_capturing = False
+
+    camera.start = start
+    camera.stop = stop
+    camera.get_latest_frame = lambda **_kwargs: frame
+    context = {
+        "title": "Notepad",
+        "title_sha256": hashlib.sha256(b"notepad").hexdigest(),
+        "process_name": "notepad.exe",
+        "process_id": 101,
+        "process_created_at": 1000.0,
+        "hwnd": 202,
+    }
+    monkeypatch.setattr(desktop_automation, "_context", lambda *_args, **_kwargs: (object(), context))
+    monkeypatch.setattr(desktop_automation, "_assert_no_password_fields", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(desktop_automation, "_monitor_for_window", lambda _hwnd: (0, 0, (0, 0, 100, 80)))
+    monkeypatch.setattr(desktop_automation, "_get_camera", lambda *_args: camera)
+    checks = []
+
+    def foreground_check(_hwnd):
+        checks.append("checked")
+        if len(checks) == 3:
+            raise desktop_automation.DesktopAutomationError("Foreground window changed during capture.")
+
+    monkeypatch.setattr(desktop_automation, "_assert_foreground_window", foreground_check)
+    monkeypatch.setitem(sys.modules, "win32gui", SimpleNamespace(GetWindowRect=lambda _hwnd: (0, 0, 100, 80)))
+    monkeypatch.setitem(sys.modules, "win32api", SimpleNamespace(
+        GetSystemMetrics=lambda metric: {
+            76: 0, 77: 0, 78: 100, 79: 80,
+        }[metric],
+    ))
+    monkeypatch.setitem(sys.modules, "win32con", SimpleNamespace(
+        SM_XVIRTUALSCREEN=76, SM_YVIRTUALSCREEN=77,
+        SM_CXVIRTUALSCREEN=78, SM_CYVIRTUALSCREEN=79,
+    ))
+
+    with pytest.raises(desktop_automation.DesktopAutomationError, match="Foreground window changed"):
+        desktop_automation.capture_screen(
+            object(), target="hwnd:202", activate_target=False,
+        )
+
+    assert len(checks) == 3
+    assert camera.is_capturing is False
+    assert np.count_nonzero(frame) == 0
+
+
 def test_browser_screenshot_is_rejected_before_any_camera_or_pixel_acquisition(monkeypatch):
     calls = []
     monkeypatch.setattr(

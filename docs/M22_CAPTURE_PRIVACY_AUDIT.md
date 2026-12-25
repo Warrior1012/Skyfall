@@ -25,7 +25,7 @@ All screenshot routes converge on `desktop_automation.capture_screen`, including
 
 ## Observation identity and geometry
 
-The process identity now includes the OS process creation timestamp in addition to PID, HWND, process name, title hash and UIA fingerprint. Reuse of the same numeric HWND/PID after process restart is rejected when the creation timestamp changes. Typed observations remain TTL-bound and the existing before/after UIA identity checks and exact-window capture binding are preserved.
+The process identity now includes the OS process creation timestamp in addition to PID, HWND, process name, title hash and UIA fingerprint. Reuse of the same numeric HWND/PID after process restart is rejected when the creation timestamp changes. Typed observations remain TTL-bound and the existing before/after UIA identity checks and exact-window capture binding are preserved. The pixel backend rechecks the exact foreground HWND during and after acquisition; a foreground switch aborts the request and overwrites the temporary app-owned full-monitor frame before returning an error.
 
 The coordinate transform continues to use physical virtual-desktop coordinates, permits negative monitor origins, validates crop containment and keeps explicit per-axis DPI scale. `CoordinateTransform.from_capture` no longer silently supplies a 100% scale or truncates non-integer frame dimensions; the capture backend must provide verified dimensions and explicit DPI metadata. The Windows capture path establishes Per-Monitor DPI Awareness v2 before resolving coordinates and reports the physical-pixel mapping explicitly.
 
@@ -38,6 +38,7 @@ The M22 adversarial tests cover:
 - Browser context title/URL suppression and whole-window screenshot denial before camera acquisition.
 - Password Edit name/AutomationId redaction in both ordinary and hybrid UIA observation; unknown Edit sensitivity fails closed.
 - Process restart with reused HWND/PID/title invalidates the observation identity.
+- Foreground drift between capture acquisition and post-capture verification is rejected, and the temporary full-monitor frame is overwritten before the error returns.
 - Deterministic mixed-DPI transforms with negative monitor coordinates, strict capture geometry metadata and topology/crop containment rejection.
 
 Existing scoped-capture, frame-gate, DPI-awareness, SOM/grounding, M24 and M25 tests remain in place. Their compatibility must be confirmed by the Windows/Python 3.11 workflow.
