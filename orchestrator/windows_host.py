@@ -821,7 +821,11 @@ def build_windows_hybrid_runtime(
                 observation_id=post_observation.observation_id,
                 observation_fingerprint=post_observation.fingerprint,
                 observed_monotonic=post_observation.observed_monotonic,
-                adapter_id=_uia_selection_adapter_id,
+                adapter_id=(
+                    _uia_inactive_adapter_id
+                    if spec.kind == PostconditionKind.CONTROL_INACTIVE
+                    else _uia_selection_adapter_id
+                ),
                 target_control_id=spec.target_control_id,
                 control_type=control_type,
                 present=target is not None,
