@@ -69,8 +69,10 @@ class RealtimeSession:
                 raise RealtimeSessionError("Cloud mode requires a persistent monthly budget guard with reservation settlement.")
             if not callable(cloud_frame_authorizer):
                 raise RealtimeSessionError("Cloud mode requires a trusted non-sensitive-frame authorizer.")
-            if not callable(cloud_audio_authorizer):
-                raise RealtimeSessionError("Cloud mode requires a trusted non-sensitive-audio authorizer.")
+            if config.audio_enabled and not callable(cloud_audio_authorizer):
+                raise RealtimeSessionError("Cloud microphone streaming requires a trusted non-sensitive-audio authorizer.")
+            if not config.audio_enabled and cloud_audio_authorizer is not None:
+                raise RealtimeSessionError("Cloud audio authorization is unnecessary when microphone streaming is disabled.")
         elif cloud_frame_authorizer is not None or cloud_audio_authorizer is not None:
             raise RealtimeSessionError("Cloud media authorization is not used in PRIVATE/local mode.")
         self.config = config
