@@ -1,0 +1,85 @@
+import pytest
+from orchestrator.action_contract import TaskState
+from orchestrator.runtime_control import *
+from tests.hybrid_helpers import observation
+
+
+def test_takeover_and_double_escape_cancels():
+    ctrl=TaskController("Edit a document")
+    mon=UserInputMonitor(ctrl)
+    mon.arm()
+    assert mon.handle_event("key_down", 0x41, tagged=True) is False
+    assert mon.handle_event("mouse_down", tagged=False, now_monotonic=1.0) is True
+    assert ctrl.state == TaskState.TAKEN_OVER
+    mon.disarm()  # dispatcher may have stopped polling after takeover
+    assert mon.handle_event("key_down", 0x1B, now_monotonic=2.0) is False
+    # Hooks remain installed; double Escape still cancels after takeover disarms.
+    assert mon.handle_event("key_down", 0x1B, now_monotonic=2.2) is True
+    assert ctrl.state == TaskState.CANCELLED
+
+
+def test_resume_requires_explicit_consent_and_fresh_observation():
+    first=observation("one"); second=observation("two")
+    ctrl=TaskController("Open Notepad"); ctrl.observed(first); ctrl.user_takeover()
+    with pytest.raises(RuntimeControlError): ctrl.resume(fresh_observation=second, explicit_continuation=False)
+    with pytest.raises(RuntimeControlError): ctrl.resume(fresh_observation=first, explicit_continuation=True)
+    ctrl.resume(fresh_observation=second, explicit_continuation=True)
+    assert ctrl.state == TaskState.PENDING and ctrl.can_dispatch()
+
+
+def test_uncertain_action_blocks_revise_until_reconciliation():
+    ctrl=TaskController("Click save")
+    ctrl.mark_outcome_unknown("p1")
+    with pytest.raises(RuntimeControlError): ctrl.revise("another task")
+    ctrl.reconcile_uncertain("p1", resolution="safe_to_replan")
+    ctrl.revise("another task")
+    assert ctrl.objective == "another task"
+
+
+def test_held_inputs_release_in_reverse_order():
+    calls=[]; tracker=HeldInputTracker()
+    tracker.key_down("CTRL"); tracker.key_down("SHIFT"); tracker.mouse_down("left", (5,5))
+    released=tracker.release_all(release_key=lambda k:calls.append("key:"+k),
+        release_mouse=lambda b,p:calls.append(f"mouse:{b}@{p}"))
+    assert released == ("mouse:left", "key:SHIFT", "key:CTRL")
+    assert calls == ["mouse:left@(5, 5)","key:SHIFT","key:CTRL"]
+
+
+def test_live_dispatch_refuses_to_run_without_ready_windows_hooks(monkeypatch):
+    import orchestrator.runtime_control as runtime_control
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.approval_review import build_evidence_proposal, ApprovalReviewManager
+    from safety import SafetyGate
+    obs = observation()
+    proposal = build_evidence_proposal(
+        obs, action_type="click_control", target_label="Save",
+        intended_result="Click Save", postcondition="Saved",
+    )
+    ctrl = TaskController("Click Save")
+    monitor = UserInputMonitor(ctrl)
+    monkeypatch.setattr(runtime_control.sys, "platform", "win32")
+    gate = SafetyGate(None, "PRIVATE")
+    dispatcher = HybridActionDispatcher(
+        mode=ExecutionMode.LIVE, controller=ctrl, backend=lambda *args: {"ok": True},
+        verifier=lambda proposal, output: (True, "postcondition_ok"),
+        approval_manager=ApprovalReviewManager(safety_gate=gate), input_monitor=monitor, safety_gate=gate,
+        release_key=lambda key: None, release_mouse=lambda button, point: None,
+    )
+    result = dispatcher.dispatch(proposal, current_observation=obs)
+    assert result.error_code == "E_INPUT_MONITOR_NOT_READY"
+
+
+def test_held_input_release_failure_is_retained_for_cleanup_retry():
+    tracker = HeldInputTracker()
+    tracker.key_down("CTRL")
+    released = tracker.release_all(
+        release_key=lambda key: (_ for _ in ()).throw(OSError("release failed")),
+        release_mouse=lambda button, point: None,
+    )
+    assert released == ()
+    assert tracker.last_release_errors == ("key:OSError",)
+    retried = tracker.release_all(
+        release_key=lambda key: None, release_mouse=lambda button, point: None,
+    )
+    assert retried == ("key:CTRL",)
+    assert tracker.last_release_errors == ()
