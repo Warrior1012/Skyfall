@@ -113,7 +113,7 @@ class Executor:
 
     def _stage_sensitive_params(self, spec, resolved, vault: SessionVault):
         """Replace sensitive inputs with vault references immediately before skill execution."""
-        skill_params = dict(resolved)
+        skill_params = resolved
         secret_inputs: dict[str, SecretParamRef] = {}
         for param in spec.params:
             if not param.sensitive or param.name not in skill_params:
