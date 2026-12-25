@@ -78,7 +78,11 @@ The review branch adds an opt-in hybrid UIA runtime:
 
 ### Important current architecture boundary
 
-The V4 DAG executor and hybrid desktop path now use the same session `PolicyGate` instance for hybrid action risk and LIVE dispatch. `SafetyGate` remains the pre-capture privacy/cloud policy layer. DAG and hybrid approval writes use the schema-v3 `v4_approval_receipts` ledger, with metadata-only, target-bound, single-use receipts. Executable hybrid proposals remain process-local and cannot resume after restart. M21 is still partial because the full DAG-sensitive `ParamRef`/output dataflow has not yet been connected to the same secret boundary.
+The V4 DAG executor and hybrid desktop path now use the same session `PolicyGate` instance for hybrid action risk and LIVE dispatch. `SafetyGate` remains the pre-capture privacy/cloud policy layer. DAG and hybrid approval writes use the schema-v3 `v4_approval_receipts` ledger, with metadata-only, target-bound, single-use receipts. Sensitive V4 DAG `ParamRef` inputs and inherited-sensitive outputs now use plan-scoped `SecretParamRef` handles and per-skill capabilities; sensitive output values are excluded from SQLite history. Executable hybrid proposals remain process-local and cannot resume after restart. M21 is still partial pending a full secret-consumer audit and Windows acceptance.
+
+### Scoped capture boundary
+
+The visual analysis pipeline now uses a typed, privacy-gated capture request. It observes the target through UIA, captures only the same already-foreground HWND without activating another window, and verifies the target identity and UIA fingerprint again after capture and analysis. Frames remain in memory, are released after analysis and are not saved as screenshots. OCR/OpenCV output remains read-only evidence, not permission to click.
 
 ## Safety and privacy
 
