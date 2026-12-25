@@ -300,12 +300,16 @@ class SkyfallCentralHost:
             if host is None or state not in {HostLifecycleState.READY, HostLifecycleState.DEGRADED}:
                 raise HostIPCError("E_HOST_NOT_READY", "Central Host is not ready to handle requests.")
 
-            if req.operation == "skyfall_propose" and not self._shutdown_requested.is_set():
-                self._stop_requested.clear()
             acquired = self._request_lock.acquire(timeout=30.0)
             if not acquired:
                 raise HostIPCError("E_HOST_BUSY", "Central Host ordinary request queue is busy.")
             try:
+                # A fresh proposal may reset task-level Stop only after it
+                # owns the ordinary serialization lock. This lets every
+                # already-running request observe the Stop event before a
+                # subsequent proposal clears it.
+                if req.operation == "skyfall_propose" and not self._shutdown_requested.is_set():
+                    self._stop_requested.clear()
                 if self._stop_requested.is_set() or self._shutdown_requested.is_set():
                     raise HostIPCError("E_HOST_STOPPED", "Central Host is stopping or has received Stop.")
                 result = self._dispatch_tool(host, req.operation, req.payload)

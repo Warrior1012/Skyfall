@@ -92,6 +92,77 @@ def _fake_session():
     )
 
 
+def test_new_proposal_does_not_clear_stop_before_inflight_request_observes_it():
+    session = _fake_session()
+    desktop = _FakeDesktopHost(session)
+    host = SkyfallCentralHost(session, desktop_host_factory=lambda _session: desktop)
+    host.start()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def blocked_status(_name, _arguments=None):
+        entered.set()
+        release.wait(timeout=5.0)
+        return {"host": "ready", "privacy_mode": "PRIVATE"}
+
+    desktop.service.call_tool = blocked_status
+    normal_result = []
+    proposal_result = []
+
+    def normal_call():
+        raw = encode_frame({
+            "protocol_version": IPC_PROTOCOL_VERSION,
+            "message_type": "request",
+            "request_id": "blocked-before-stop",
+            "operation": "skyfall_status",
+            "payload": {},
+        })
+        normal_result.append(decode_frame(host.handle_ipc_frame(raw)))
+
+    def proposal_call():
+        raw = encode_frame({
+            "protocol_version": IPC_PROTOCOL_VERSION,
+            "message_type": "request",
+            "request_id": "new-proposal-after-stop",
+            "operation": "skyfall_propose",
+            "payload": {"objective": "Open Notepad"},
+        })
+        proposal_result.append(decode_frame(host.handle_ipc_frame(raw)))
+
+    normal = threading.Thread(target=normal_call, daemon=True)
+    proposal = threading.Thread(target=proposal_call, daemon=True)
+    normal.start()
+    try:
+        assert entered.wait(2.0)
+        stop = host.handle_ipc_frame(encode_frame({
+            "protocol_version": IPC_PROTOCOL_VERSION,
+            "message_type": "request",
+            "request_id": "priority-stop",
+            "operation": "skyfall_stop",
+            "payload": {"reason": "test_stop"},
+        }))
+        assert decode_frame(stop)["status"] == "ok"
+
+        proposal.start()
+        # Let the proposal reach and wait on the ordinary lock while the
+        # blocked status request still owns it. Stop must remain set.
+        time.sleep(0.05)
+        assert host.stop_requested is True
+        release.set()
+        normal.join(2.0)
+        proposal.join(2.0)
+        assert normal_result[0]["status"] == "error"
+        assert normal_result[0]["error_code"] == "E_HOST_STOPPED"
+        assert proposal_result[0]["status"] == "ok"
+        # A fresh proposal may reset task-level Stop after serializing.
+        assert host.stop_requested is False
+    finally:
+        release.set()
+        normal.join(2.0)
+        proposal.join(2.0)
+        host.stop()
+
+
 def test_central_host_scans_recovery_before_exposing_desktop_host(tmp_path):
     events = []
     session = _fake_session()
