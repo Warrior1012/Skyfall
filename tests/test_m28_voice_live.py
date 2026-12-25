@@ -225,6 +225,7 @@ def test_live_frame_config_rejects_invalid_limits(kwargs):
 
 def test_live_frame_loop_reports_changes_and_zeroes_each_scoped_frame():
     frames = [scoped_frame(0), scoped_frame(100)]
+    owned_frames = list(frames)
     delivered = []
 
     def capture():
@@ -243,7 +244,7 @@ def test_live_frame_loop_reports_changes_and_zeroes_each_scoped_frame():
     assert result.frames_captured == 2
     assert result.changes_reported == 2
     assert delivered == [("full", 0), ("full", 100)]
-    assert all(not np.any(frame.frame) for frame in frames) is True if frames else True
+    assert all(not np.any(frame.frame) for frame in owned_frames)
 
 
 def test_live_frame_loop_releases_frame_when_change_callback_fails():
@@ -334,12 +335,18 @@ def test_wake_word_ignores_ambient_speech_and_routes_command_through_v4(monkeypa
         watchers.append(watcher)
         return watcher
 
-    gate = FakeSafetyGate()
     monkeypatch.setattr(voice_live, "SafetyGate", FakeSafetyGate)
     session, gate, _speaker, _ = make_session(
-        monkeypatch, listener=listener, runtime_factory=runtime_factory,
+        monkeypatch, listener=listener, runtime_factory=lambda _objective: None,
         watcher_factory=watcher_factory,
     )
+
+    def runtime_factory(objective):
+        runtime = FakeRuntime(gate)
+        runtimes.append((objective, runtime))
+        return runtime
+
+    session.runtime_factory = runtime_factory
     assert session.start(confirmation="YES")
     summary = session.run_once()
 
@@ -429,16 +436,15 @@ def test_close_interrupts_an_in_progress_microphone_read(monkeypatch):
 
 def test_cleanup_failure_cannot_return_a_completed_task(monkeypatch):
     listener = QueueListener(Transcript("Skyfall open notepad", 0.99))
-    gate = FakeSafetyGate()
-    runtime = FakeRuntime(gate)
-
     def watcher_factory(controller, speaker, **kwargs):
         return FakeWatcher(controller, speaker, fail_stop=True, **kwargs)
 
-    session, _gate, _speaker, _ = make_session(
-        monkeypatch, listener=listener, runtime_factory=lambda _objective: runtime,
+    session, gate, _speaker, _ = make_session(
+        monkeypatch, listener=listener, runtime_factory=lambda _objective: None,
         watcher_factory=watcher_factory,
     )
+    runtime = FakeRuntime(gate)
+    session.runtime_factory = lambda _objective: runtime
     assert session.start(confirmation="YES")
     summary = session.run_once()
 
@@ -472,9 +478,9 @@ def test_live_observation_is_bound_to_session_stop_and_releases_frame(monkeypatc
     assert changes == ["full"]
     assert captured_checks[0][0] == "hwnd:456"
     assert callable(captured_checks[0][1])
+    session.close()
     with pytest.raises(VoiceLiveError, match="stopping"):
         session._check_shutdown()
-    session.close()
 
 
 def test_live_observation_requires_an_active_session(monkeypatch):
