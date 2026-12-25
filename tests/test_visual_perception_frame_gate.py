@@ -23,7 +23,7 @@ def _capture():
     }
 
 
-def _install_capture(monkeypatch, frame):
+def _install_capture(monkeypatch, frame, calls=None):
     capture = _capture()
     title_hash = hashlib.sha256(capture["window"]["title"].casefold().encode("utf-8")).hexdigest()
     raw = {
@@ -37,20 +37,20 @@ def _install_capture(monkeypatch, frame):
     }
     monkeypatch.setattr(visual_perception, "_observe_raw", lambda *_a, **_k: raw)
     monkeypatch.setattr(visual_perception, "_capture_raw", lambda *_a, **_k: (frame.copy(), capture))
-    monkeypatch.setattr(
-        visual_perception, "observe_active_window_for_hybrid",
-        lambda *_a, **_k: {
+    def observe_fresh(*_args, **_kwargs):
+        if calls is not None:
+            calls["uia"] += 1
+        return {
             "window": raw["window"], "elements": raw["elements"],
             "uia_fingerprint": raw["uia_fingerprint"],
-        },
-    )
+        }
+    monkeypatch.setattr(visual_perception, "observe_active_window_for_hybrid", observe_fresh)
 
 
 def test_unchanged_frame_skips_ocr_and_opencv_but_refreshes_uia(monkeypatch):
     frame = np.zeros((120, 160, 3), dtype=np.uint8)
-    _install_capture(monkeypatch, frame)
-
     calls = {"ocr": 0, "visual": 0, "uia": 0}
+    _install_capture(monkeypatch, frame, calls=calls)
 
     def recognize(*args, **kwargs):
         calls["ocr"] += 1
@@ -60,13 +60,8 @@ def test_unchanged_frame_skips_ocr_and_opencv_but_refreshes_uia(monkeypatch):
         calls["visual"] += 1
         return {"candidates": [], "candidate_count": 0}
 
-    def observe(*args, **kwargs):
-        calls["uia"] += 1
-        return {"elements": [], "element_count": 0, "fingerprint": "fresh"}
-
     monkeypatch.setattr(visual_perception, "recognize_text", recognize)
     monkeypatch.setattr(visual_perception, "detect_visual_controls", detect)
-    monkeypatch.setattr(visual_perception, "observe_active_window", observe)
 
     gate = FrameGate()
     first = visual_perception.analyze_screen(_Gate(), frame_gate=gate)
