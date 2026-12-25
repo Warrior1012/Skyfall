@@ -310,11 +310,15 @@ class RealtimeBudgetGuard(Protocol):
     """Persistent monthly budget ledger required before any cloud session."""
 
     def reserve_session(
-        self, *, provider_id: str, monthly_cap_usd: Decimal,
-        session_cap_usd: Decimal,
+        self, *, session_id: str, provider_id: str,
+        monthly_cap_usd: Decimal, session_cap_usd: Decimal,
     ) -> bool: ...
 
-    def record_usage(self, *, provider_id: str, cost_usd: Decimal) -> bool: ...
+    def record_usage(
+        self, *, session_id: str, provider_id: str, cost_usd: Decimal,
+    ) -> bool: ...
+
+    def close_session(self, *, session_id: str, provider_id: str) -> None: ...
 
 
 __all__ = [
