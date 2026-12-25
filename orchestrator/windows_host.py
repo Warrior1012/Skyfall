@@ -716,17 +716,23 @@ def build_windows_hybrid_runtime(
         return {"action_type": "click_control"}
 
     def _uia_postcondition_target_id(proposal):
+        params = getattr(proposal, "params", None)
+        if not callable(getattr(params, "get", None)):
+            params = {}
         material = "\\0".join((
-            str(proposal.params.get("control_type", "")),
-            str(proposal.params.get("automation_id", "")),
+            str(params.get("control_type", "")),
+            str(params.get("automation_id", "")),
             proposal.target_label,
         ))
         return "uia:" + hashlib.sha256(material.encode("utf-8")).hexdigest()
 
     def postcondition_spec_resolver(proposal):
         if proposal.action_type == "click_control":
-            control_type = str(proposal.params.get("control_type", ""))
-            selected_before = proposal.params.get("selected_before")
+            params = getattr(proposal, "params", None)
+            if not callable(getattr(params, "get", None)):
+                params = {}
+            control_type = str(params.get("control_type", ""))
+            selected_before = params.get("selected_before")
             if control_type in {"CheckBox", "RadioButton", "TabItem"} and type(selected_before) is bool:
                 # CheckBox activation toggles the prior state. RadioButton and
                 # TabItem activation select the target. The expected state is
