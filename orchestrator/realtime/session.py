@@ -490,13 +490,25 @@ class RealtimeSession:
             await asyncio.gather(*workers, return_exceptions=True)
             raise
         except Exception:
-            self._failed = True
-            self._failure_code = "provider_worker_failed"
+            state_value = getattr(getattr(self.task_controller, "state", None), "value", None)
+            normal_interruption = state_value in {
+                TaskState.PAUSED.value, TaskState.TAKEN_OVER.value,
+                TaskState.CANCELLED.value, TaskState.COMPLETED.value,
+                TaskState.OUTCOME_UNKNOWN.value, TaskState.FAILED.value,
+            }
+            self._failed = not normal_interruption
+            self._failure_code = (
+                f"task_controller_{state_value}"
+                if normal_interruption else "provider_worker_failed"
+            )
             for task in workers:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*workers, return_exceptions=True)
-            await self.stop(reason=self._failure_code, preserve_failure=True)
+            await self.stop(
+                reason=self._failure_code,
+                preserve_failure=not normal_interruption,
+            )
 
 
 __all__ = ["RealtimeSession", "RealtimeSessionError"]
