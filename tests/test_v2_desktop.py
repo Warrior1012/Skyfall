@@ -204,7 +204,9 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     from types import SimpleNamespace
     window = FakeWindow([], title="Notepad")
     patch_window(monkeypatch, window)
-    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    # Simulate a sensitive full-monitor source frame. The target crop must
+    # be independent, and the temporary source copy must be overwritten.
+    frame = np.full((720, 1280, 3), 117, dtype=np.uint8)
     fake_camera = MagicMock()
     fake_camera.is_capturing = False
     fake_camera.start.side_effect = lambda **_kwargs: setattr(fake_camera, "is_capturing", True)
@@ -216,6 +218,9 @@ def test_v2_capture_never_writes_a_screenshot(monkeypatch):
     desktop_automation._CAMERA_CACHE.clear()
     captured, metadata = desktop_automation.capture_screen(FakeSafety())
     assert captured.shape == (720, 1280, 3)
+    assert np.count_nonzero(frame) == 0
+    assert np.count_nonzero(captured) > 0
+    assert not np.shares_memory(captured, frame)
     assert metadata["stored"] is False
     assert metadata["cropped"] is True
     fake_camera.start.assert_called_once_with(target_fps=60, video_mode=False)
