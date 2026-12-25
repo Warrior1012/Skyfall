@@ -35,6 +35,8 @@ try {
     Write-Host "Lock contains pinned installed versions for Windows/Python 3.11."
     Write-Host "License metadata is an inventory only; entries marked UNKNOWN require upstream review."
     Write-Host "Extract the archive and run installer\install.ps1."
+    # robocopy uses 1 for successful file copies; do not leak that native status as the script exit code.
+    $global:LASTEXITCODE = 0
 } finally {
     if (Test-Path $WorkRoot) { Remove-Item -LiteralPath $WorkRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }
