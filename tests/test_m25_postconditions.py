@@ -294,3 +294,21 @@ def test_action_binding_and_post_observation_adapters_use_existing_contract_shap
 def test_evaluation_policy_rejects_a_string_instead_of_adapter_collection():
     with pytest.raises(PostconditionError):
         EvaluationPolicy(trusted_uia_adapters="not-a-set")
+
+
+def test_readback_may_be_bracketed_before_fresh_post_observation_but_after_dispatch(setup_context):
+    action, observation, policy = setup_context
+    evidence = readback(action, observation, observed_monotonic=10.15)
+    result = evaluate_postcondition(
+        PostconditionSpec("document-saved", PostconditionKind.READBACK_MATCH),
+        action, observation, [evidence], policy=policy, now_monotonic=10.4,
+    )
+    assert result.status == PostconditionStatus.VERIFIED
+
+    before_dispatch = readback(action, observation, observed_monotonic=9.9)
+    rejected = evaluate_postcondition(
+        PostconditionSpec("document-saved", PostconditionKind.READBACK_MATCH),
+        action, observation, [before_dispatch], policy=policy, now_monotonic=10.4,
+    )
+    assert rejected.status == PostconditionStatus.UNKNOWN
+    assert rejected.reason_code == PostconditionReason.UNKNOWN_EVIDENCE_IDENTITY_MISMATCH
