@@ -1,0 +1,87 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$ArchivePath
+)
+
+$ErrorActionPreference = "Stop"
+$ArchivePath = (Resolve-Path -LiteralPath $ArchivePath).Path
+$InstallRoot = Join-Path $env:LOCALAPPDATA "Programs\Skyfall"
+$AppRoot = Join-Path $InstallRoot "app"
+$UserDataRoot = Join-Path $env:LOCALAPPDATA "Skydive-Lite"
+$StartMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Skyfall"
+$Marker = Join-Path $UserDataRoot "m29-installer-acceptance-marker.txt"
+$ExtractRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("skyfall-installer-acceptance-" + [guid]::NewGuid().ToString("N"))
+$InstallScript = Join-Path $ExtractRoot "installer\install.ps1"
+$UninstallScript = Join-Path $AppRoot "installer\uninstall.ps1"
+$HadInstall = Test-Path $InstallRoot
+$HadUserData = Test-Path $UserDataRoot
+$HadStartMenu = Test-Path $StartMenu
+
+if ($HadInstall -or $HadUserData -or $HadStartMenu) {
+    throw "Refusing destructive installer acceptance test: the runner already has Skyfall install or user-data paths."
+}
+if (-not (Test-Path -LiteralPath $ArchivePath -PathType Leaf)) {
+    throw "Release archive does not exist: $ArchivePath"
+}
+
+try {
+    Expand-Archive -LiteralPath $ArchivePath -DestinationPath $ExtractRoot -Force
+    if (-not (Test-Path -LiteralPath $InstallScript -PathType Leaf)) {
+        throw "Release archive does not contain installer/install.ps1."
+    }
+
+    Write-Host "Acceptance: clean per-user installation"
+    & $InstallScript
+    if (-not (Test-Path -LiteralPath (Join-Path $InstallRoot "Skyfall.ps1") -PathType Leaf)) {
+        throw "The installed CLI launcher is missing."
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $InstallRoot "Skyfall-MCP.ps1") -PathType Leaf)) {
+        throw "The installed MCP launcher is missing."
+    }
+    if (-not (Test-Path -LiteralPath $UninstallScript -PathType Leaf)) {
+        throw "The installed uninstaller is missing."
+    }
+    if (-not (Test-Path -LiteralPath $StartMenu -PathType Container)) {
+        throw "The per-user Start Menu shortcut directory is missing."
+    }
+
+    New-Item -ItemType Directory -Force -Path $UserDataRoot | Out-Null
+    "preserve-this-user-data" | Set-Content -LiteralPath $Marker -Encoding UTF8
+
+    Write-Host "Acceptance: in-place application upgrade preserves user data"
+    & $InstallScript
+    if (-not (Test-Path -LiteralPath $Marker -PathType Leaf)) {
+        throw "The in-place upgrade did not preserve the user's data marker."
+    }
+
+    Write-Host "Acceptance: default uninstall removes app but preserves user data"
+    & $UninstallScript -Confirm:$false
+    if (Test-Path -LiteralPath $InstallRoot) {
+        throw "Uninstaller left application files behind."
+    }
+    if (-not (Test-Path -LiteralPath $Marker -PathType Leaf)) {
+        throw "Default uninstall deleted user data; this is a destructive regression."
+    }
+
+    Write-Host "M29 Windows install/upgrade/uninstall smoke test passed."
+} finally {
+    # This test refuses pre-existing user state, so it may clean only the paths it created.
+    if (Test-Path -LiteralPath $InstallRoot) {
+        if (Test-Path -LiteralPath $UninstallScript) {
+            try { & $UninstallScript -Confirm:$false } catch { Write-Warning "Test cleanup uninstall reported: $($_.Exception.GetType().Name)" }
+        }
+        if (Test-Path -LiteralPath $InstallRoot) {
+            Remove-Item -LiteralPath $InstallRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if (Test-Path -LiteralPath $StartMenu) {
+        Remove-Item -LiteralPath $StartMenu -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (-not $HadUserData -and (Test-Path -LiteralPath $UserDataRoot)) {
+        Remove-Item -LiteralPath $UserDataRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $ExtractRoot) {
+        Remove-Item -LiteralPath $ExtractRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
