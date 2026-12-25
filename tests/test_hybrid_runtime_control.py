@@ -1,7 +1,7 @@
 import pytest
 from orchestrator.action_contract import TaskState
 from orchestrator.runtime_control import *
-from tests.hybrid_helpers import observation
+from tests.hybrid_helpers import observation, make_policy_gate
 
 
 def test_takeover_and_double_escape_cancels():
@@ -59,10 +59,11 @@ def test_live_dispatch_refuses_to_run_without_ready_windows_hooks(monkeypatch):
     monitor = UserInputMonitor(ctrl)
     monkeypatch.setattr(runtime_control.sys, "platform", "win32")
     gate = SafetyGate(None, "PRIVATE")
+    policy = make_policy_gate(gate)
     dispatcher = HybridActionDispatcher(
         mode=ExecutionMode.LIVE, controller=ctrl, backend=lambda *args: {"ok": True},
         verifier=lambda proposal, output: (True, "postcondition_ok"),
-        approval_manager=ApprovalReviewManager(safety_gate=gate), input_monitor=monitor, safety_gate=gate,
+        approval_manager=ApprovalReviewManager(safety_gate=gate, policy_gate=policy), input_monitor=monitor, safety_gate=gate, policy_gate=policy,
         release_key=lambda key: None, release_mouse=lambda button, point: None,
     )
     result = dispatcher.dispatch(proposal, current_observation=obs)
@@ -129,7 +130,8 @@ def test_live_dispatch_consumes_l1_auto_decision_once(monkeypatch):
         safety_gate=gate,
     )
     ctrl = TaskController("Inspect current window")
-    approvals = ApprovalReviewManager(safety_gate=gate)
+    policy = make_policy_gate(gate)
+    approvals = ApprovalReviewManager(safety_gate=gate, policy_gate=policy)
     approvals.register_proposal(proposal)
     approvals.request_review(proposal.proposal_id)
     decision = approvals.auto_decision_if_allowed(proposal.proposal_id)
@@ -141,6 +143,7 @@ def test_live_dispatch_consumes_l1_auto_decision_once(monkeypatch):
         approval_manager=approvals,
         input_monitor=UserInputMonitor(ctrl),
         safety_gate=gate,
+        policy_gate=policy,
         release_key=lambda _key: None,
         release_mouse=lambda _button, _point: None,
     )
