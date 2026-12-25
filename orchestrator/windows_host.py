@@ -480,6 +480,9 @@ def build_windows_hybrid_runtime(
         click_control_exact, observe_active_window_for_hybrid, set_edit_text_exact,
     )
     from .action_contract import ExecutionMode
+    from .postconditions import (
+        EvaluationPolicy, PostconditionKind, PostconditionSpec, ReadbackEvidence,
+    )
     if not isinstance(mode, ExecutionMode):
         raise WindowsHostError("An explicit ExecutionMode is required.")
     safety_gate = SafetyGate(session.database, session.config.privacy_mode)
@@ -689,15 +692,66 @@ def build_windows_hybrid_runtime(
         else:
             raise WindowsHostError("The Windows host does not implement this action type.")
         stop_check()
-        return {"verified": isinstance(result, dict) and result.get("verified") is True}
+        if proposal.action_type == "type_text":
+            # The exact value comparison happened inside set_edit_text_exact.
+            # Only its boolean result crosses this boundary; no plaintext escapes.
+            return {
+                "action_type": "type_text",
+                "edit_readback_matched": isinstance(result, dict) and result.get("verified") is True,
+            }
+        # Click success is evaluated only from a separate fresh UIA observation.
+        # The click helper's best-effort visual diff is intentionally ignored.
+        return {"action_type": "click_control"}
 
-    def verifier(_proposal, output):
-        verified = isinstance(output, dict) and output.get("verified") is True
-        return verified, "postcondition_ok" if verified else "postcondition_not_observed"
+    def postcondition_spec_resolver(proposal):
+        if proposal.action_type == "click_control":
+            return PostconditionSpec(
+                condition_id="uia_tree_changed",
+                kind=PostconditionKind.READBACK_MATCH,
+            )
+        if proposal.action_type == "type_text":
+            return PostconditionSpec(
+                condition_id="edit_value_matches",
+                kind=PostconditionKind.READBACK_MATCH,
+            )
+        raise WindowsHostError("No trusted M25 postcondition mapping exists for this action type.")
+
+    _click_adapter_id = "windows_host.uia_tree_change.v1"
+    _edit_adapter_id = "windows_host.edit_readback.v1"
+
+    def postcondition_evidence_provider(proposal, spec, post_observation, output):
+        if spec.kind != PostconditionKind.READBACK_MATCH:
+            raise WindowsHostError("Windows host received an unsupported postcondition kind.")
+        if proposal.action_type == "click_control" and spec.condition_id == "uia_tree_changed":
+            adapter_id = _click_adapter_id
+            matched = post_observation.fingerprint != proposal.fingerprint
+        elif proposal.action_type == "type_text" and spec.condition_id == "edit_value_matches":
+            adapter_id = _edit_adapter_id
+            matched = isinstance(output, dict) and output.get("edit_readback_matched") is True
+        else:
+            raise WindowsHostError("Action and postcondition mapping do not match.")
+        return (ReadbackEvidence(
+            proposal_id=proposal.proposal_id,
+            proposal_digest=proposal.digest(),
+            window_id=post_observation.window.window_id,
+            observation_id=post_observation.observation_id,
+            observation_fingerprint=post_observation.fingerprint,
+            observed_monotonic=post_observation.observed_monotonic,
+            adapter_id=adapter_id,
+            condition_id=spec.condition_id,
+            matched=matched,
+        ),)
+
+    postcondition_policy = EvaluationPolicy(
+        trusted_readback_adapters=frozenset({_click_adapter_id, _edit_adapter_id}),
+    )
 
     return build_v4_hybrid_runtime(
         session, objective=objective, observer=observe, proposer=proposer,
-        backend=backend, verifier=verifier, mode=mode,
+        backend=backend, mode=mode,
+        postcondition_spec_resolver=postcondition_spec_resolver,
+        postcondition_evidence_provider=postcondition_evidence_provider,
+        postcondition_policy=postcondition_policy,
         approval_prompter=approval_prompter,
         completion_verifier=completion_verifier,
         safety_gate=safety_gate, max_steps=max_steps, controller=controller,
