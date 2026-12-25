@@ -239,3 +239,12 @@ Start with [docs/README.md](docs/README.md) for the full documentation map.
 - Keep code changes small, reviewable and covered by focused regression tests.
 - Distinguish implemented code, partial integration, CI evidence and physical acceptance.
 - Never claim support for an application or workflow without concrete evidence.
+
+
+## M29 Windows packaging (development)
+
+A per-user PowerShell installer/uninstaller and Windows/Python 3.11 release ZIP builder are being added under installer/. Build a versioned archive on Windows with Python 3.11 using installer/build_release.ps1, then extract the ZIP and run installer/install.ps1. The installer keeps application files under LocalAppData\Programs\Skyfall and preserves user databases/workspaces under LocalAppData\Skydive-Lite. installer/uninstall.ps1 preserves user data unless the explicit data-removal switch and typed confirmation are supplied.
+
+The V4 CLI and stdio Host run local preflight checks. Ollama must be installed and running locally; Skyfall does not install Ollama or silently download models. The release lock pins installed package versions but does not include hashes; the generated third-party licence inventory needs manual upstream review where metadata is missing.
+
+See docs/M29_PACKAGING.md for the install/upgrade/uninstall procedure and limitations, docs/SUPPORTED_APPS.md for the compatibility matrix, and RELEASE_NOTES.md for the current development changes. This branch is not a signed installer release and is not production-ready.
