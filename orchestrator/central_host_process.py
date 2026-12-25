@@ -7,10 +7,14 @@ Pipes: the ordinary request pipe and a dedicated high-priority Stop channel.
 from __future__ import annotations
 
 import argparse
+import logging
 import signal
 import sys
 import threading
 
+from config import DATA_DIR, load_config
+from .first_run import run_first_run_checks
+from .logging_setup import configure_logging
 from .app import build_v4_session
 from .central_host import CentralHostError, SkyfallCentralHost
 from .host_ipc import HostIPCError, windows_pipe_name
@@ -60,7 +64,23 @@ def main(argv=None) -> int:
                 pass
 
     try:
-        host = SkyfallCentralHost(session_factory=build_v4_session)
+        config = load_config()
+        report = run_first_run_checks(config=config)
+        if not report.ok:
+            sys.stderr.write("Central Host startup checks failed; Host creation is blocked.\\n")
+            sys.stderr.write(report.render() + "\\n")
+            return 1
+        configure_logging(DATA_DIR)
+        logging.getLogger("skyfall.runtime").info(
+            "Central Host startup checks passed; privacy_mode=%s model=%s",
+            config.privacy_mode, config.ollama_model,
+        )
+    except Exception as exc:
+        sys.stderr.write(f"Central Host preflight failed safely ({type(exc).__name__}).\\n")
+        return 1
+
+    try:
+        host = SkyfallCentralHost(session_factory=lambda: build_v4_session(config=config))
         host.start()  # Named per-user mutex is owned before V4Session creation.
         pipe_server = WindowsNamedPipeServer(
             host.handle_ipc_frame,
@@ -68,6 +88,7 @@ def main(argv=None) -> int:
             request_timeout_seconds=args.request_timeout,
         )
         pipe_server.start()
+        logging.getLogger("skyfall.runtime").info("Central Host ready; IPC listener active")
         sys.stderr.write(f"Skyfall Central Host ready on {pipe_server.pipe_name}\\n")
         while not host.shutdown_requested and not shutdown_signal.is_set():
             listener_failure = pipe_server.failure
