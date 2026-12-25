@@ -4,7 +4,7 @@ Status: implementation branch work. This document describes the intended per-use
 
 ## Runtime and first run
 
-Skyfall V4 targets Windows 11 and Python 3.11. The guided runtime is local-first and defaults to PRIVATE privacy mode. The first-run check is run by both the V4 CLI and the stdio Host. It checks the Python version, platform, writable per-user data directory, minimum free disk space and existing SQLite integrity. It can query only the loopback Ollama /api/tags endpoint; it never contacts a cloud endpoint.
+Skyfall V4 targets Windows 11 and Python 3.11. The guided runtime is local-first and defaults to PRIVATE privacy mode. The first-run check is run by the V4 CLI and by the installer before activation. The MCP stdio process is only a thin Gateway client and does not create a second V4 session. It checks the Python version, platform, writable per-user data directory, minimum free disk space and existing SQLite integrity. It can query only the loopback Ollama /api/tags endpoint; it never contacts a cloud endpoint.
 
 A missing Ollama service or model is a warning rather than a data-loss or installer failure. Start Ollama locally and install the configured model. The default model is qwen2.5:3b; the usual setup command is ollama pull qwen2.5:3b. The installer does not silently download models or install Ollama.
 
@@ -48,11 +48,11 @@ Manage saved credentials using the hidden-input utility: `python -m release_tool
 
 The rotating UTF-8 log is stored under %LOCALAPPDATA%\Skydive-Lite\logs. Default rotation is 2 MiB per file with five backups. A redaction filter masks common password, API-key, bearer-token, authorization-header and URL query-token patterns before records are written. Redaction is best effort; do not log screenshots, OCR output, task content, typed values or secrets.
 
-A process lock is released by the operating system when its owning process exits or crashes. Normal MCP stdio shutdown closes the desktop Host and clears the session's owned secret buffers. Startup recovery marks interrupted work for inspection; non-idempotent actions whose result cannot be proven are classified outcome_unknown and are not automatically replayed. M27's persistent Central Host and Named Pipe transport remain a separate implementation dependency and must be reconciled before a unified release package claims that background Host architecture.
+A per-user SID-derived mutex prevents a second Central Host from owning the same user session; Windows releases the mutex when its owner exits or crashes. Start the persistent Host separately with `python -m orchestrator.central_host_process` before starting the MCP Gateway. The installed `Skyfall-MCP.ps1` launcher starts only the official Gateway and deliberately fails closed if the Host pipe is unavailable; it never creates an in-process fallback Host. Stop the Host with `python -m orchestrator.central_host_process --shutdown`. Host shutdown closes the owned V4 session and clears its SessionVault buffers. Startup recovery marks interrupted work for inspection; non-idempotent actions whose result cannot be proven are classified outcome_unknown and are not automatically replayed. M27's persistent Central Host and Named Pipe transport are included in the consolidated integration branch. The Host is a separately supervised process in this development release; automatic Windows service/task registration is not included.
 
 ## Release limitations
 
-- The current deliverable is a per-user PowerShell installer and a ZIP release archive, not a signed MSI/MSIX package.
+- The current deliverable is a per-user PowerShell installer and a ZIP release archive, not a signed MSI/MSIX package. The Central Host must currently be started and supervised explicitly by the user or deployment wrapper.
 - The dependency lock records versions but not hashes; release publication should use a reviewed build environment and trusted package sources.
 - Third-party licence metadata needs manual review when the generator reports UNKNOWN.
 - The Windows CI installer smoke test runs a clean install, injects a failure after the application directory swap and verifies the previous app is restored, then completes an in-place upgrade and default uninstall with a disposable user-data marker. A target-laptop acceptance run is still outstanding.
