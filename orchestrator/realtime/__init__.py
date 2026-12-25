@@ -13,6 +13,16 @@ from .m28_bridge import (
     M28FrameHandoffError, make_m28_change_callback,
     submit_scoped_frame_from_m28_callback,
 )
+from .context import (
+    RealtimeContextError, RealtimeControlContext, RealtimeVisualHintContext,
+    RealtimeContextSnapshot, RealtimeContextBuilder, RealtimeContextCache,
+)
+from .operator import (
+    RealtimeOperatorError, TypedApprovalResponse, RealtimeToolExecutionResult,
+    CoordinatedRealtimePolicyBridge, build_realtime_proposal_factory,
+    RealtimeActionCoordinator, RealtimeOperator,
+    make_visible_stop_approval_handler, build_realtime_operator,
+)
 
 __all__ = [
     "ProviderEvent", "ProviderEventKind", "ProviderMode",
@@ -21,4 +31,12 @@ __all__ = [
     "ToolCallReview", "RealtimeSession", "RealtimeSessionError",
     "M28FrameHandoffError", "make_m28_change_callback",
     "submit_scoped_frame_from_m28_callback",
+    "RealtimeContextError", "RealtimeControlContext",
+    "RealtimeVisualHintContext", "RealtimeContextSnapshot",
+    "RealtimeContextBuilder", "RealtimeContextCache",
+    "RealtimeOperatorError", "TypedApprovalResponse",
+    "RealtimeToolExecutionResult", "CoordinatedRealtimePolicyBridge",
+    "build_realtime_proposal_factory", "RealtimeActionCoordinator",
+    "RealtimeOperator", "make_visible_stop_approval_handler",
+    "build_realtime_operator",
 ]
