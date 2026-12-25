@@ -1,0 +1,47 @@
+# Skyfall documentation
+
+This directory contains architecture notes, feature guides, operational instructions and acceptance procedures.
+
+Start here, then use [PROJECT_STATUS.md](PROJECT_STATUS.md) as the current M21–M29 implementation tracker.
+
+## Current project status
+
+- [PROJECT_STATUS.md](PROJECT_STATUS.md) — authoritative implementation status for M21–M29. It distinguishes implemented foundations from incomplete integration.
+- [hybrid_integration.md](hybrid_integration.md) — current hybrid runtime architecture, module responsibilities, authority boundaries and limitations.
+- [V4_FOUNDATION_PLAN.md](V4_FOUNDATION_PLAN.md) — V4 M0–M20 foundation history and original roadmap.
+- [V4_REFERENCE_FEATURES.md](V4_REFERENCE_FEATURES.md) — native Skyfall implementations inspired by Open Skydive and Freefall patterns; documents what is and is not actionable.
+
+## Architecture and security
+
+- [V4_POLICY_MODEL.md](V4_POLICY_MODEL.md) — V4 DAG PolicyGate, monotonic risk floors, approvals and taint/provenance.
+- [V4_GPU_RESOURCES.md](V4_GPU_RESOURCES.md) — GPU lease/reservation behavior and optional local vision model limits.
+- [V4_MCP_HOST.md](V4_MCP_HOST.md) — current stdio Host entry point and restricted MCP-style tool surface.
+- [V3_AUDIT.md](V3_AUDIT.md) — historical V3 stabilization record and audit findings.
+
+## Usage and feature guides
+
+- [V4_GUIDED_CLI.md](V4_GUIDED_CLI.md) — guided task proposal, RUN gate, approvals, recovery, memory and existing V4 skill families.
+- [V4_DESKTOP_SKILLS.md](V4_DESKTOP_SKILLS.md) — V4 desktop inspection and interaction contracts.
+- [V4_FILE_IMPORT.md](V4_FILE_IMPORT.md) — explicit task-workspace file import.
+- [V4_CODING_PROPOSALS.md](V4_CODING_PROPOSALS.md) — review-only code-edit proposal workflow.
+- [V4_CREATOR_SKILLS.md](V4_CREATOR_SKILLS.md) — creator skill catalog.
+- [V4_CREATOR_ADAPTERS.md](V4_CREATOR_ADAPTERS.md) — creator adapter boundaries.
+- [V4_PRESENTATION_ENGINE.md](V4_PRESENTATION_ENGINE.md) — editable PowerPoint generation.
+- [V4_RESEARCH_CAPTURE.md](V4_RESEARCH_CAPTURE.md) — bounded public-source capture and research flow.
+- [V4_MEMORY.md](V4_MEMORY.md) — explicit opt-in local notes.
+- [V4_PLANNER.md](V4_PLANNER.md) — local planner and structured proposal behavior.
+
+## Acceptance procedures
+
+These are separate from implementation status. A feature being marked implemented does not mean its physical acceptance has been completed.
+
+- [V4_PHYSICAL_ACCEPTANCE.md](V4_PHYSICAL_ACCEPTANCE.md) — existing V4 Windows acceptance procedure.
+- [HYBRID_PHYSICAL_ACCEPTANCE.md](HYBRID_PHYSICAL_ACCEPTANCE.md) — hybrid runtime, input hooks, takeover, Stop, approval, privacy and MCP procedure.
+
+## Documentation rules
+
+1. `README.md` describes the current branch accurately and links here for details.
+2. `PROJECT_STATUS.md` is the single status checklist; avoid maintaining conflicting milestone checklists in multiple documents.
+3. Historical audit documents retain their original evidence and dates. Do not rewrite old CI results as current results.
+4. Clearly distinguish implemented, partial, unverified, and not-started capabilities.
+5. Do not claim universal app support, secure memory zeroization, hardware VRAM ceilings, or physical Windows acceptance without direct evidence.
