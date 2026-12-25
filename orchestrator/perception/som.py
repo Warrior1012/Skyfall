@@ -538,11 +538,15 @@ def build_som_snapshot(
         # Unknown sensitivity is not sufficient evidence for exposing text.
         # Mask the visible region from OCR/geometry whenever sensitivity is
         # explicitly positive, password-marked, or unavailable.
-        if item.get("visible") is True and (
-            item.get("sensitive") is not False
-            or item.get("is_password") is True
+        is_password = (
+            item.get("is_password") is True
             or item.get("password") is True
-        ):
+        )
+        sensitivity_unconfirmed = item.get("sensitive") is not False
+        must_mask_region = is_password or item.get("sensitive") is True or (
+            sensitivity_unconfirmed and item.get("visible") is not False
+        )
+        if must_mask_region:
             protected_rect = _bounds(item.get("bounds"), "protected_uia_bounds")
             if protected_rect is not None:
                 protected_mapped = _map_candidate_rect(protected_rect, transform)
