@@ -17,6 +17,7 @@ class WindowsAudioPlayback:
             raise AudioPlaybackError("Playback bound must be between 1 and 16.")
         self.device, self._backend = device, backend
         self._slots = asyncio.Semaphore(max_pending_chunks)
+        self._write_lock = asyncio.Lock()
         self._stream = None
         self._active = self._closing = False
         self._sample_rate = self._channels = None
@@ -68,8 +69,11 @@ class WindowsAudioPlayback:
         try:
             if self._closing or not self._active:
                 raise AudioPlaybackError("Speaker playback was interrupted.")
-            work = asyncio.create_task(asyncio.to_thread(self._stream.write, samples))
-            await asyncio.shield(work)
+            async with self._write_lock:
+                if self._closing or not self._active or self._stream is None:
+                    raise AudioPlaybackError("Speaker playback was interrupted.")
+                work = asyncio.create_task(asyncio.to_thread(self._stream.write, samples))
+                await asyncio.shield(work)
         except asyncio.CancelledError:
             self.stop_now()
             if work is not None:

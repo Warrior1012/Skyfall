@@ -76,7 +76,7 @@ Linux tests inject fake audio streams and a fake model. They do not prove Window
 - No automated test makes an Ollama, cloud, or other real API request.
 - Hosted API cost introduced by this PR is $0. This is not a claim that future realtime hosted audio/video can meet the $1/month budget.
 - Frame and audio buffers are not logged or persisted. Mutable provider-owned arrays/buffers are overwritten best-effort. Python immutable bytes, NumPy/native model copies, OS buffers and audio-driver buffers cannot be promised cryptographically erased.
-- Provider media calls are bounded by packet dimensions/bytes, 15-second audio duration, single-flight gates, bounded wait and request timeout. Provider errors become terminal shared ERROR events so the core can stop the session safely.
+- Provider media calls are bounded by packet dimensions/bytes, 15-second audio duration, single-flight gates, bounded wait and request timeout. Cancellation signals blocking work and returns promptly instead of waiting for a non-cancellable native thread; underlying local HTTP/Whisper work may finish in the background and can retain native/immutable copies until its own timeout. Provider errors become terminal shared ERROR events so the core can stop the session safely.
 
 ## Known limitations and acceptance gates
 

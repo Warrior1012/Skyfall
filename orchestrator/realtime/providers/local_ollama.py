@@ -115,6 +115,8 @@ class LocalOllamaProvider:
         self._consumer_started = False
         self._frame_gate = None
         self._audio_gate = None
+        self._abort_events = set()
+        self._background_work = set()
         # The core ProviderEvent has no sample-format fields. The local adapter
         # uses the documented AUDIO_RESPONSE convention: mono PCM16 @ 24 kHz.
         self.audio_response_sample_rate = 24_000
@@ -261,6 +263,7 @@ class LocalOllamaProvider:
 
     async def _blocking(self, callback, *args, timeout=None, inject_stop_check=False, **kwargs):
         abort = threading.Event()
+        self._abort_events.add(abort)
 
         def stop_check():
             if abort.is_set() or self._closing:
@@ -269,22 +272,29 @@ class LocalOllamaProvider:
         if inject_stop_check:
             kwargs["stop_check"] = stop_check
         work = asyncio.create_task(asyncio.to_thread(callback, *args, **kwargs))
+        self._background_work.add(work)
+
+        def consume_background_result(task):
+            self._background_work.discard(task)
+            self._abort_events.discard(abort)
+            if not task.cancelled():
+                try:
+                    task.exception()
+                except Exception:
+                    pass
+
+        work.add_done_callback(consume_background_result)
         limit = self._timeout if timeout is None else float(timeout)
         try:
             return await asyncio.wait_for(asyncio.shield(work), timeout=limit)
         except asyncio.TimeoutError:
             abort.set()
-            try:
-                await asyncio.wait_for(asyncio.shield(work), timeout=min(limit + 3, 183))
-            except Exception:
-                pass
+            # Do not await a non-cancellable worker thread here. Core session
+            # sends and Stop have their own short deadlines; blocking this task
+            # for the Ollama/Whisper socket timeout would defeat cancellation.
             raise ProviderError("Local provider request timed out.") from None
         except asyncio.CancelledError:
             abort.set()
-            try:
-                await asyncio.wait_for(asyncio.shield(work), timeout=min(limit + 3, 183))
-            except Exception:
-                pass
             raise
 
     async def send_frame(self, packet: object) -> None:
@@ -471,6 +481,8 @@ class LocalOllamaProvider:
             return
         self._closing = True
         self._connected = False
+        for abort in tuple(self._abort_events):
+            abort.set()
         if self._events is not None:
             while self._events.full():
                 try:

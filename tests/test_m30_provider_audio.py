@@ -155,3 +155,33 @@ def test_m28_local_sapi_speech_adapter_reuses_speaker_and_supports_stop():
     run(output.close())
     with pytest.raises(SpeechOutputError, match="closed"):
         output.speak("late speech")
+
+
+
+def test_speaker_serializes_concurrent_chunk_writes_in_submission_order():
+    async def scenario():
+        backend = FakeBackend()
+        speaker = WindowsAudioPlayback(backend=backend, max_pending_chunks=4)
+        await speaker.start(sample_rate=24_000)
+        stream = backend.outputs[0]
+        entered, release = threading.Event(), threading.Event()
+        writes = []
+        def write(samples):
+            values = samples.reshape(-1).copy()
+            if not writes:
+                entered.set()
+                release.wait(1)
+            writes.append(values)
+        stream.write = write
+        first = asyncio.create_task(speaker.play_chunk(
+            np.asarray([1, 2], dtype="<i2").tobytes(), sample_rate=24_000))
+        assert await asyncio.to_thread(entered.wait, 1)
+        second = asyncio.create_task(speaker.play_chunk(
+            np.asarray([3, 4], dtype="<i2").tobytes(), sample_rate=24_000))
+        await asyncio.sleep(0.03)
+        assert len(writes) == 0
+        release.set()
+        await asyncio.gather(first, second)
+        assert [values.tolist() for values in writes] == [[1, 2], [3, 4]]
+        await speaker.close()
+    run(scenario())
