@@ -48,7 +48,7 @@ def uia(action, observation, **overrides):
         window_id=action.window_id, observation_id=observation.observation_id,
         observation_fingerprint=observation.fingerprint, observed_monotonic=10.3,
         adapter_id="skyfall.uia.v1", target_control_id="save-button",
-        control_type="Button", present=True, enabled=True, selected=None,
+        control_type="Button", present=True, enabled=True, visible=True, selected=None,
         tree_complete=True,
     )
     values.update(overrides)
@@ -105,6 +105,56 @@ def test_absence_requires_a_complete_uia_tree(setup_context):
     assert incomplete.status == PostconditionStatus.UNKNOWN
     assert incomplete.reason_code == PostconditionReason.UNKNOWN_REQUIRED_STATE_UNAVAILABLE
     assert complete.status == PostconditionStatus.VERIFIED
+
+
+def test_control_inactive_requires_exact_state_or_a_complete_tree(setup_context):
+    action, observation, policy = setup_context
+    spec = PostconditionSpec(
+        "target-inactive", PostconditionKind.CONTROL_INACTIVE, "save-button", "Button",
+    )
+
+    incomplete_absence = evaluate_postcondition(
+        spec, action, observation,
+        [uia(action, observation, present=False, tree_complete=False)],
+        policy=policy, now_monotonic=10.4,
+    )
+    assert incomplete_absence.status == PostconditionStatus.UNKNOWN
+    assert incomplete_absence.reason_code == PostconditionReason.UNKNOWN_REQUIRED_STATE_UNAVAILABLE
+
+    complete_absence = evaluate_postcondition(
+        spec, action, observation,
+        [uia(action, observation, present=False, tree_complete=True)],
+        policy=policy, now_monotonic=10.4,
+    )
+    assert complete_absence.status == PostconditionStatus.VERIFIED
+
+    disabled = evaluate_postcondition(
+        spec, action, observation,
+        [uia(action, observation, enabled=False, visible=True)],
+        policy=policy, now_monotonic=10.4,
+    )
+    assert disabled.status == PostconditionStatus.VERIFIED
+
+    hidden = evaluate_postcondition(
+        spec, action, observation,
+        [uia(action, observation, enabled=True, visible=False)],
+        policy=policy, now_monotonic=10.4,
+    )
+    assert hidden.status == PostconditionStatus.VERIFIED
+
+    still_active = evaluate_postcondition(
+        spec, action, observation,
+        [uia(action, observation, enabled=True, visible=True)],
+        policy=policy, now_monotonic=10.4,
+    )
+    assert still_active.status == PostconditionStatus.FAILED
+
+    unobservable = evaluate_postcondition(
+        spec, action, observation,
+        [uia(action, observation, enabled=None, visible=None)],
+        policy=policy, now_monotonic=10.4,
+    )
+    assert unobservable.status == PostconditionStatus.UNKNOWN
 
 
 def test_readback_uses_boolean_match_only(setup_context):
