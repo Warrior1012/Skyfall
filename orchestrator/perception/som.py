@@ -182,7 +182,7 @@ def _normalize_label(value: str, *, max_length: int) -> tuple[str, str] | None:
     if any(unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in normalized):
         return None
     display = " ".join(normalized.split())
-    if not display:
+    if not display or len(display) > max_length:
         return None
     return display, display.casefold()
 
@@ -292,12 +292,16 @@ def _candidate_digest_payload(candidate: GroundedCandidate) -> dict:
 def _snapshot_fingerprint(
     observation_id: str,
     scope: str,
+    observed_monotonic: float,
+    ttl_seconds: float,
     transform: CoordinateTransform,
     candidates: tuple[GroundedCandidate, ...] | list[GroundedCandidate],
 ) -> str:
     payload = {
         "observation_id": observation_id,
         "scope": scope,
+        "observed_monotonic": observed_monotonic,
+        "ttl_seconds": ttl_seconds,
         "transform": transform.as_dict(),
         "candidates": [_candidate_digest_payload(item) for item in candidates],
     }
@@ -405,7 +409,8 @@ def _validate_snapshot(snapshot: SomSnapshot, *, now: float | None = None) -> No
     ):
         raise GroundingError("Snapshot fingerprint is invalid.")
     expected_fingerprint = _snapshot_fingerprint(
-        snapshot.observation_id, snapshot.scope, snapshot.transform, snapshot.candidates,
+        snapshot.observation_id, snapshot.scope, snapshot.observed_monotonic,
+        snapshot.ttl_seconds, snapshot.transform, snapshot.candidates,
     )
     if snapshot.fingerprint != expected_fingerprint:
         raise GroundingError("Snapshot fingerprint does not match its candidate evidence.")
@@ -655,11 +660,13 @@ def build_som_snapshot(
     if type(observed) not in {int, float} or not math.isfinite(observed):
         raise GroundingError("Observation clock returned an invalid timestamp.")
     candidate_tuple = tuple(candidates)
+    observed_value = float(observed)
+    ttl_value = float(ttl_seconds)
     fingerprint = _snapshot_fingerprint(
-        observation_id, scope, transform, candidate_tuple,
+        observation_id, scope, observed_value, ttl_value, transform, candidate_tuple,
     )
     snapshot = SomSnapshot(
-        observation_id, scope, float(observed), float(ttl_seconds),
+        observation_id, scope, observed_value, ttl_value,
         candidate_tuple, fingerprint, transform,
     )
     snapshot.validate(now=observed)
