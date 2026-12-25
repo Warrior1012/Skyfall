@@ -50,7 +50,7 @@ send_frame receives packed BGR24 pixels with dimensions and exact observation pr
 ProviderEvent supports:
 - TEXT_DELTA: bounded provider text delta.
 - TRANSCRIPT: bounded transcription text.
-- AUDIO_RESPONSE: one owned mutable PCM16 little-endian audio chunk with explicit sample-rate and channel metadata, wiped after the output callback returns.
+- AUDIO_RESPONSE: one owned mutable PCM16 little-endian audio chunk with explicit sample-rate and channel metadata, wiped after the output callback returns. The host callback must copy it into a separately owned bounded playback buffer before returning; it must not enqueue the event's mutable buffer by reference.
 - TOOL_CALL: a typed RealtimeToolCall.
 - USAGE: provider-reported incremental Decimal cost.
 - ERROR / CLOSED: terminal provider conditions.
@@ -65,7 +65,7 @@ The host UI must collect typed consent before calling start():
 - When audio_enabled=True, also pass audio_consent="I AUTHORIZE MICROPHONE STREAMING FOR THIS SESSION".
 - Cloud mode additionally requires cloud_consent="I AUTHORIZE CLOUD STREAMING FOR THIS SESSION".
 
-These strings are contract checks, not a substitute for a trustworthy consent UI. The host must ensure they came from the intended typed user interaction, never from model-generated text or voice.
+These strings are contract checks, not a substitute for a trustworthy consent UI. The host must ensure they came from the intended typed user interaction, never from model-generated text or voice. Consent applies to the session; it is not a permanent OS microphone permission.
 
 Audio is disabled by default. Device adapters must not open a microphone before start succeeds and the host has confirmed microphone use.
 
@@ -86,7 +86,9 @@ The provider adapter must emit usage events frequently enough for the budget gua
 
 ## Frame and audio submission
 
-Screen frames enter only through RealtimeSession.submit_scoped_frame(ScopedDesktopObservation):
+Screen frames enter only through RealtimeSession.submit_scoped_frame(ScopedDesktopObservation), using M28's existing make_scoped_frame_capture and LiveFrameLoop:
+- LiveFrameLoop invokes its on_change callback synchronously and releases the ScopedDesktopObservation as soon as the callback returns. The M30 integration callback must therefore submit the coroutine to the session event loop with a bounded thread-safe handoff and wait for completion before returning. It must not fire-and-forget the coroutine or retain the ScopedDesktopObservation.
+- Run the synchronous M28 observation loop on a worker thread, not on the M30 asyncio event-loop thread. The adapter must not call run_coroutine_threadsafe(...).result() from the event-loop thread itself.
 - Exact configured PID:HWND identity is required.
 - The observation must be fresh and contain a frame.
 - The payload must be contiguous uint8 BGR data and stay within the configured byte cap.
