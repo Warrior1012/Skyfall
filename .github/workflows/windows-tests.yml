@@ -2,7 +2,7 @@ name: Windows test suite
 
 on:
   push:
-    branches: [main, "v3-*", "v4-*", "integration/v4-release"]
+    branches: [main, "v3-*", "v4-*", "integration/v4-release", "integration/v4-packaging"]
   pull_request:
     branches: [main, "v3-*", "v4-*", "integration/v4-release"]
 
