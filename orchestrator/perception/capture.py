@@ -136,7 +136,11 @@ def _observe_raw(safety_gate, *, target, max_elements, stop_check):
 def _capture_raw(safety_gate, *, target, stop_check):
     from desktop_automation import capture_screen
 
-    return capture_screen(safety_gate, target=target, stop_check=stop_check)
+    # This read-only contract refuses to activate another window. The selected
+    # HWND must already be foreground or the capture backend fails closed.
+    return capture_screen(
+        safety_gate, target=target, stop_check=stop_check, activate_target=False,
+    )
 
 
 def _check_stop(stop_check: Callable[[], None] | None) -> None:
