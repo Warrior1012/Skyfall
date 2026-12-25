@@ -77,7 +77,7 @@ def _validate_source_path(raw: Any) -> Path:
 
 def _execute_import(context: ExecutionContext, params: Mapping[str, Any]) -> Mapping[str, Any]:
     context.check_cancelled()
-    source = _validate_source_path(params.get("source_path"))
+    source = _validate_source_path(context.read_sensitive_param("source_path"))
     # Never copy the user's original filename into durable artifact metadata.
     relative = f"imports/{context.node_id}/source{source.suffix.casefold()}"
     artifact = context.workspace.import_file(
