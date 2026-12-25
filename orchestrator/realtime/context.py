@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import math
+import re
 import threading
 import time
 from typing import Any, Callable
@@ -144,7 +145,7 @@ class RealtimeContextSnapshot:
     def __post_init__(self) -> None:
         if (
             not isinstance(self.window_id, str)
-            or not __import__("re").fullmatch(r"[1-9][0-9]{0,9}:[1-9][0-9]{0,19}", self.window_id)
+            or not re.fullmatch(r"[1-9][0-9]{0,9}:[1-9][0-9]{0,19}", self.window_id)
         ):
             raise RealtimeContextError("Context window identity must be a PID:HWND pair.")
         if not isinstance(self.observation_id, str) or not 1 <= len(self.observation_id) <= 128:
@@ -497,11 +498,12 @@ def build_scoped_som_snapshot(
     if type(max_geometry_candidates) is not int or not 1 <= max_geometry_candidates <= 200:
         raise RealtimeContextError("max_geometry_candidates must be between 1 and 200.")
     observation = scoped.observation
-    ttl = min(
-        float(observation.ttl_seconds),
-        float(observation.observed_monotonic + observation.ttl_seconds - scoped.captured_monotonic),
-        5.0,
+    now = time.monotonic()
+    frame_expiry = min(
+        float(scoped.captured_monotonic) + 5.0,
+        float(observation.observed_monotonic + observation.ttl_seconds),
     )
+    ttl = frame_expiry - now
     if not 0.1 <= ttl <= 30.0:
         raise RealtimeContextError("M22 scoped frame evidence is too close to expiry for M24 fusion.")
 
