@@ -199,7 +199,9 @@ async def test_scoped_frame_is_copied_and_bound_to_exact_window_then_wiped():
     assert await session.submit_scoped_frame(scoped) is True
     assert scoped.frame is not None and np.array_equal(scoped.frame, original)
     assert session.accepted_frames == 1
+    await asyncio.sleep(0.02)
     await session.stop()
+    assert provider.frames == [(scoped.observation.observation_id, original.nbytes)]
     assert provider.connected
     assert provider.closed
     assert session.state == RealtimeSessionState.STOPPED
@@ -246,3 +248,102 @@ def test_policy_bridge_rejects_unknown_and_replayed_tool_calls():
     unknown = RealtimeToolCall("call-bad", "skyfall_run_shell", {})
     with pytest.raises(RealtimePolicyBridgeError, match="allowlist"):
         bridge.review_tool_call(unknown, observation)
+
+
+@pytest.mark.asyncio
+async def test_audio_requires_consent_and_is_sent_then_wiped():
+    provider = FakeProvider()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456", audio_enabled=True),
+        provider=provider, task_controller=FakeController(),
+    )
+    with pytest.raises(RealtimeSessionError, match="microphone-streaming consent"):
+        await session.start(confirmation="YES")
+    assert provider.connected is False
+
+    provider = FakeProvider()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456", audio_enabled=True),
+        provider=provider, task_controller=FakeController(),
+    )
+    await session.start(
+        confirmation="YES",
+        audio_consent="I AUTHORIZE MICROPHONE STREAMING FOR THIS SESSION",
+    )
+    await session.submit_audio(bytearray(320), sample_rate=16000)
+    await asyncio.sleep(0.02)
+    assert provider.audio == [(16000, 320)]
+    await session.stop()
+
+
+def test_policy_bridge_registers_review_only_proposal_and_rejects_replay():
+    observation = _observation()
+    element = __import__(
+        "orchestrator.action_contract", fromlist=["ObservedElement"],
+    ).ObservedElement(label="Save", control_type="Button")
+    observation = DesktopObservation(
+        observation_id=observation.observation_id,
+        source=observation.source,
+        window=observation.window,
+        elements=(element,),
+        observed_monotonic=time.monotonic(),
+        ttl_seconds=5.0,
+    )
+    now = datetime.now(timezone.utc)
+    proposal = ActionProposal(
+        proposal_id=uuid4().hex,
+        action_type="click_control",
+        target_label="Save",
+        intended_result="Save the current document",
+        postcondition="The save operation is complete",
+        params={"control_type": "Button"},
+        window=observation.window,
+        fingerprint=observation.fingerprint,
+        evidence=EvidenceReference(
+            evidence_id=uuid4().hex,
+            source=observation.source,
+            observation_id=observation.observation_id,
+            window_id=observation.window.window_id,
+            fingerprint=observation.fingerprint,
+            target_label_sha256=element.label_sha256,
+            target_bounds=None,
+            captured_at_utc=now,
+            expires_at_utc=now + timedelta(seconds=10),
+        ),
+        risk_level=RiskLevel.L2_CONFIRM,
+        created_at_utc=now,
+        expires_at_utc=now + timedelta(seconds=10),
+    )
+
+    class Manager:
+        policy_gate = object()
+        def __init__(self):
+            self.registered = []
+        def register_proposal(self, value):
+            self.registered.append(value)
+        def request_review(self, proposal_id):
+            return {
+                "proposal_id": proposal_id,
+                "risk_level": "L2_CONFIRM",
+                "target_label": "Save",
+                "intended_result": "Save the current document",
+                "requires_human": True,
+            }
+
+    controller = FakeController()
+    manager = Manager()
+    bridge = RealtimePolicyBridge(
+        task_controller=controller,
+        approval_manager=manager,
+        proposal_factory=lambda _call, _observation: proposal,
+    )
+    call = RealtimeToolCall(
+        "call-once", "skyfall_click_control", {"target_label": "Save"},
+    )
+    result = bridge.review_tool_call(call, observation)
+    assert result.proposal_id == proposal.proposal_id
+    assert result.requires_human is True
+    assert controller.state == TaskState.AWAITING_APPROVAL
+    assert manager.registered == [proposal]
+    with pytest.raises(RealtimePolicyBridgeError, match="replay"):
+        bridge.review_tool_call(call, observation)
