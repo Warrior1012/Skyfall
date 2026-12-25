@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from .contracts import ParamRef, RiskLevel, SideEffect
 from .registry import SkillRegistry
+from .secret_vault import SecretParamRef
 
 V4_SCHEMA_VERSION = 3
 _PLAN_STATUSES = frozenset({
@@ -227,6 +228,10 @@ def _timestamp(value: str | datetime) -> str:
 def _json_value(value: Any) -> Any:
     if isinstance(value, ParamRef):
         return {"$ref": {"node": value.from_node, "output": value.output_name}}
+    if isinstance(value, SecretParamRef):
+        # Approval hashes may bind an ephemeral handle, but must never contain
+        # the referenced plaintext value.
+        return {"$secret_ref": value.token}
     if isinstance(value, Mapping):
         return {str(key): _json_value(child) for key, child in value.items()}
     if isinstance(value, (tuple, list)):
