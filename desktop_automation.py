@@ -340,6 +340,7 @@ def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: 
                         "enabled": record["enabled"],
                         "visible": record["visible"],
                         "sensitive": sensitive,
+                        "bounds": record.get("bounds"),
                     })
             except SafetyError:
                 raise
@@ -658,6 +659,8 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
 
     try:
         import win32gui
+        import win32api
+        import win32con
         hwnd = int(context.get("hwnd") or _window_handle(window))
         # DXcam captures the monitor, then Skyfall crops to the target window.
         # A different foreground HWND could cover the target and contaminate
@@ -699,11 +702,22 @@ def capture_screen(safety_gate, *, target=None, stop_check=None):
         height, width = cropped.shape[:2]
         frame_origin = (max(monitor_bounds[0], window_bounds[0]),
                         max(monitor_bounds[1], window_bounds[1]))
+        virtual_left = int(win32api.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN))
+        virtual_top = int(win32api.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN))
+        virtual_width = int(win32api.GetSystemMetrics(win32con.SM_CXVIRTUALSCREEN))
+        virtual_height = int(win32api.GetSystemMetrics(win32con.SM_CYVIRTUALSCREEN))
+        if virtual_width <= 0 or virtual_height <= 0:
+            raise DesktopAutomationError("Windows did not provide valid virtual desktop bounds.")
         return cropped, {"window": context, "width": int(width), "height": int(height),
                          "stored": False, "monitor_device_idx": device_idx,
                          "monitor_output_idx": output_idx, "cropped": True,
                          "frame_origin": [int(frame_origin[0]), int(frame_origin[1])],
-                         "window_bounds": [int(value) for value in window_bounds]}
+                         "window_bounds": [int(value) for value in window_bounds],
+                         "virtual_screen_bounds": [
+                             virtual_left, virtual_top,
+                             virtual_left + virtual_width, virtual_top + virtual_height,
+                         ],
+                         "dpi_scale": [1.0, 1.0]}
     except DesktopAutomationError:
         raise
     except Exception as exc:

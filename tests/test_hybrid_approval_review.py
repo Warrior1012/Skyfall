@@ -120,6 +120,6 @@ def test_persisted_receipt_does_not_restore_an_executable_proposal_after_restart
     )
 
     restarted = ApprovalReviewManager(state_store=store, session_id="restart-session")
-    with pytest.raises(ApprovalReviewError, match="Unknown proposal"):
+    with pytest.raises(ApprovalReviewError, match="No human approval"):
         restarted.consume_decision(proposal.proposal_id)
     assert len(store.list_hybrid_approval_receipts("restart-session")) == 1

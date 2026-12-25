@@ -1,0 +1,103 @@
+import numpy as np
+import pytest
+
+import visual_perception
+from desktop_automation import DesktopAutomationError
+
+
+class _Gate:
+    def get_blocklist(self):
+        return []
+
+
+def _grounding_capture():
+    return {
+        "window": {"process_id": 123, "hwnd": 456},
+        "width": 160,
+        "height": 120,
+        "stored": False,
+        "cropped": True,
+        "frame_origin": [0, 0],
+        "window_bounds": [0, 0, 160, 120],
+        "virtual_screen_bounds": [0, 0, 500, 500],
+        "dpi_scale": [1.0, 1.0],
+    }
+
+
+def test_analyze_screen_can_return_som_prompt_payload_and_overlay(monkeypatch):
+    frame = np.zeros((120, 160, 3), dtype=np.uint8)
+    monkeypatch.setattr(
+        visual_perception, "capture_screen",
+        lambda *args, **kwargs: (frame.copy(), _grounding_capture()),
+    )
+    monkeypatch.setattr(
+        visual_perception, "recognize_text",
+        lambda *args, **kwargs: {
+            "texts": [{"text": "Save", "confidence": 0.99, "bounds": [10, 10, 50, 40]}],
+            "text_count": 1,
+        },
+    )
+    monkeypatch.setattr(
+        visual_perception, "detect_visual_controls",
+        lambda *args, **kwargs: {
+            "candidates": [{"kind": "button_shape", "heuristic_score": 0.8,
+                            "bounds": [60, 60, 110, 95]}],
+            "candidate_count": 1,
+        },
+    )
+    monkeypatch.setattr(
+        visual_perception, "observe_active_window_for_hybrid",
+        lambda *args, **kwargs: {
+            "elements": [{
+                "name": "Save", "control_type": "Button", "automation_id": "save",
+                "visible": True, "enabled": True, "sensitive": False,
+                "bounds": [10, 10, 50, 40],
+            }],
+            "uia_fingerprint": "a" * 64,
+        },
+    )
+
+    result = visual_perception.analyze_screen(
+        _Gate(), include_grounding=True, include_som_overlay=True,
+    )
+
+    assert result["grounding"]["snapshot"]["persistence"] == "memory_only"
+    candidates = result["grounding"]["prompt_payload"]["candidates"]
+    assert candidates[0]["candidate_id"] == 1
+    assert candidates[0]["source"] == "uia"
+    assert candidates[0]["actionable"] is True
+    assert "frame_bounds" not in candidates[0]
+    assert result["som_overlay"].shape == frame.shape
+    assert np.array_equal(frame, np.zeros_like(frame))
+
+
+def test_analyze_screen_grounding_requires_explicit_coordinate_metadata(monkeypatch):
+    frame = np.zeros((10, 10, 3), dtype=np.uint8)
+    capture = {
+        "window": {"process_id": 123, "hwnd": 456},
+        "width": 10, "height": 10, "frame_origin": [0, 0],
+    }
+    monkeypatch.setattr(
+        visual_perception, "capture_screen",
+        lambda *args, **kwargs: (frame.copy(), capture),
+    )
+    monkeypatch.setattr(
+        visual_perception, "recognize_text",
+        lambda *args, **kwargs: {"texts": [], "text_count": 0},
+    )
+    monkeypatch.setattr(
+        visual_perception, "detect_visual_controls",
+        lambda *args, **kwargs: {"candidates": [], "candidate_count": 0},
+    )
+    monkeypatch.setattr(
+        visual_perception, "observe_active_window_for_hybrid",
+        lambda *args, **kwargs: {"elements": [], "uia_fingerprint": "a" * 64},
+    )
+
+    with pytest.raises(DesktopAutomationError, match="Visual grounding failed closed"):
+        visual_perception.analyze_screen(_Gate(), include_grounding=True)
+
+
+def test_som_overlay_option_requires_grounding():
+    with pytest.raises(DesktopAutomationError, match="requires include_grounding"):
+        visual_perception.analyze_screen(_Gate(), include_som_overlay=True)

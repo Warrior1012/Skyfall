@@ -60,3 +60,25 @@ discarded on runtime shutdown or expiry. The vault is memory-only and is not
 claimed to provide secure memory wiping or protection from a compromised
 process. No plaintext value is written to SQLite, proposal digests, or approval
 receipts.
+
+
+## Set-of-Mark visual grounding and coordinate mapping
+
+\`CoordinateTransform\` binds a captured crop to its target-window and virtual
+desktop rectangles, including an explicit DPI scale. Negative virtual-desktop
+origins are supported for monitors positioned left of or above the primary
+display. Mappings that leave the crop, target window, or virtual desktop are
+rejected.
+
+\`build_som_snapshot\` creates observation-local numbered candidates in
+priority order: privacy-filtered UIA controls, OCR text regions, then OpenCV
+geometry regions. UIA candidates are only *eligible for policy-gated actions*;
+OCR and geometry candidates are visual hints and are never marked actionable.
+The overlay is rendered into a new in-memory BGR frame. Source frames are not
+modified or written to disk.
+
+A candidate selection must return the exact observation ID and fingerprint
+shown to the model. Expired, stale, or cross-observation selections are rejected.
+These IDs and boxes are grounding references, not permission tokens and not
+direct Windows input coordinates. The host still needs a separate approved
+action contract and fresh verification before dispatch.

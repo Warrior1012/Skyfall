@@ -5,16 +5,20 @@ No screenshot is written to disk and no cloud/model-provider call is made here.
 from __future__ import annotations
 
 import threading
+from uuid import uuid4
 
 import numpy as np
 
 from visual_control_detection import detect_visual_controls
+from orchestrator.perception.coordinate_transform import CoordinateTransform, CoordinateTransformError
 from orchestrator.perception.frame_gate import FrameGate
+from orchestrator.perception.som import GroundingError, build_som_snapshot, render_som_overlay
 
 from desktop_automation import (
     DesktopAutomationError,
     capture_screen,
     observe_active_window,
+    observe_active_window_for_hybrid,
 )
 
 _OCR_ENGINE = None
@@ -90,7 +94,8 @@ def recognize_text(frame, *, origin=(0, 0), min_confidence=0.45, max_regions=120
 def analyze_screen(safety_gate, *, target=None, stop_check=None,
                    min_confidence=0.45, max_text_regions=120,
                    max_ui_elements=120, max_visual_candidates=80,
-                   frame_gate: FrameGate | None = None, force_full: bool = False):
+                   frame_gate: FrameGate | None = None, force_full: bool = False,
+                   include_grounding: bool = False, include_som_overlay: bool = False):
     """Capture one privacy-approved window and combine OCR with UIA metadata.
 
     Frame-change gating is opt-in and session-scoped. When enabled, unchanged
@@ -101,6 +106,10 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
         raise DesktopAutomationError("frame_gate must be a FrameGate instance.")
     if type(force_full) is not bool:
         raise DesktopAutomationError("force_full must be a boolean.")
+    if type(include_grounding) is not bool or type(include_som_overlay) is not bool:
+        raise DesktopAutomationError("Grounding and overlay options must be booleans.")
+    if include_som_overlay and not include_grounding:
+        raise DesktopAutomationError("include_som_overlay requires include_grounding=True.")
     if stop_check:
         stop_check()
     frame, capture = capture_screen(
@@ -110,9 +119,9 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
         if stop_check:
             stop_check()
         window = capture.get("window") or {}
+        process_id, hwnd = window.get("process_id"), window.get("hwnd")
         frame_change = None
         if frame_gate is not None:
-            process_id, hwnd = window.get("process_id"), window.get("hwnd")
             if (
                 type(process_id) is not int or process_id <= 0
                 or type(hwnd) is not int or hwnd <= 0
@@ -153,11 +162,53 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
             hwnd_value = window.get("hwnd")
             if type(hwnd_value) is int and hwnd_value > 0:
                 observed_target = f"hwnd:{hwnd_value}"
-        ui = observe_active_window(
-            safety_gate, target=observed_target, max_elements=max_ui_elements,
-            stop_check=stop_check,
-        )
-        return {
+
+        grounding = None
+        som_overlay = None
+        if include_grounding:
+            try:
+                if (
+                    type(process_id) is not int or process_id <= 0
+                    or type(hwnd) is not int or hwnd <= 0
+                ):
+                    raise DesktopAutomationError(
+                        "Visual grounding requires a stable process/window identity."
+                    )
+                transform = CoordinateTransform.from_capture(capture)
+                hybrid_ui = observe_active_window_for_hybrid(
+                    safety_gate, target=observed_target,
+                    max_elements=min(max_ui_elements, 80),
+                    stop_check=stop_check,
+                )
+                ui_elements = hybrid_ui["elements"]
+                ui = {
+                    "elements": ui_elements,
+                    "element_count": len(ui_elements),
+                    "fingerprint": hybrid_ui["uia_fingerprint"],
+                }
+                snapshot = build_som_snapshot(
+                    observation_id=uuid4().hex,
+                    scope=f"{process_id}:{hwnd}",
+                    transform=transform,
+                    uia_elements=ui_elements,
+                    ocr_texts=ocr.get("texts", []),
+                    visual_candidates=visual.get("candidates", []),
+                )
+                grounding = {
+                    "transform": transform.as_dict(),
+                    "snapshot": snapshot.as_dict(include_labels=False),
+                    "prompt_payload": snapshot.prompt_payload(),
+                }
+                if include_som_overlay:
+                    som_overlay = render_som_overlay(frame, snapshot)
+            except (CoordinateTransformError, GroundingError) as exc:
+                raise DesktopAutomationError(f"Visual grounding failed closed ({type(exc).__name__}).") from None
+        else:
+            ui = observe_active_window(
+                safety_gate, target=observed_target, max_elements=max_ui_elements,
+                stop_check=stop_check,
+            )
+        result = {
             "window": capture["window"],
             "capture": {
                 "width": capture["width"],
@@ -173,14 +224,20 @@ def analyze_screen(safety_gate, *, target=None, stop_check=None,
                 "element_count": ui["element_count"],
                 "fingerprint": ui["fingerprint"],
             },
+            "grounding": grounding,
             "limitations": [
                 "OCR detects visible text, not its meaning.",
                 "UIA coverage depends on what the target application exposes.",
                 "Visual regions use geometry heuristics; they are not semantic button/icon detections.",
                 "Frame gating is a compute optimization, not action evidence or authorization.",
                 "No autonomous planner is enabled.",
+                "Set-of-Mark candidates are observation-local; OCR/geometry boxes are not semantic controls.",
+                "Visual candidate IDs require a matching observation ID and fingerprint; no coordinates are executable permissions.",
             ],
         }
+        if som_overlay is not None:
+            result["som_overlay"] = som_overlay
+        return result
     except Exception:
         # A failed downstream analysis must not make the next request skip it.
         if frame_gate is not None:

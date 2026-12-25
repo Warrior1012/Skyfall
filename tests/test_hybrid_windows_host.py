@@ -105,7 +105,7 @@ def test_local_proposer_allows_only_literal_text_from_user_objective():
     assert "text" not in proposal.params
     assert proposal.params["secret_ref"].startswith("sv1:")
     assert "hello" not in repr(dict(proposal.params))
-    assert proposer.session_vault.take(proposal.params["secret_ref"]) == "hello"
+    assert proposer.secret_vault.take(proposal.params["secret_ref"]) == "hello"
     assert proposal.risk_level.name == "L3_EXPLICIT"
 
     with pytest.raises(WindowsHostError, match="exact substring"):
