@@ -65,6 +65,18 @@ def _bounded_positive_int(value: Any, name: str, minimum: int, maximum: int) -> 
     return value
 
 
+def _clear_context(value: Any) -> None:
+    """Drop all references held by a bounded in-memory context mapping."""
+    if isinstance(value, dict):
+        for child in tuple(value.values()):
+            _clear_context(child)
+        value.clear()
+    elif isinstance(value, list):
+        for child in tuple(value):
+            _clear_context(child)
+        value.clear()
+
+
 @dataclass(frozen=True)
 class RealtimeSessionConfig:
     """Hard limits and consent mode for one non-resumable realtime session."""
@@ -133,6 +145,7 @@ class RealtimeFramePacket:
     captured_monotonic: float
     expires_monotonic: float
     format: str = "bgr24"
+    context_payload: dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.payload, bytearray) or not self.payload:
@@ -157,10 +170,88 @@ class RealtimeFramePacket:
             raise RealtimeContractError("Frame expiry must follow capture time.")
         if self.format != "bgr24":
             raise RealtimeContractError("Only packed BGR24 frames are supported.")
+        if self.context_payload is not None:
+            if not isinstance(self.context_payload, Mapping):
+                raise RealtimeContractError("Frame context must be a mapping produced by M31.")
+            try:
+                encoded_context = json.dumps(
+                    dict(self.context_payload), ensure_ascii=False,
+                    sort_keys=True, separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")
+                if not 1 <= len(encoded_context) <= 32 * 1024:
+                    raise RealtimeContractError("M31 frame context exceeds the 32 KiB limit.")
+                context = json.loads(encoded_context.decode("utf-8"))
+            except RealtimeContractError:
+                raise
+            except Exception:
+                raise RealtimeContractError("M31 frame context must be bounded finite JSON.") from None
+            required_keys = {
+                "kind", "context_rules", "window_id", "observation_id",
+                "observation_fingerprint", "uia_tree_complete",
+                "expires_monotonic", "controls", "visual_hints", "counts",
+                "context_digest", "persistence", "coordinates_are_not_permissions",
+            }
+            if (
+                set(context) != required_keys
+                or context.get("kind") != "skyfall_realtime_context_v1"
+                or context.get("window_id") != self.window_id
+                or context.get("observation_id") != self.observation_id
+                or context.get("observation_fingerprint") != self.fingerprint
+                or type(context.get("uia_tree_complete")) is not bool
+                or context.get("persistence") != "memory_only"
+                or context.get("coordinates_are_not_permissions") is not True
+                or not isinstance(context.get("context_rules"), list)
+                or not 1 <= len(context["context_rules"]) <= 8
+                or not isinstance(context.get("controls"), list)
+                or len(context["controls"]) > 80
+                or not isinstance(context.get("visual_hints"), list)
+                or len(context["visual_hints"]) > 120
+                or not isinstance(context.get("counts"), dict)
+                or not isinstance(context.get("context_digest"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", context["context_digest"])
+            ):
+                raise RealtimeContractError("M31 frame context does not match the exact frame provenance.")
+            expiry = context.get("expires_monotonic")
+            if (
+                type(expiry) not in {int, float}
+                or not math.isfinite(expiry)
+                or not self.captured_monotonic < expiry <= self.expires_monotonic
+            ):
+                raise RealtimeContractError("M31 frame context is stale or outlives its frame.")
+            for control in context["controls"]:
+                if (
+                    not isinstance(control, dict)
+                    or control.get("evidence_source") != "uia"
+                    or control.get("label_trust") != "untrusted_ui_text"
+                    or control.get("actionable") is not True
+                    or not isinstance(control.get("label"), str)
+                    or not 1 <= len(control["label"]) <= 160
+                    or control.get("control_type") not in {"Button", "Hyperlink", "MenuItem", "Edit"}
+                    or control.get("allowed_operation") not in {"skyfall_click_control", "skyfall_type_text"}
+                ):
+                    raise RealtimeContractError("M31 frame context contains an invalid UIA control descriptor.")
+            for hint in context["visual_hints"]:
+                if (
+                    not isinstance(hint, dict)
+                    or hint.get("label_trust") != "untrusted_ui_text"
+                    or hint.get("actionable") is not False
+                    or "frame_bounds" in hint or "desktop_bounds" in hint
+                    or "coordinates" in hint
+                ):
+                    raise RealtimeContractError("M31 visual hints must remain non-actionable and coordinate-free.")
+            # Own an isolated JSON copy. The provider may read it only during
+            # this packet's bounded lifetime; wipe() clears this copy.
+            object.__setattr__(self, "context_payload", context)
 
     @property
     def byte_size(self) -> int:
-        return len(self.payload)
+        context_size = 0
+        if self.context_payload is not None:
+            context_size = len(json.dumps(
+                self.context_payload, ensure_ascii=False,
+                sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8"))
+        return len(self.payload) + context_size
 
     def is_expired(self, now_monotonic: float | None = None) -> bool:
         now = time.monotonic() if now_monotonic is None else now_monotonic
@@ -171,6 +262,9 @@ class RealtimeFramePacket:
 
     def wipe(self) -> None:
         self.payload[:] = b"\x00" * len(self.payload)
+        if self.context_payload is not None:
+            _clear_context(self.context_payload)
+            self.context_payload = None
 
 
 @dataclass
