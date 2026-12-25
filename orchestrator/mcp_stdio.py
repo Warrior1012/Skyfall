@@ -7,6 +7,7 @@ only to stderr; stdout is reserved for MCP responses.
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from typing import TextIO
 
@@ -49,6 +50,7 @@ def main() -> int:
         report = run_first_run_checks(config=config)
         if report.ok:
             configure_logging(DATA_DIR)
+            logging.getLogger("skyfall.runtime").info("MCP stdio preflight checks passed")
     except Exception as exc:
         sys.stderr.write(f"Skyfall preflight failed safely ({type(exc).__name__}).\n")
         return 1
@@ -64,7 +66,11 @@ def main() -> int:
             host = None
             try:
                 host = SkyfallMCPDesktopHost(session)
-                return serve_stdio(host.service)
+                logging.getLogger("skyfall.runtime").info("MCP stdio Host started")
+                try:
+                    return serve_stdio(host.service)
+                finally:
+                    logging.getLogger("skyfall.runtime").info("MCP stdio Host stopping")
             finally:
                 try:
                     if host is not None:
