@@ -467,6 +467,39 @@ def test_credential_like_value_on_plain_skill_param_is_rejected_before_skill_cal
     assert "[redacted]" in params_json
 
 
+def test_sensitive_artifact_is_not_registered_in_durable_artifact_metadata(tmp_path):
+    registry = SkillRegistry([
+        SkillSpec(
+            "import_private", 1, "Import one private local artifact.",
+            outputs=(OutputSpec("artifact", ValueType.ARTIFACT, sensitive=True),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = '{"version":1,"nodes":[{"id":"import","skill":"import_private","params":{}}]}'
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+
+    def execute(ctx, _params):
+        artifact = ctx.workspace.write_bytes(
+            "private/customer-data.txt", b"local private content",
+        )
+        return {"artifact": artifact.relative_path}
+
+    runtime.register("import_private", 1, execute=execute)
+    runtime.freeze()
+    result = Executor(registry, store, policy, runtime).run(
+        validated, plan_id="plan-001", workspace=workspace,
+    )
+
+    assert result.status == "completed"
+    assert workspace.describe("private/customer-data.txt").size_bytes > 0
+    assert store.list_artifacts("plan-001") == ()
+    with sqlite3.connect(store.path) as con:
+        output_json = con.execute(
+            "SELECT output_json FROM v4_plan_nodes WHERE plan_id='plan-001' AND node_id='import'"
+        ).fetchone()[0]
+    assert output_json == "{}"
+
+
 def test_credential_like_skill_output_is_tainted_and_never_persisted(tmp_path):
     from orchestrator.policy import TaintLabel
 

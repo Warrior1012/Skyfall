@@ -607,8 +607,12 @@ class Executor:
                 if gpu_lease is not None:
                     gpu_lease.release()
                     gpu_lease = None
-                # Register only verified workspace artifacts (never arbitrary paths).
+                # Register only verified non-sensitive workspace artifacts.
+                # Sensitive paths, hashes and sizes are metadata too, so they
+                # must not enter the durable artifact catalogue.
                 for output_spec in spec.outputs:
+                    if output_spec.name in sensitive_output_names:
+                        continue
                     if output_spec.value_type == ValueType.ARTIFACT:
                         artifact = workspace.describe(outputs[output_spec.name])
                         self.state_store.add_artifact(
