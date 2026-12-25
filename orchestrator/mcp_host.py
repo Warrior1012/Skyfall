@@ -189,12 +189,11 @@ class SkyfallMCPDesktopHost:
             self._ensure_open()
             with self._lock:
                 self._expire_pending_locked()
-                pending = self._pending
-                if pending is None or pending.proposal.proposal_id != proposal_id:
+                task = self._pending
+                if task is None or task.proposal.proposal_id != proposal_id:
                     raise MCPDesktopHostError("No matching live proposal is pending in this Host.")
-                if pending.executing:
+                if task.executing:
                     raise MCPDesktopHostError("This proposal is already being executed.")
-                task = pending
                 task.executing = True
 
             runtime, proposal = task.runtime, task.proposal
@@ -363,4 +362,7 @@ class SkyfallMCPDesktopHost:
             self._cleanup(task.runtime, task.stop_control, "mcp_host_shutdown")
 
 
-__all__ = ["MCPDesktopHostError", "SkyfallMCPDesktopHost"]
+# Short public name for tests and integrations; both names refer to the same host class.
+MCPDesktopHost = SkyfallMCPDesktopHost
+
+__all__ = ["MCPDesktopHost", "MCPDesktopHostError", "SkyfallMCPDesktopHost"]
