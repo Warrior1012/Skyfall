@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import TimeoutError as FutureTimeoutError
+from threading import Event
 from typing import Callable
 
 
@@ -50,7 +51,17 @@ def submit_scoped_frame_from_m28_callback(
     if not callable(submit):
         raise M28FrameHandoffError("A M30 RealtimeSession is required.")
 
-    coroutine = submit(scoped_observation)
+    completion = Event()
+
+    async def tracked_submit():
+        try:
+            return await submit(scoped_observation)
+        finally:
+            # This signal is set only after submit_scoped_frame has returned or
+            # completed its CancelledError buffer-wipe path.
+            completion.set()
+
+    coroutine = tracked_submit()
     try:
         future = asyncio.run_coroutine_threadsafe(coroutine, event_loop)
     except Exception:
@@ -60,10 +71,15 @@ def submit_scoped_frame_from_m28_callback(
         result = future.result(timeout=float(timeout_seconds))
     except FutureTimeoutError:
         future.cancel()
+        # A concurrent Future becomes cancelled before its asyncio Task has
+        # necessarily processed cancellation. Wait for the coroutine's finally
+        # block so M28 cannot release the scoped pixels while M30 still reads.
+        completion.wait()
         raise M28FrameHandoffError(
-            "M30 frame queue did not accept the scoped frame before the handoff deadline."
+            "M30 frame handoff timed out; cancellation and buffer cleanup completed."
         ) from None
     except Exception:
+        completion.wait()
         raise M28FrameHandoffError("M30 rejected the scoped frame handoff.") from None
     if result is not True:
         raise M28FrameHandoffError("M30 did not confirm ownership of the scoped frame.")
