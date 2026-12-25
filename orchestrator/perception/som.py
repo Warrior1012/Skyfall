@@ -451,6 +451,7 @@ def _validate_snapshot(snapshot: SomSnapshot, *, now: float | None = None) -> No
             normalized = normalize_label(candidate.label, max_length=160)
             if (
                 candidate.source != "uia"
+                or not isinstance(candidate.control_type, str)
                 or candidate.control_type not in _UIA_TYPES
                 or normalized is None
                 or not isinstance(candidate.automation_id, str)
@@ -561,7 +562,7 @@ def build_som_snapshot(
         ):
             continue
         control_type = item.get("control_type")
-        if control_type not in _UIA_TYPES:
+        if not isinstance(control_type, str) or control_type not in _UIA_TYPES:
             continue
         label_pair = normalize_label(item.get("name"), max_length=160)
         rect = _bounds(item.get("bounds"), "uia_bounds")
