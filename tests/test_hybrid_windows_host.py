@@ -32,6 +32,7 @@ def _snapshot(*, sensitive=False):
             "visible": True, "enabled": True, "sensitive": sensitive,
         }],
         "uia_fingerprint": hashlib.sha256(b"v4-uia-tree").hexdigest(),
+        "tree_complete": True,
         "source": "uia",
     }
 
@@ -42,6 +43,7 @@ def test_uia_snapshot_maps_hashes_and_host_fingerprint_without_raw_title():
     assert obs.window.process_name == "notepad.exe"
     assert obs.window.title_sha256 == _snapshot()["window"]["title_sha256"]
     assert obs.host_fingerprint == _snapshot()["uia_fingerprint"]
+    assert obs.tree_complete is True
     assert not hasattr(obs.window, "title")
 
 
@@ -321,7 +323,6 @@ def test_windows_host_uses_opt_in_local_vision_fallback_for_grounded_uia_action(
         lambda session, **kwargs: kwargs,
     )
 
-    from orchestrator.gpu import GpuLeaseManager
     session = SimpleNamespace(
         database=SimpleNamespace(get_blocklist=lambda: []),
         config=SimpleNamespace(
@@ -332,7 +333,7 @@ def test_windows_host_uses_opt_in_local_vision_fallback_for_grounded_uia_action(
         planner=SimpleNamespace(
             generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}',
         ),
-        gpu_manager=GpuLeaseManager(max_reserved_vram_mb=4608),
+        gpu_manager=__import__("orchestrator.gpu", fromlist=["GpuLeaseManager"]).GpuLeaseManager(max_reserved_vram_mb=4608),
     )
     runtime_parts = windows_host.build_windows_hybrid_runtime(
         session, objective="Click Save", mode=ExecutionMode.DRY_RUN,
@@ -420,7 +421,6 @@ def test_windows_host_visual_fallback_refuses_changed_uia_fingerprint(monkeypatc
         windows_host, "build_v4_hybrid_runtime",
         lambda session, **kwargs: kwargs,
     )
-    from orchestrator.gpu import GpuLeaseManager
     session = SimpleNamespace(
         database=SimpleNamespace(get_blocklist=lambda: []),
         config=SimpleNamespace(
@@ -430,7 +430,7 @@ def test_windows_host_visual_fallback_refuses_changed_uia_fingerprint(monkeypatc
         planner=SimpleNamespace(
             generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}',
         ),
-        gpu_manager=GpuLeaseManager(max_reserved_vram_mb=4608),
+        gpu_manager=__import__("orchestrator.gpu", fromlist=["GpuLeaseManager"]).GpuLeaseManager(max_reserved_vram_mb=4608),
     )
     runtime_parts = windows_host.build_windows_hybrid_runtime(
         session, objective="Click Save", mode=ExecutionMode.DRY_RUN,
@@ -606,3 +606,382 @@ def test_windows_hybrid_observer_has_approval_compatible_evidence_ttl(monkeypatc
         session, objective="Inspect this window", mode=ExecutionMode.DRY_RUN,
     )
     assert parts["observer"]().ttl_seconds == 45.0
+
+
+def test_windows_host_exposes_only_typed_action_local_evidence(monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    import orchestrator.windows_host as windows_host
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.postconditions import PostconditionStatus
+    from tests.hybrid_helpers import observation
+
+    snapshot = {
+        "window": {
+            "title_sha256": hashlib.sha256(b"untitled").hexdigest(),
+            "process_name": "notepad.exe", "process_id": 123, "hwnd": 456,
+        },
+        "elements": [],
+        "uia_fingerprint": hashlib.sha256(b"empty").hexdigest(),
+    }
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(
+        "desktop_automation.observe_active_window_for_hybrid",
+        lambda *args, **kwargs: snapshot,
+    )
+    monkeypatch.setattr(
+        windows_host, "build_v4_hybrid_runtime",
+        lambda session, **kwargs: kwargs,
+    )
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(privacy_mode="PRIVATE", ollama_vision_model=""),
+        planner=SimpleNamespace(generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}'),
+    )
+    parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Enter text and click Save", mode=ExecutionMode.DRY_RUN,
+    )
+    post_observation = observation("post-action", label="Saved")
+
+    from orchestrator.postconditions import PostconditionKind, UIAControlEvidence
+    click_proposal = SimpleNamespace(
+        proposal_id="proposal-click", action_type="click_control",
+        target_label="Save",
+        params={"control_type": "Button", "automation_id": "saveButton"},
+        fingerprint="0" * 64, digest=lambda: "a" * 64,
+    )
+    click_spec = parts["postcondition_spec_resolver"](click_proposal)
+    assert click_spec.kind == PostconditionKind.CONTROL_INACTIVE
+    click_evidence = parts["postcondition_evidence_provider"](
+        click_proposal, click_spec, post_observation, {"action_type": "click_control"},
+    )
+    assert len(click_evidence) == 1 and isinstance(click_evidence[0], UIAControlEvidence)
+    assert click_evidence[0].present is False
+    assert click_evidence[0].tree_complete is True
+    assert click_evidence[0].adapter_id == "windows_host.uia_inactive.v1"
+
+    text_proposal = SimpleNamespace(
+        proposal_id="proposal-text", action_type="type_text",
+        fingerprint="0" * 64, digest=lambda: "b" * 64,
+    )
+    text_spec = parts["postcondition_spec_resolver"](text_proposal)
+    readback_time = post_observation.observed_monotonic - 0.01
+    text_evidence = parts["postcondition_evidence_provider"](
+        text_proposal, text_spec, post_observation,
+        {
+            "action_type": "type_text",
+            "edit_readback_matched": True,
+            "edit_readback_observed_monotonic": readback_time,
+        },
+    )
+    assert text_evidence[0].matched is True
+    assert text_evidence[0].observed_monotonic == readback_time
+    assert text_evidence[0].adapter_id == "windows_host.edit_readback.v1"
+    assert not ({"text", "value", "expected_value", "actual_value"} & set(text_evidence[0].__dict__))
+
+    trusted = parts["postcondition_policy"].trusted_readback_adapters
+    assert trusted == frozenset({"windows_host.edit_readback.v1"})
+    assert parts["postcondition_policy"].trusted_uia_adapters == frozenset({
+        "windows_host.uia_selection.v1",
+        "windows_host.uia_inactive.v1",
+    })
+
+
+
+
+def test_hybrid_uia_observation_reports_whether_tree_was_truncated(monkeypatch):
+    import desktop_automation
+
+    window = object()
+    context = {
+        "title": "Untitled - Notepad",
+        "process_name": "notepad.exe",
+        "process_id": 123,
+        "hwnd": 456,
+    }
+    monkeypatch.setattr(desktop_automation, "_context", lambda *a, **k: (window, context))
+    monkeypatch.setattr(desktop_automation, "_element_record", lambda node: {
+        "name": str(node), "control_type": "Button", "automation_id": "",
+        "enabled": True, "visible": True, "selected": None, "bounds": None,
+    })
+
+    monkeypatch.setattr(desktop_automation, "_iter_controls", lambda *a, **k: iter(["one"]))
+    complete = desktop_automation.observe_active_window_for_hybrid(_gate(), max_elements=1)
+    assert complete["tree_complete"] is True
+    assert complete["element_count"] == 1
+
+    monkeypatch.setattr(desktop_automation, "_iter_controls", lambda *a, **k: iter(["one", "two"]))
+    truncated = desktop_automation.observe_active_window_for_hybrid(_gate(), max_elements=1)
+    assert truncated["tree_complete"] is False
+    assert truncated["element_count"] == 1
+
+
+def test_local_proposer_binds_checkable_control_pre_action_state():
+    snap = _snapshot()
+    snap["elements"] = [{
+        "name": "Remember", "control_type": "CheckBox", "automation_id": "remember",
+        "visible": True, "enabled": True, "sensitive": False, "selected": False,
+    }]
+    obs = observation_from_uia_snapshot(snap)
+    proposer = LocalHybridStepProposer(
+        lambda prompt, **kwargs: json.dumps({"action": "click_control", "candidate_id": 1}),
+        _gate(),
+    )
+    proposal = proposer("Click Remember", obs, ())
+    assert proposal.action_type == "click_control"
+    assert proposal.params["selected_before"] is False
+
+
+def test_ordinary_click_requires_exact_target_inactive_state_and_complete_absence(monkeypatch):
+    import orchestrator.windows_host as windows_host
+    from types import SimpleNamespace
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.postconditions import (
+        ActionBinding, PostActionObservation, PostconditionKind,
+        PostconditionStatus, evaluate_postcondition,
+    )
+    from tests.hybrid_helpers import observation
+
+    snapshot = _snapshot()
+    snapshot["elements"] = [{
+        "name": "Submit", "control_type": "Button", "automation_id": "submit",
+        "visible": True, "enabled": True, "sensitive": False,
+    }]
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(
+        "desktop_automation.observe_active_window_for_hybrid",
+        lambda *args, **kwargs: snapshot,
+    )
+    monkeypatch.setattr(windows_host, "build_v4_hybrid_runtime", lambda session, **kwargs: kwargs)
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(privacy_mode="PRIVATE", ollama_vision_model=""),
+        planner=SimpleNamespace(generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}'),
+    )
+    parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Submit the form", mode=ExecutionMode.DRY_RUN,
+    )
+    proposal = SimpleNamespace(
+        proposal_id="submit-proposal",
+        action_type="click_control",
+        target_label="Submit",
+        params={"control_type": "Button", "automation_id": "submit"},
+        fingerprint="0" * 64,
+        digest=lambda: "b" * 64,
+    )
+    spec = parts["postcondition_spec_resolver"](proposal)
+    assert spec.kind == PostconditionKind.CONTROL_INACTIVE
+    action = ActionBinding(
+        proposal_id=proposal.proposal_id, proposal_digest=proposal.digest(),
+        window_id="123:456", pre_observation_id="before",
+        pre_fingerprint="0" * 64, dispatched_monotonic=10.0,
+    )
+
+    absent_but_truncated = observation("post-truncated")
+    absent_but_truncated = type(absent_but_truncated)(
+        absent_but_truncated.observation_id, absent_but_truncated.source,
+        absent_but_truncated.window, (), 10.2, 3.0, tree_complete=False,
+    )
+    evidence = parts["postcondition_evidence_provider"](proposal, spec, absent_but_truncated, {})
+    unknown = evaluate_postcondition(
+        spec, action, PostActionObservation.from_desktop_observation(absent_but_truncated),
+        evidence, policy=parts["postcondition_policy"], now_monotonic=10.3,
+    )
+    assert unknown.status == PostconditionStatus.UNKNOWN
+
+    from orchestrator.action_contract import DesktopObservation, ObservedElement
+    active_base = observation("post-active", label="Submit")
+    still_active = DesktopObservation(
+        active_base.observation_id, active_base.source, active_base.window,
+        (ObservedElement("Submit", "Button", "submit", True, True),),
+        10.2, 3.0, tree_complete=True,
+    )
+    evidence = parts["postcondition_evidence_provider"](proposal, spec, still_active, {})
+    failed = evaluate_postcondition(
+        spec, action, PostActionObservation.from_desktop_observation(still_active),
+        evidence, policy=parts["postcondition_policy"], now_monotonic=10.3,
+    )
+    assert failed.status == PostconditionStatus.FAILED
+
+    disabled_base = observation("post-disabled", label="Submit")
+    disabled = DesktopObservation(
+        disabled_base.observation_id, disabled_base.source, disabled_base.window,
+        (ObservedElement("Submit", "Button", "submit", True, False),),
+        10.2, 3.0, tree_complete=True,
+    )
+    evidence = parts["postcondition_evidence_provider"](proposal, spec, disabled, {})
+    verified = evaluate_postcondition(
+        spec, action, PostActionObservation.from_desktop_observation(disabled),
+        evidence, policy=parts["postcondition_policy"], now_monotonic=10.3,
+    )
+    assert verified.status == PostconditionStatus.VERIFIED
+
+
+
+def test_checkbox_click_is_rejected_when_pre_action_state_is_unavailable():
+    snap = _snapshot()
+    snap["elements"] = [{
+        "name": "Remember", "control_type": "CheckBox", "automation_id": "remember",
+        "visible": True, "enabled": True, "sensitive": False, "selected": None,
+    }]
+    obs = observation_from_uia_snapshot(snap)
+    proposer = LocalHybridStepProposer(
+        lambda prompt, **kwargs: json.dumps({"action": "click_control", "candidate_id": 1}),
+        _gate(),
+    )
+    with pytest.raises(WindowsHostError, match="pre-action UIA toggle state"):
+        proposer("Enable Remember", obs, ())
+
+
+def test_checkable_click_uses_fresh_exact_uia_selection_evidence(monkeypatch):
+    import orchestrator.windows_host as windows_host
+    from types import SimpleNamespace
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.postconditions import (
+        ActionBinding, PostActionObservation, PostconditionKind,
+        PostconditionStatus, UIAControlEvidence, evaluate_postcondition,
+    )
+
+    initial_snapshot = _snapshot()
+    initial_snapshot["elements"] = [{
+        "name": "Remember", "control_type": "CheckBox", "automation_id": "remember",
+        "visible": True, "enabled": True, "sensitive": False, "selected": False,
+    }]
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(
+        "desktop_automation.observe_active_window_for_hybrid",
+        lambda *args, **kwargs: initial_snapshot,
+    )
+    monkeypatch.setattr(
+        windows_host, "build_v4_hybrid_runtime",
+        lambda session, **kwargs: kwargs,
+    )
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(privacy_mode="PRIVATE", ollama_vision_model=""),
+        planner=SimpleNamespace(generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}'),
+    )
+    parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Enable Remember", mode=ExecutionMode.DRY_RUN,
+    )
+
+    post_snapshot = _snapshot()
+    post_snapshot["elements"] = [{
+        "name": "Remember", "control_type": "CheckBox", "automation_id": "remember",
+        "visible": True, "enabled": True, "sensitive": False, "selected": True,
+    }]
+    post_observation = observation_from_uia_snapshot(post_snapshot)
+    proposal = SimpleNamespace(
+        proposal_id="checkbox-proposal",
+        action_type="click_control",
+        target_label="Remember",
+        fingerprint="0" * 64,
+        params={"control_type": "CheckBox", "automation_id": "remember", "selected_before": False},
+        digest=lambda: "a" * 64,
+    )
+
+    spec = parts["postcondition_spec_resolver"](proposal)
+    assert spec.kind == PostconditionKind.CONTROL_SELECTED
+    evidence = parts["postcondition_evidence_provider"](proposal, spec, post_observation, {})
+    assert len(evidence) == 1 and isinstance(evidence[0], UIAControlEvidence)
+    assert evidence[0].selected is True
+    assert evidence[0].target_control_id == spec.target_control_id
+
+    dispatch_time = post_observation.observed_monotonic - 0.05
+    action = ActionBinding(
+        proposal_id=proposal.proposal_id,
+        proposal_digest=proposal.digest(),
+        window_id=post_observation.window.window_id,
+        pre_observation_id="before-action",
+        pre_fingerprint="0" * 64,
+        dispatched_monotonic=dispatch_time,
+    )
+    result = evaluate_postcondition(
+        spec, action,
+        PostActionObservation.from_desktop_observation(post_observation),
+        evidence,
+        policy=parts["postcondition_policy"],
+        now_monotonic=post_observation.observed_monotonic + 0.05,
+    )
+    assert result.status == PostconditionStatus.VERIFIED
+
+
+def test_checkable_selection_evidence_requires_a_complete_post_action_tree(monkeypatch):
+    import orchestrator.windows_host as windows_host
+    from types import SimpleNamespace
+    from orchestrator.action_contract import ExecutionMode, ObservedElement
+    from tests.hybrid_helpers import observation
+    from orchestrator.postconditions import (
+        ActionBinding, PostActionObservation, PostconditionStatus, evaluate_postcondition,
+    )
+
+    snapshot = _snapshot()
+    snapshot["elements"] = [{
+        "name": "Remember", "control_type": "CheckBox", "automation_id": "remember",
+        "visible": True, "enabled": True, "sensitive": False, "selected": False,
+    }]
+    monkeypatch.setattr(windows_host.sys, "platform", "win32")
+    monkeypatch.setattr(
+        "desktop_automation.observe_active_window_for_hybrid",
+        lambda *args, **kwargs: snapshot,
+    )
+    monkeypatch.setattr(windows_host, "build_v4_hybrid_runtime", lambda session, **kwargs: kwargs)
+    session = SimpleNamespace(
+        database=SimpleNamespace(get_blocklist=lambda: []),
+        config=SimpleNamespace(privacy_mode="PRIVATE", ollama_vision_model=""),
+        planner=SimpleNamespace(generate_bounded_text=lambda *args, **kwargs: '{"action":"complete"}'),
+    )
+    parts = windows_host.build_windows_hybrid_runtime(
+        session, objective="Enable Remember", mode=ExecutionMode.DRY_RUN,
+    )
+    proposal = SimpleNamespace(
+        proposal_id="remember-proposal",
+        action_type="click_control",
+        target_label="Remember",
+        params={"control_type": "CheckBox", "automation_id": "remember", "selected_before": False},
+        digest=lambda: "c" * 64,
+    )
+    spec = parts["postcondition_spec_resolver"](proposal)
+    post_observation = observation("remember-post")
+    post_observation = type(post_observation)(
+        post_observation.observation_id, post_observation.source, post_observation.window,
+        (ObservedElement("Remember", "CheckBox", "remember", True, True, selected=True),),
+        10.2, 3.0, tree_complete=False,
+    )
+    evidence = parts["postcondition_evidence_provider"](proposal, spec, post_observation, {})
+    action = ActionBinding(
+        proposal_id=proposal.proposal_id, proposal_digest=proposal.digest(),
+        window_id="123:456", pre_observation_id="remember-before",
+        pre_fingerprint="0" * 64, dispatched_monotonic=10.0,
+    )
+    result = evaluate_postcondition(
+        spec, action, PostActionObservation.from_desktop_observation(post_observation),
+        evidence, policy=parts["postcondition_policy"], now_monotonic=10.3,
+    )
+    assert result.status == PostconditionStatus.UNKNOWN
+
+
+def test_element_record_reads_checkable_uiA_state_without_guessing():
+    from types import SimpleNamespace
+    from desktop_automation import _element_record
+
+    info = SimpleNamespace(name="Remember", control_type="CheckBox", automation_id="remember")
+    rect = SimpleNamespace(left=1, top=2, right=30, bottom=20)
+    control = SimpleNamespace(
+        element_info=info,
+        rectangle=lambda: rect,
+        is_enabled=lambda: True,
+        is_visible=lambda: True,
+        get_toggle_state=lambda: 1,
+    )
+    assert _element_record(control)["selected"] is True
+
+    unavailable = SimpleNamespace(
+        element_info=info,
+        rectangle=lambda: rect,
+        is_enabled=lambda: True,
+        is_visible=lambda: True,
+        get_toggle_state=lambda: 2,
+    )
+    assert _element_record(unavailable)["selected"] is None
