@@ -34,6 +34,7 @@ class WindowsMicrophoneCapture:
         self.device, self.sample_rate, self.channels = device, sample_rate, channels
         self.blocksize, self.queue_size, self._backend = blocksize, queue_size, backend
         self._queue = self._loop = self._stream = None
+        self._m28_mic_lock = None
         self._active, self._error = False, None
 
     @property
@@ -53,6 +54,14 @@ class WindowsMicrophoneCapture:
                 import sounddevice as backend
             except Exception:
                 raise AudioCaptureError("Optional sounddevice dependency is unavailable.") from None
+        try:
+            from voice_input import _MICROPHONE_LOCK
+        except Exception:
+            _MICROPHONE_LOCK = None
+        if _MICROPHONE_LOCK is not None:
+            if not _MICROPHONE_LOCK.acquire(blocking=False):
+                raise AudioCaptureError("The M28 voice pipeline already owns the microphone.")
+            self._m28_mic_lock = _MICROPHONE_LOCK
         self._loop = asyncio.get_running_loop()
         loop = self._loop
         self._queue = asyncio.Queue(maxsize=self.queue_size)
@@ -83,6 +92,7 @@ class WindowsMicrophoneCapture:
                 except Exception:
                     pass
             self._drain()
+            self._release_m28_lock()
             raise AudioCaptureError(f"Microphone initialization failed ({type(exc).__name__}).") from None
 
     def _signal_end(self):
@@ -159,6 +169,14 @@ class WindowsMicrophoneCapture:
                 if isinstance(item, dict):
                     _zero(item.get("payload"))
 
+    def _release_m28_lock(self):
+        lock, self._m28_mic_lock = self._m28_mic_lock, None
+        if lock is not None:
+            try:
+                lock.release()
+            except RuntimeError:
+                pass
+
     async def close(self):
         self._active = False
         stream, self._stream = self._stream, None
@@ -173,6 +191,7 @@ class WindowsMicrophoneCapture:
                 self._error = f"cleanup_{type(exc).__name__}"
         self._drain()
         self._signal_end()
+        self._release_m28_lock()
         self._loop = None
 
     stop = close

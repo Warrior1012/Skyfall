@@ -52,6 +52,28 @@ class FakeLLM:
         return response
 
 
+class FakeVAD:
+    """Deterministic speech boundaries for short audio tests."""
+    def __init__(self):
+        self.blocks = 0
+    def feed(self, block):
+        self.blocks += 1
+        if self.blocks == 1:
+            return {"start": 0}
+        if self.blocks == 4:
+            return {"end": 2048}
+        return None
+    def reset(self):
+        self.blocks = 0
+
+
+class SilentVAD:
+    def feed(self, block):
+        return None
+    def reset(self):
+        pass
+
+
 class FakeFramePacket:
     def __init__(self, *, window_id="123:456", expires_in=8):
         self.width, self.height = 16, 12
@@ -71,7 +93,7 @@ class FakeAudioPacket:
     def __init__(self, *, rate=16_000, channels=1):
         self.sample_rate, self.channels = rate, channels
         self.format = "pcm_s16le"
-        self.payload = bytearray(np.asarray([1000, -1000, 500, -500], dtype="<i2").tobytes())
+        self.payload = bytearray(np.full(2048, 1000, dtype="<i2").tobytes())
         self.expires_monotonic = time.monotonic() + 8
     def is_expired(self):
         return time.monotonic() >= self.expires_monotonic
@@ -97,6 +119,7 @@ def make_provider(llm=None, **kwargs):
         llm or FakeLLM(), allow_structural_test_doubles=True,
         event_factory=FakeEvents(),
         transcriber=kwargs.pop("transcriber", lambda samples: SimpleNamespace(text="local M28 transcript")),
+        audio_segmenter_factory=kwargs.pop("audio_segmenter_factory", FakeVAD),
         **kwargs,
     )
 
@@ -149,13 +172,13 @@ def test_frame_is_encoded_in_memory_and_sent_to_local_ollama():
         packet = FakeFramePacket()
         await provider.connect(config())
         await provider.send_frame(packet)
-        # The provider does not keep the packet reference or a raw BGR payload.
-        assert len(llm.images) == 1 and llm.images[0].startswith(b"\xff\xd8\xff")
+        packet.wipe()  # The core may wipe its source as soon as the async send returns.
+        # The provider retained only its bounded private copy, not the core packet.
         stream = provider.receive_events()
         event = await asyncio.wait_for(anext(stream), 2)
         assert event.kind == "text_delta"
         assert event.text == "the local model sees a text editor"
-        packet.wipe()
+        assert len(llm.images) == 1 and llm.images[0].startswith(b"\xff\xd8\xff")
         assert not any(packet.payload)
         await provider.close()
     run(scenario())
@@ -176,35 +199,47 @@ def test_frame_wrong_window_and_expired_ttl_fail_before_local_inference():
     run(scenario())
 
 
-def test_frame_lane_applies_backpressure_instead_of_accumulating_packets():
+def test_frame_queue_is_bounded_and_replaces_stale_queued_frame():
     async def scenario():
-        llm = FakeLLM("first frame done", "second frame done")
+        llm = FakeLLM("first frame done", "latest frame done")
         llm.started, llm.release = threading.Event(), threading.Event()
-        provider = make_provider(llm, lane_wait_seconds=0.1)
+        provider = make_provider(llm, frame_queue_size=1)
         await provider.connect(config())
-        first = asyncio.create_task(provider.send_frame(FakeFramePacket()))
+        first, stale, latest = FakeFramePacket(), FakeFramePacket(), FakeFramePacket()
+        await provider.send_frame(first)
+        first.wipe()
         assert await asyncio.to_thread(llm.started.wait, 1)
-        from orchestrator.realtime.providers.local_ollama import ProviderBackpressureError
-        with pytest.raises(ProviderBackpressureError):
-            await provider.send_frame(FakeFramePacket())
+        await provider.send_frame(stale)
+        stale.wipe()
+        await provider.send_frame(latest)
+        latest.wipe()
+        # The one-slot provider lane keeps only the newest queued observation.
+        assert provider._frame_queue.qsize() == 1
         llm.release.set()
-        await asyncio.wait_for(first, 2)
-        assert len(llm.images) == 1
+        stream = provider.receive_events()
+        one = await asyncio.wait_for(anext(stream), 2)
+        two = await asyncio.wait_for(anext(stream), 2)
+        assert one.text == "first frame done"
+        assert two.text == "latest frame done"
+        assert len(llm.images) == 2
         await provider.close()
     run(scenario())
 
 
 def test_m28_local_asr_transcribes_pcm16_and_emits_transcript():
     async def scenario():
-        provider = make_provider(transcriber=lambda samples: SimpleNamespace(text="local ASR says hello"))
+        captured = []
+        provider = make_provider(
+            transcriber=lambda samples: (captured.append(samples.copy()) or SimpleNamespace(text="local ASR says hello"))
+        )
         await provider.connect(config())
         packet = FakeAudioPacket()
         await provider.send_audio(packet)
+        packet.wipe()  # The core may wipe its packet as soon as send_audio returns.
         stream = provider.receive_events()
-        event = await asyncio.wait_for(anext(stream), 2)
+        event = await asyncio.wait_for(anext(stream), 3)
         assert event.kind == "transcript"
         assert event.text == "local ASR says hello"
-        packet.wipe()
         await provider.close()
     run(scenario())
 
@@ -288,21 +323,19 @@ def test_provider_timeout_is_reported_as_typed_error_and_no_cloud_fallback():
     run(scenario())
 
 
-def test_cancelled_frame_send_releases_lane_and_does_not_retain_packet():
+def test_close_cancels_inflight_frame_work_and_releases_provider_buffers():
     async def scenario():
         llm = FakeLLM("unused")
         llm.started, llm.release = threading.Event(), threading.Event()
         provider = make_provider(llm)
         await provider.connect(config())
         packet = FakeFramePacket()
-        task = asyncio.create_task(provider.send_frame(packet))
-        assert await asyncio.to_thread(llm.started.wait, 1)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await provider.send_frame(packet)
         packet.wipe()
+        assert await asyncio.to_thread(llm.started.wait, 1)
+        await asyncio.wait_for(provider.close(), 2)
         assert not any(packet.payload)
-        await provider.close()
+        assert not provider.connected
     run(scenario())
 
 
@@ -329,7 +362,7 @@ def test_adapter_uses_real_shared_m30_contracts_when_the_core_is_available():
 
     async def scenario():
         llm = FakeLLM("typed-core frame summary")
-        provider = LocalOllamaProvider(llm)
+        provider = LocalOllamaProvider(llm, audio_segmenter_factory=FakeVAD)
         now = time.monotonic()
         config = contracts.RealtimeSessionConfig(
             target_window_id="123:456",
@@ -347,7 +380,7 @@ def test_adapter_uses_real_shared_m30_contracts_when_the_core_is_available():
         await provider.send_frame(frame)
         frame.wipe()
         audio = contracts.RealtimeAudioPacket(
-            payload=bytearray(np.asarray([800, -800, 400, -400], dtype="<i2").tobytes()),
+            payload=bytearray(np.full(2048, 800, dtype="<i2").tobytes()),
             sample_rate=16_000, channels=1,
             captured_monotonic=now, expires_monotonic=now + 5,
         )
@@ -408,4 +441,55 @@ def test_vision_model_must_be_explicit_and_never_falls_back_to_text_model():
         llm.config.ollama_model = "qwen2.5:3b"
         with pytest.raises(ProviderConfigurationError, match="OLLAMA_VISION_MODEL"):
             LocalOllamaProvider(llm)
+    run(scenario())
+
+
+
+def test_silence_does_not_trigger_transcription_or_terminate_audio_session():
+    async def scenario():
+        calls = []
+        provider = make_provider(
+            transcriber=lambda samples: (calls.append(1) or SimpleNamespace(text="should not run")),
+            audio_segmenter_factory=SilentVAD,
+        )
+        await provider.connect(config())
+        await provider.send_audio(FakeAudioPacket())
+        for _ in range(50):
+            if provider._audio_queue.empty():
+                break
+            await asyncio.sleep(0.01)
+        assert provider.connected
+        assert calls == []
+        assert provider._speech_segments == []
+        await provider.close()
+    run(scenario())
+
+
+def test_audio_queue_is_bounded_and_rejects_overflow_without_retaining_packet():
+    async def scenario():
+        entered, release = threading.Event(), threading.Event()
+
+        class BlockingVAD:
+            def feed(self, block):
+                entered.set()
+                release.wait(2)
+                return None
+            def reset(self):
+                pass
+
+        provider = make_provider(audio_segmenter_factory=BlockingVAD, audio_queue_size=1)
+        await provider.connect(config())
+        first = FakeAudioPacket()
+        await provider.send_audio(first)
+        first.wipe()
+        assert await asyncio.to_thread(entered.wait, 1)
+        second = FakeAudioPacket()
+        await provider.send_audio(second)
+        second.wipe()
+        third = FakeAudioPacket()
+        with pytest.raises(ProviderBackpressureError):
+            await provider.send_audio(third)
+        third.wipe()
+        release.set()
+        await provider.close()
     run(scenario())

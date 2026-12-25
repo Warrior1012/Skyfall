@@ -68,11 +68,12 @@ def _m28_transcribe(samples):
 
 
 class LocalOllamaProvider:
-    """Async local Ollama provider with single-flight bounded media transmission.
+    """Async local Ollama provider with bounded, in-memory media lanes.
 
     Shared RealtimeFramePacket and RealtimeAudioPacket instances are consumed
-    inside send_frame/send_audio. The adapter retains no references to those
-    packets after either awaited method returns.
+    inside send_frame/send_audio. The adapter copies their approved payloads
+    into bounded provider-owned queues and retains no packet references after
+    either awaited method returns.
     """
 
     is_local = True
@@ -81,7 +82,8 @@ class LocalOllamaProvider:
         self, llm_provider: object, *, vision_model: str | None = None,
         transcriber=None, request_timeout_seconds: float | None = None,
         allow_structural_test_doubles: bool = False, event_factory: object | None = None,
-        lane_wait_seconds: float = 5.0,
+        lane_wait_seconds: float = 5.0, audio_segmenter_factory=None,
+        audio_queue_size: int = 12, frame_queue_size: int = 2,
     ):
         if not callable(getattr(llm_provider, "ollama_generate_vision", None)):
             raise ProviderConfigurationError("The existing V4 LLMProvider is required.")
@@ -101,10 +103,17 @@ class LocalOllamaProvider:
             )
         if type(lane_wait_seconds) not in {int, float} or not 0.1 <= lane_wait_seconds <= 30:
             raise ProviderConfigurationError("Provider lane wait must be between 0.1 and 30 seconds.")
+        if type(audio_queue_size) is not int or not 1 <= audio_queue_size <= 32:
+            raise ProviderConfigurationError("Audio queue size must be between 1 and 32.")
+        if type(frame_queue_size) is not int or not 1 <= frame_queue_size <= 3:
+            raise ProviderConfigurationError("Frame queue size must be between 1 and 3.")
         self._llm = llm_provider
         self._timeout = float(timeout)
         self._transcriber = transcriber or _m28_transcribe
         self._lane_wait = float(lane_wait_seconds)
+        self._audio_segmenter_factory = audio_segmenter_factory
+        self._audio_queue_size = audio_queue_size
+        self._frame_queue_size = frame_queue_size
         self._allow_test_doubles = allow_structural_test_doubles is True
         self._test_event_factory = event_factory
         self._contracts = None
@@ -113,8 +122,15 @@ class LocalOllamaProvider:
         self._connected = False
         self._closing = False
         self._consumer_started = False
-        self._frame_gate = None
-        self._audio_gate = None
+        self._frame_queue = None
+        self._frame_worker_task = None
+        self._audio_queue = None
+        self._audio_worker_task = None
+        self._audio_vad = None
+        self._audio_remainder = None
+        self._speech_active = False
+        self._speech_segments = []
+        self._speech_samples = 0
         self._abort_events = set()
         self._background_work = set()
         # The core ProviderEvent has no sample-format fields. The local adapter
@@ -164,9 +180,33 @@ class LocalOllamaProvider:
                 raise ProviderConfigurationError("Cloud opt-in/provider IDs are not accepted by local Ollama.")
         self._config = config
         self._events = asyncio.Queue(maxsize=16)
-        self._frame_gate = asyncio.Semaphore(1)
-        self._audio_gate = asyncio.Semaphore(2)
+        configured_frame_queue = getattr(config, "frame_queue_items", self._frame_queue_size)
+        self._frame_queue = asyncio.Queue(maxsize=min(self._frame_queue_size, configured_frame_queue))
+        configured_audio_queue = getattr(config, "audio_queue_items", self._audio_queue_size)
+        self._audio_queue = asyncio.Queue(maxsize=min(self._audio_queue_size, configured_audio_queue))
+        if getattr(config, "audio_enabled", False) is True:
+            factory = self._audio_segmenter_factory
+            if factory is None:
+                from ..audio.transcription import M28StreamingVAD
+                factory = M28StreamingVAD
+            try:
+                self._audio_vad = await asyncio.wait_for(
+                    asyncio.to_thread(factory), timeout=8.0,
+                )
+            except Exception:
+                raise ProviderConfigurationError(
+                    "Audio is enabled but M28 Silero VAD could not initialize; install requirements-voice.txt."
+                ) from None
+            if not callable(getattr(self._audio_vad, "feed", None)) or not callable(getattr(self._audio_vad, "reset", None)):
+                raise ProviderConfigurationError("M28 audio segmenter must expose feed() and reset().")
         self._connected = True
+        self._frame_worker_task = asyncio.create_task(
+            self._frame_worker(), name="m30-local-frame-inference",
+        )
+        if self._audio_vad is not None:
+            self._audio_worker_task = asyncio.create_task(
+                self._audio_worker(), name="m30-local-audio-vad-asr",
+            )
 
     def _require_connected(self):
         if not self.connected:
@@ -215,17 +255,6 @@ class LocalOllamaProvider:
         maximum = getattr(self._config, "max_audio_packet_bytes", MAX_PCM_BYTES)
         if len(packet.payload) > maximum:
             raise ProviderProtocolError("Audio packet exceeds the configured core limit.")
-
-    @asynccontextmanager
-    async def _bounded_gate(self, gate, lane: str):
-        try:
-            await asyncio.wait_for(gate.acquire(), timeout=self._lane_wait)
-        except asyncio.TimeoutError:
-            raise ProviderBackpressureError(f"Local {lane} lane remained busy; apply backpressure.") from None
-        try:
-            yield
-        finally:
-            gate.release()
 
     def _event(self, kind_name: str, **kwargs):
         contracts = self._load_contracts()
@@ -298,81 +327,115 @@ class LocalOllamaProvider:
             raise
 
     async def send_frame(self, packet: object) -> None:
-        """Encode one M22-scoped BGR24 frame and consume it before returning."""
+        """Copy one M22-scoped frame into the bounded local inference lane.
+
+        The core owns the source packet and may wipe it as soon as this method
+        returns. The adapter therefore copies only the approved packet payload,
+        retains that bounded copy, and never captures or reacquires the screen.
+        """
         self._require_connected()
+        if self._frame_queue is None:
+            raise ProviderClosedError("Frame lane is not initialized.")
         self._validate_frame(packet)
-        async with self._bounded_gate(self._frame_gate, "frame"):
-            import cv2
-            import numpy as np
-            if packet.is_expired():
-                raise ProviderProtocolError("Frame expired while waiting for the provider lane.")
-            frame = None
-            view = None
-            encoded_bytes = None
+        if packet.is_expired():
+            raise ProviderProtocolError("Frame packet expired before provider acceptance.")
+        payload = bytearray(packet.readonly_payload())
+        item = {
+            "payload": payload,
+            "width": int(packet.width),
+            "height": int(packet.height),
+            "window_id": str(packet.window_id),
+            "expires_monotonic": float(packet.expires_monotonic),
+        }
+        if self._frame_queue.full():
+            # Continuous observation favors the newest fresh frame. Release the
+            # oldest queued frame before accepting the new bounded copy.
             try:
-                view = packet.readonly_payload()
-                frame = np.frombuffer(view, dtype=np.uint8).reshape(
-                    int(packet.height), int(packet.width), 3,
-                )
-                success, encoded = cv2.imencode(
-                    ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78],
-                )
-                if not success or encoded is None:
-                    raise ProviderProtocolError("In-memory BGR24 to JPEG conversion failed.")
-                encoded_bytes = bytearray(encoded.tobytes())
-                if not encoded_bytes or len(encoded_bytes) > MAX_IMAGE_BYTES:
-                    raise ProviderProtocolError("Encoded frame exceeds the 2 MiB local provider limit.")
-                if packet.is_expired():
-                    raise ProviderProtocolError("Frame expired during in-memory encoding.")
-                response = await self._blocking(
-                    self._llm.ollama_generate_vision,
-                    LOCAL_FRAME_PROMPT,
-                    encoded_bytes,
-                    model=self._model,
-                    max_tokens=256,
-                    inject_stop_check=True,
-                )
-                if packet.is_expired():
-                    raise ProviderProtocolError("Frame expired while local inference was running.")
+                stale = self._frame_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                stale = None
+            if isinstance(stale, Mapping):
+                _wipe(stale.get("payload"))
+        try:
+            self._frame_queue.put_nowait(item)
+        except asyncio.QueueFull:
+            _wipe(payload)
+            raise ProviderBackpressureError("Local frame queue is full; apply observation backpressure.") from None
+
+    async def _frame_worker(self) -> None:
+        """Run serial local VLM inference over fresh copied M22 frame packets."""
+        while True:
+            item = await self._frame_queue.get()
+            try:
+                if item["expires_monotonic"] <= time.monotonic():
+                    continue
+                import cv2
+                import numpy as np
+                frame = None
+                encoded = None
+                encoded_bytes = None
                 try:
-                    await self._publish_model_message(response)
-                except ProviderProtocolError:
-                    await self._publish_error("E_M30_PROVIDER_PROTOCOL")
+                    if item["expires_monotonic"] <= time.monotonic():
+                        continue
+                    frame = np.frombuffer(item["payload"], dtype=np.uint8).reshape(
+                        item["height"], item["width"], 3,
+                    )
+                    success, encoded = cv2.imencode(
+                        ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 78],
+                    )
+                    if not success or encoded is None:
+                        raise ProviderProtocolError("In-memory BGR24 to JPEG conversion failed.")
+                    encoded_bytes = bytearray(encoded.tobytes())
+                    if not encoded_bytes or len(encoded_bytes) > MAX_IMAGE_BYTES:
+                        raise ProviderProtocolError("Encoded frame exceeds the 2 MiB local provider limit.")
+                    if item["expires_monotonic"] <= time.monotonic():
+                        continue
+                    response = await self._blocking(
+                        self._llm.ollama_generate_vision,
+                        LOCAL_FRAME_PROMPT,
+                        encoded_bytes,
+                        model=self._model,
+                        max_tokens=256,
+                        inject_stop_check=True,
+                    )
+                    if item["expires_monotonic"] <= time.monotonic():
+                        continue
+                    try:
+                        await self._publish_model_message(response)
+                    except ProviderProtocolError:
+                        await self._publish_error("E_M30_PROVIDER_PROTOCOL")
+                finally:
+                    if isinstance(encoded, np.ndarray):
+                        encoded.fill(0)
+                    _wipe(encoded_bytes)
+                    frame = None
+                    encoded = None
+                    encoded_bytes = None
             except asyncio.CancelledError:
                 raise
             except ProviderProtocolError:
-                raise
+                await self._publish_error("E_M30_PROVIDER_PROTOCOL")
             except Exception:
                 await self._publish_error("E_M30_LOCAL_FRAME")
             finally:
-                # Core wipes RealtimeFramePacket immediately after this method
-                # returns. These adapter-owned temporary copies die here.
-                if isinstance(encoded, np.ndarray):
-                    encoded.fill(0)
-                _wipe(encoded_bytes)
-                if isinstance(encoded, np.ndarray):
-                    encoded.fill(0)
-                _wipe(encoded_bytes)
-                frame = None
-                view = None
-                encoded_bytes = None
+                _wipe(item.get("payload"))
 
     @staticmethod
-    def _to_m28_audio(packet):
+    def _to_m28_audio(payload: bytearray, sample_rate: int, channels: int):
+        """Convert one owned PCM16 packet to bounded 16 kHz mono float32."""
         import numpy as np
-        pcm = np.frombuffer(packet.readonly_payload(), dtype="<i2")
-        if packet.channels == 2:
+        pcm = np.frombuffer(payload, dtype="<i2")
+        if channels == 2:
             pcm = pcm.reshape(-1, 2).astype(np.float32).mean(axis=1)
         else:
             pcm = pcm.astype(np.float32)
         pcm /= 32768.0
-        seconds = len(pcm) / float(packet.sample_rate)
+        seconds = len(pcm) / float(sample_rate)
         if not 0 < seconds <= MAX_AUDIO_SECONDS:
             _wipe(pcm)
-            raise ProviderProtocolError("Audio packet exceeds the 15 second utterance bound.")
-        if packet.sample_rate != 16_000:
-            old_rate = int(packet.sample_rate)
-            new_length = int(round(len(pcm) * 16_000 / old_rate))
+            raise ProviderProtocolError("Audio packet exceeds the 15 second bound.")
+        if sample_rate != 16_000:
+            new_length = int(round(len(pcm) * 16_000 / sample_rate))
             old_x = np.arange(len(pcm), dtype=np.float64)
             new_x = np.linspace(0, max(0, len(pcm) - 1), new_length, dtype=np.float64)
             resampled = np.interp(new_x, old_x, pcm).astype(np.float32)
@@ -381,31 +444,97 @@ class LocalOllamaProvider:
         return pcm
 
     async def send_audio(self, packet: object) -> None:
-        """Transcribe one core PCM16 packet locally using M28 Faster-Whisper."""
+        """Copy one core PCM16 chunk into the bounded streaming audio lane."""
         self._require_connected()
-        if getattr(self._config, "audio_enabled", False) is not True:
-            raise ProviderProtocolError("Audio transmission is disabled in this session.")
+        if self._audio_vad is None or self._audio_queue is None:
+            raise ProviderProtocolError("Audio streaming is disabled or local M28 VAD is unavailable.")
         self._validate_audio(packet)
-        async with self._bounded_gate(self._audio_gate, "audio"):
-            samples = self._to_m28_audio(packet)
+        if packet.is_expired():
+            raise ProviderProtocolError("Audio packet expired before provider acceptance.")
+        payload = bytearray(packet.readonly_payload())
+        item = {
+            "payload": payload,
+            "sample_rate": int(packet.sample_rate),
+            "channels": int(packet.channels),
+            "expires_monotonic": float(packet.expires_monotonic),
+        }
+        try:
+            self._audio_queue.put_nowait(item)
+        except asyncio.QueueFull:
+            _wipe(payload)
+            raise ProviderBackpressureError("Local audio queue is full; apply microphone backpressure.") from None
+
+    async def _audio_worker(self) -> None:
+        """Join short device callbacks into VAD utterances before calling M28 ASR."""
+        while True:
+            item = await self._audio_queue.get()
+            if item is _EVENT_END:
+                return
             try:
-                result = await self._blocking(
-                    self._transcriber, samples, timeout=max(self._timeout, 45),
+                if item["expires_monotonic"] <= time.monotonic():
+                    continue
+                samples = self._to_m28_audio(
+                    item["payload"], item["sample_rate"], item["channels"],
                 )
-                transcript = getattr(result, "text", result)
-                if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > MAX_TEXT_CHARS:
-                    raise ProviderProtocolError("M28 local ASR returned an invalid transcript.")
-                if packet.is_expired():
-                    raise ProviderProtocolError("Audio packet expired during local transcription.")
-                await self._publish(self._event("TRANSCRIPT", text=transcript.strip()))
+                try:
+                    import numpy as np
+                    if self._audio_remainder is not None and self._audio_remainder.size:
+                        merged = np.concatenate((self._audio_remainder, samples)).astype(np.float32, copy=False)
+                        _wipe(self._audio_remainder)
+                        _wipe(samples)
+                    else:
+                        merged = samples
+                    full = (merged.size // 512) * 512
+                    self._audio_remainder = merged[full:].copy()
+                    for offset in range(0, full, 512):
+                        block = merged[offset:offset + 512].copy()
+                        try:
+                            event = await asyncio.to_thread(self._audio_vad.feed, block)
+                            if event and "start" in event:
+                                self._speech_active = True
+                            if self._speech_active:
+                                self._speech_segments.append(block.copy())
+                                self._speech_samples += int(block.size)
+                        finally:
+                            _wipe(block)
+                        if self._speech_active and event and "end" in event:
+                            await self._flush_speech()
+                        elif self._speech_samples >= int(MAX_AUDIO_SECONDS * 16_000):
+                            await self._flush_speech()
+                    _wipe(merged)
+                finally:
+                    _wipe(samples)
             except asyncio.CancelledError:
-                raise
-            except ProviderProtocolError:
                 raise
             except Exception:
                 await self._publish_error("E_M30_LOCAL_ASR")
             finally:
-                _wipe(samples)
+                _wipe(item["payload"])
+
+    async def _flush_speech(self) -> None:
+        """Transcribe one completed bounded VAD utterance locally and wipe it."""
+        import numpy as np
+        if not self._speech_active or not self._speech_segments:
+            self._speech_active = False
+            self._speech_samples = 0
+            self._audio_vad.reset()
+            return
+        combined = np.concatenate(self._speech_segments).astype(np.float32, copy=False)
+        for segment in self._speech_segments:
+            _wipe(segment)
+        self._speech_segments.clear()
+        self._speech_samples = 0
+        self._speech_active = False
+        self._audio_vad.reset()
+        try:
+            result = await self._blocking(
+                self._transcriber, combined, timeout=max(self._timeout, 45),
+            )
+            transcript = getattr(result, "text", result)
+            if isinstance(transcript, str) and transcript.strip() and len(transcript) <= MAX_TEXT_CHARS:
+                await self._publish(self._event("TRANSCRIPT", text=transcript.strip()))
+        finally:
+            _wipe(combined)
 
     async def _publish_model_message(self, message: object) -> None:
         if not isinstance(message, str) or not message.strip() or len(message) > MAX_TEXT_CHARS:
@@ -483,6 +612,38 @@ class LocalOllamaProvider:
         self._connected = False
         for abort in tuple(self._abort_events):
             abort.set()
+        for task in (self._frame_worker_task, self._audio_worker_task):
+            if task is not None:
+                task.cancel()
+        active_workers = [task for task in (self._frame_worker_task, self._audio_worker_task) if task is not None]
+        if active_workers:
+            await asyncio.gather(*active_workers, return_exceptions=True)
+        self._frame_worker_task = None
+        self._audio_worker_task = None
+        if self._frame_queue is not None:
+            while not self._frame_queue.empty():
+                try:
+                    item = self._frame_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                if isinstance(item, Mapping):
+                    _wipe(item.get("payload"))
+        if self._audio_queue is not None:
+            while not self._audio_queue.empty():
+                try:
+                    item = self._audio_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
+                if isinstance(item, Mapping):
+                    _wipe(item.get("payload"))
+        for segment in self._speech_segments:
+            _wipe(segment)
+        self._speech_segments.clear()
+        if self._audio_remainder is not None:
+            _wipe(self._audio_remainder)
+            self._audio_remainder = None
+        self._speech_samples = 0
+        self._speech_active = False
         if self._events is not None:
             while self._events.full():
                 try:
