@@ -333,3 +333,27 @@ def test_m31_private_session_carries_same_frame_context_without_cloud_authority(
             await session.stop(reason="test_complete")
 
     asyncio.run(scenario())
+
+
+def test_m31_m24_uia_candidates_that_do_not_match_never_fall_back_to_m22_controls():
+    scoped = _scoped((ObservedElement("Save", "Button"),))
+    som = build_som_snapshot(
+        observation_id=scoped.observation.observation_id,
+        scope=scoped.observation.window.window_id,
+        transform=scoped.transform,
+        uia_elements=[{
+            "name": "Different control",
+            "control_type": "Button",
+            "automation_id": "different-id",
+            "visible": True,
+            "enabled": True,
+            "sensitive": False,
+            "bounds": (1, 1, 5, 5),
+        }],
+        ocr_texts=[],
+        visual_candidates=[],
+        ttl_seconds=4.0,
+    )
+    context = RealtimeContextBuilder().build(scoped.observation, som)
+    assert context.controls == ()
+    assert context.omitted_sensitive_or_unsafe >= 1
