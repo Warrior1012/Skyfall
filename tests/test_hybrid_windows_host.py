@@ -90,3 +90,25 @@ def test_local_proposer_rejects_extra_fields_and_duplicate_json_keys():
         proposer = LocalHybridStepProposer(lambda prompt, **kwargs: output, _gate())
         with pytest.raises(WindowsHostError):
             proposer("Click Save", obs, ())
+
+
+
+def test_local_proposer_allows_only_literal_text_from_user_objective():
+    snap = _snapshot()
+    snap["elements"] = [{
+        "name": "Search", "control_type": "Edit", "automation_id": "searchBox",
+        "visible": True, "enabled": True, "sensitive": False,
+    }]
+    obs = observation_from_uia_snapshot(snap)
+    proposal_json = json.dumps({
+        "action": "type_text", "target_label": "Search",
+        "control_type": "Edit", "automation_id": "searchBox", "text": "hello",
+    })
+    proposer = LocalHybridStepProposer(lambda prompt, **kwargs: proposal_json, _gate())
+    proposal = proposer("Type hello into the Search field", obs, ())
+    assert proposal.action_type == "type_text"
+    assert proposal.params["text"] == "hello"
+    assert proposal.risk_level.name == "L3_EXPLICIT"
+
+    with pytest.raises(WindowsHostError, match="exact substring"):
+        proposer("Type the account name into the Search field", obs, ())

@@ -27,6 +27,7 @@ Skyfall is **not yet a general autonomous agent**. The command router is determi
 - [Safety and privacy](#safety-and-privacy)
 - [Requirements and installation](#requirements-and-installation)
 - [Run Skyfall](#run-skyfall)
+- [Hybrid UIA runtime](#hybrid-uia-runtime)
 - [Command reference](#command-reference)
 - [Voice input setup](#voice-input-setup)
 - [Testing and acceptance](#testing-and-acceptance)
@@ -424,6 +425,20 @@ You > exit
 to exit normally.
 
 ---
+
+## Hybrid UIA runtime
+
+On the review branch `v4-hybrid-runtime`, the V4 CLI includes an opt-in one-task hybrid loop:
+
+```text
+:hybrid Save the current Notepad document
+```
+
+The CLI asks whether to use `LIVE`; anything other than the exact word `LIVE` uses `DRY_RUN`. LIVE requires the native Windows keyboard/mouse takeover hooks to install successfully. Each click or text-entry action needs its own typed approval (`YES` for L2, `APPROVE` for L3). Double-tap Esc cancels; physical input during a dispatched action takes control away from the agent. When the local planner proposes no further action, a person must inspect the application and type `DONE` before the task is reported complete.
+
+The Windows host uses the existing V4 privacy-gated UIA observer. It does not send screenshots or raw screen frames to the local planner. It supports only exact visible UIA control clicks and explicitly approved text entry into a non-sensitive Edit control. It does not expose shell commands, arbitrary coordinates, general keyboard shortcuts, browser navigation or arbitrary filesystem access. A failed or uncertain action is never retried automatically.
+
+This is still an early, opt-in implementation. Keep `DRY_RUN` as the default until the target Windows 11 laptop passes `docs/HYBRID_PHYSICAL_ACCEPTANCE.md`. Approval decisions are currently process-memory scoped. See [hybrid integration](docs/hybrid_integration.md).
 
 ## Command reference
 

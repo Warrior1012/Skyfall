@@ -179,6 +179,8 @@ class LocalHybridStepProposer:
             text_value = item["text"]
             if control_type.casefold() != "edit" or not isinstance(text_value, str) or not text_value or len(text_value) > 2000:
                 raise WindowsHostError("Text entry requires one eligible Edit and 1–2000 characters.")
+            if text_value not in objective:
+                raise WindowsHostError("Text entry must be an exact substring of the user's task objective.")
             if any(ord(char) < 32 and char not in "\n\t" for char in text_value):
                 raise WindowsHostError("Text entry contains unsupported control characters.")
             params = {"text": text_value}
@@ -224,7 +226,8 @@ def _release_mouse(button: str, _point) -> None:
 
 def build_windows_hybrid_runtime(
     session, *, objective: str, mode, approval_prompter: Callable | None = None,
-    completion_verifier: Callable | None = None, max_steps: int | None = None,
+    completion_verifier: Callable | None = None, proposal_preview: Callable | None = None,
+    max_steps: int | None = None,
 ) -> HybridRuntime:
     """Compose a real Windows UIA host around the hybrid runtime.
 
@@ -245,7 +248,13 @@ def build_windows_hybrid_runtime(
         snapshot = observe_active_window_for_hybrid(safety_gate, max_elements=80)
         return observation_from_uia_snapshot(snapshot)
 
-    proposer = LocalHybridStepProposer(session.planner.generate_bounded_text, safety_gate)
+    model_proposer = LocalHybridStepProposer(session.planner.generate_bounded_text, safety_gate)
+
+    def proposer(task_objective, observation, prior_results):
+        proposal = model_proposer(task_objective, observation, prior_results)
+        if proposal is not None and proposal_preview is not None:
+            proposal_preview(proposal)
+        return proposal
 
     def backend(proposal, tracker, stop_check):
         stop_check()
