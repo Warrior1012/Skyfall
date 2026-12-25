@@ -39,3 +39,6 @@ jobs:
         run: ffmpeg -version
       - name: Run tests (skip reasons are printed)
         run: python -m pytest -q -rs
+      - name: Build and validate Windows release archive
+        shell: pwsh
+        run: .\installer\build_release.ps1 -OutputDirectory "$env:RUNNER_TEMP\skyfall-release-check"
