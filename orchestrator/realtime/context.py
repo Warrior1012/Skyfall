@@ -160,6 +160,7 @@ class RealtimeContextSnapshot:
             "window_id": self.window_id,
             "observation_id": self.observation_id,
             "observation_fingerprint": self.observation_fingerprint,
+            "uia_tree_complete": True,
             "expires_monotonic": self.expires_monotonic,
             "controls": [item.as_dict() for item in self.controls],
             "visual_hints": [item.as_dict() for item in self.visual_hints],
@@ -218,6 +219,7 @@ class RealtimeContextBuilder:
                     key = (candidate.label, candidate.control_type)
                     som_uia[key] = candidate
 
+        tree_complete = getattr(observation, "tree_complete", False) is True
         normalized_counts: dict[str, int] = {}
         for element in observation.elements:
             safe = _safe_label(element.label)
@@ -230,7 +232,7 @@ class RealtimeContextBuilder:
         for element in observation.elements:
             safe = _safe_label(element.label)
             if (
-                safe is None or element.sensitive or not element.visible
+                not tree_complete or safe is None or element.sensitive or not element.visible
                 or not element.enabled or normalized_counts.get(safe.casefold()) != 1
             ):
                 omitted += 1
