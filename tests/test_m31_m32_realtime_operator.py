@@ -396,3 +396,54 @@ def test_m32_visible_stop_approval_handler_requires_exact_typed_confirmation():
     assert isinstance(response, TypedApprovalResponse)
     assert response.confirmation == "APPROVE"
     assert response.channel == "typed"
+
+
+def test_m32_failed_second_review_only_removes_its_own_staged_proposal():
+    controller = TaskController("Click Save")
+    safety = SafetyGate(None, "PRIVATE")
+    policy = _fake_policy()
+    observation = _observation((ObservedElement("Save", "Button"),))
+
+    class IntermittentManager:
+        policy_gate = policy
+        safety_gate = safety
+        def __init__(self):
+            self.review_count = 0
+            self.registered = []
+        def register_proposal(self, proposal):
+            self.registered.append(proposal)
+        def request_review(self, proposal_id):
+            self.review_count += 1
+            if self.review_count == 2:
+                raise RuntimeError("simulated review ledger failure")
+            return {
+                "proposal_id": proposal_id,
+                "risk_level": "L2_CONFIRM",
+                "target_label": "Save",
+                "intended_result": "Click Save",
+                "requires_human": True,
+            }
+
+    manager = IntermittentManager()
+    bridge = CoordinatedRealtimePolicyBridge(
+        task_controller=controller,
+        approval_manager=manager,
+        proposal_factory=build_realtime_proposal_factory(
+            objective="Click Save",
+            safety_gate=safety,
+            secret_vault=SessionVault(),
+        ),
+    )
+    first = bridge.review_tool_call(
+        RealtimeToolCall("call-first", "skyfall_click_control", {"target_label": "Save"}),
+        observation,
+    )
+    with pytest.raises(RealtimePolicyBridgeError, match="review registration failed"):
+        bridge.review_tool_call(
+            RealtimeToolCall("call-second", "skyfall_click_control", {"target_label": "Save"}),
+            observation,
+        )
+    retained = bridge.take_reviewed_tool(first)
+    assert retained.call_id == "call-first"
+    with pytest.raises(RealtimeOperatorError, match="missing"):
+        bridge.take_reviewed_tool(first)
