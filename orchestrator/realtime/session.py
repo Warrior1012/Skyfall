@@ -81,6 +81,7 @@ class RealtimeSession:
         self._worker_task = None
         self._deadline_task = None
         self._latest_observation: DesktopObservation | None = None
+        self._provider_text_tail = ""
         self._accepted_frames = 0
         self._audio_consent_granted = False
         self._closing = False
@@ -262,6 +263,7 @@ class RealtimeSession:
                 was_failed = True
                 self._failure_code = "provider_close_failed"
         self._latest_observation = None
+        self._provider_text_tail = ""
         state_value = getattr(getattr(self.task_controller, "state", None), "value", None)
         terminal = {
             TaskState.CANCELLED.value, TaskState.COMPLETED.value,
@@ -325,8 +327,10 @@ class RealtimeSession:
                 raise RealtimeSessionError("Provider emitted an untyped event.")
             try:
                 if event.kind in {ProviderEventKind.TEXT_DELTA, ProviderEventKind.TRANSCRIPT}:
-                    if contains_credential_material(event.text):
+                    screened_text = self._provider_text_tail + event.text
+                    if contains_credential_material(screened_text):
                         raise RealtimeSessionError("Credential-like provider text was blocked by the M21 tripwire.")
+                    self._provider_text_tail = screened_text[-512:]
                 if event.kind == ProviderEventKind.TOOL_CALL:
                     if self.policy_bridge is None or self._latest_observation is None:
                         raise RealtimeSessionError("Tool call lacks the configured V4 policy bridge or fresh observation.")
