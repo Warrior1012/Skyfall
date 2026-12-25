@@ -655,6 +655,7 @@ def build_windows_hybrid_runtime(
 
     def backend(proposal, tracker, stop_check):
         stop_check()
+        readback_observed_monotonic = None
         window_target = f"hwnd:{proposal.window.handle}"
         if proposal.action_type == "click_control":
             result = click_control_exact(
@@ -687,6 +688,7 @@ def build_windows_hybrid_runtime(
                     expected_process_id=proposal.window.pid,
                     stop_check=stop_check,
                 )
+                readback_observed_monotonic = time.monotonic()
             finally:
                 text_value = None
         else:
@@ -698,6 +700,7 @@ def build_windows_hybrid_runtime(
             return {
                 "action_type": "type_text",
                 "edit_readback_matched": isinstance(result, dict) and result.get("verified") is True,
+                "edit_readback_observed_monotonic": readback_observed_monotonic,
             }
         # Click success is evaluated only from a separate fresh UIA observation.
         # The click helper's best-effort visual diff is intentionally ignored.
@@ -728,6 +731,9 @@ def build_windows_hybrid_runtime(
         elif proposal.action_type == "type_text" and spec.condition_id == "edit_value_matches":
             adapter_id = _edit_adapter_id
             matched = isinstance(output, dict) and output.get("edit_readback_matched") is True
+            readback_time = output.get("edit_readback_observed_monotonic") if isinstance(output, dict) else None
+            if type(readback_time) not in {int, float}:
+                raise WindowsHostError("The Edit readback adapter did not provide a valid monotonic timestamp.")
         else:
             raise WindowsHostError("Action and postcondition mapping do not match.")
         return (ReadbackEvidence(
@@ -736,7 +742,11 @@ def build_windows_hybrid_runtime(
             window_id=post_observation.window.window_id,
             observation_id=post_observation.observation_id,
             observation_fingerprint=post_observation.fingerprint,
-            observed_monotonic=post_observation.observed_monotonic,
+            observed_monotonic=(
+                readback_time
+                if proposal.action_type == "type_text"
+                else post_observation.observed_monotonic
+            ),
             adapter_id=adapter_id,
             condition_id=spec.condition_id,
             matched=matched,
