@@ -235,3 +235,12 @@ def test_credential_cli_never_accepts_secret_values_as_arguments():
     assert "set_secret(args.account, value)" in source
     assert 'add_argument("--account", choices=ACCOUNTS' in source
     assert "add_argument(\"--api-key\"" not in source
+
+
+def test_cli_and_mcp_startup_write_only_non_sensitive_lifecycle_metadata():
+    root = Path(__file__).resolve().parents[1]
+    cli = (root / "skyfall_v4.py").read_text(encoding="utf-8")
+    mcp = (root / "orchestrator" / "mcp_stdio.py").read_text(encoding="utf-8")
+    assert 'logging.getLogger("skyfall.runtime").info' in cli
+    assert 'logging.getLogger("skyfall.runtime").info' in mcp
+    assert "objective" not in cli[cli.index('logging.getLogger("skyfall.runtime").info'):cli.index('logging.getLogger("skyfall.runtime").info') + 250]
