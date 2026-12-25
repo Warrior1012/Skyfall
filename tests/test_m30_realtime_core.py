@@ -404,3 +404,26 @@ def test_policy_bridge_registers_review_only_proposal_and_rejects_replay():
     assert manager.registered == [proposal]
     with pytest.raises(RealtimePolicyBridgeError, match="replay"):
         bridge.review_tool_call(call, observation)
+
+
+@pytest.mark.asyncio
+async def test_provider_credential_split_across_text_deltas_is_blocked():
+    provider = FakeProvider(events=[
+        ProviderEvent(ProviderEventKind.TEXT_DELTA, text="sk-"),
+        ProviderEvent(ProviderEventKind.TEXT_DELTA, text="A" * 32),
+    ])
+    controller = FakeController()
+    delivered = []
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider, task_controller=controller,
+        on_event=lambda event: delivered.append(event.text),
+    )
+    await session.start(confirmation="YES")
+    for _ in range(50):
+        if session.state != RealtimeSessionState.RUNNING:
+            break
+        await asyncio.sleep(0.01)
+    assert session.state == RealtimeSessionState.FAILED
+    assert "A" * 32 not in "".join(delivered)
+    assert controller.state == TaskState.CANCELLED
