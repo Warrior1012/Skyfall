@@ -33,7 +33,7 @@ Conclusion: neither module is dead code. Their native Named Pipe runtime is Wind
 
 ## Provider adapter
 
-LocalOllamaProvider implements the shared async RealtimeProvider surface: connect, send_frame, send_audio, receive_events and close. It declares is_local=True and accepts only typed RealtimeSessionConfig with ProviderMode.LOCAL, provider_id=local and cloud_opt_in=False. It copies source packets into small bounded queues and returns promptly; one local frame worker and one local VAD/ASR worker publish typed events asynchronously. The frame queue replaces its oldest waiting frame with the newest observation, while audio queue overflow returns an explicit backpressure error. Both provider-owned queues enforce the core's configured item and byte budgets. Both provider-owned queues enforce configured item and byte ceilings (`frame_queue_items`/`frame_queue_bytes` and `audio_queue_items`/`audio_queue_bytes`).
+LocalOllamaProvider implements the shared async RealtimeProvider surface: connect, send_frame, send_audio, receive_events and close. It declares is_local=True and accepts only typed RealtimeSessionConfig with ProviderMode.LOCAL, provider_id=local and cloud_opt_in=False. It copies source packets into small bounded queues and returns promptly; one local frame worker and one local VAD/ASR worker publish typed events asynchronously. The frame queue replaces its oldest waiting frame with the newest observation, while audio queue overflow returns an explicit backpressure error. Both provider-owned queues enforce the core's configured item and byte budgets (`frame_queue_items`/`frame_queue_bytes` and `audio_queue_items`/`audio_queue_bytes`).
 
 It reuses the V4-owned LLMProvider. It does not create its own policy, credential store, cloud path or second capture authority. The vision model must come from the injected provider config's explicit ollama_vision_model setting or the constructor argument. It never falls back to the default text model; configure OLLAMA_VISION_MODEL with an installed vision-capable local model before enabling frame transport.
 
@@ -45,10 +45,10 @@ The shared core sends RealtimeFramePacket objects created only from a fresh M22 
 
 - Requires the exact shared RealtimeFramePacket type when the core contracts are installed.
 - Checks TTL and the pinned PID:HWND identity again.
-- Converts BGR24 to JPEG in memory with OpenCV, then calls the existing localhost-only LLMProvider.ollama_generate_vision method.
-- Does not capture the monitor, call DXcam, invoke OCR, retain a frame packet, or write an image to disk.
-- Copies only the frame payload into a provider-owned queue inside `send_frame`; the adapter retains no reference to the core packet. The core can wipe its packet immediately after the awaited method returns.
-- Copies the frame into a provider-owned bounded queue capped by both `frame_queue_items` and `frame_queue_bytes`; when full, it wipes the oldest waiting frame and keeps the newest observation. Inference runs on one worker so the core's send timeout is not held open.
+- Converts BGR24 to JPEG in memory with OpenCV, then calls the existing localhost-only LLMProvider.ollama_generate_vision method on a single background worker.
+- Does not capture the monitor, call DXcam, invoke OCR, retain the core frame packet, or write an image to disk.
+- Copies only the frame payload into a provider-owned bounded queue inside `send_frame`; the adapter retains no reference to the core packet. The core can wipe its packet immediately after the awaited method returns.
+- The provider queue is capped by both `frame_queue_items` and `frame_queue_bytes`; when full, it wipes the oldest waiting frame and keeps the newest observation. Inference runs on one worker so the core's short send timeout is not held open.
 
 M22 remains the screenshot authority. Browser full-window captures remain blocked at the capture boundary. The shared frame contract does not carry a browser flag because the core accepts only its scoped capture type; a frame cannot be manufactured by this provider. Browser viewport-only screenshots remain unavailable until M22 has a safe viewport-only capture source.
 
