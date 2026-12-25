@@ -249,6 +249,7 @@ class HeldInputTracker:
             original = list(self._held)
             held = list(reversed(original))
         released = []
+        released_items = set()
         failed = []
         for item in held:
             kind, name, point = item
@@ -259,17 +260,17 @@ class HeldInputTracker:
                 else:
                     release_key(name)
                     released.append(f"key:{name}")
+                # Keep the exact identity (including the mouse point) separate
+                # from the human-readable event label. Two held records can have
+                # the same label while representing different cleanup attempts.
+                released_items.add(item)
             except Exception as exc:
                 # Continue releasing remaining inputs, and retain failed entries
                 # so an explicit host cleanup can make another release attempt.
                 failed.append(f"{kind}:{type(exc).__name__}")
                 continue
         with self._lock:
-            failed_items = {item for item in held if (
-                (item[0] == "mouse" and f"mouse:{item[1]}" in released) or
-                (item[0] == "key" and f"key:{item[1]}" in released)
-            )}
-            self._held = [item for item in self._held if item not in failed_items]
+            self._held = [item for item in self._held if item not in released_items]
             self.last_release_errors = tuple(failed)
         return tuple(released)
 
