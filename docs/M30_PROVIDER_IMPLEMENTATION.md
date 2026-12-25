@@ -58,7 +58,7 @@ The shared RealtimeAudioPacket contains owned PCM16 little-endian audio. send_au
 
 A typed transcript event is emitted on success. Provider JSON may also yield typed text, transcript, audio-response or tool-call events. The current local audio-response convention is mono PCM16 at 24 kHz because the shared ProviderEvent does not carry audio format metadata. The playback adapter exposes the same format.
 
-The local provider can convert a tool_call_request into the shared RealtimeToolCall and ProviderEvent(TOOL_CALL). It does not execute it. The M30 RealtimeSession/RealtimePolicyBridge retains sole ownership of evidence checks, M21 credential screening, tool allowlisting, policy review, human approval, TaskController, dispatcher and postconditions.
+The local provider can convert a tool_call_request into the shared RealtimeToolCall and ProviderEvent(TOOL_CALL). It does not execute it. As the M31 follow-on integration seam, it also exposes bounded `send_tool_result(mapping)`: only the typed result fields (call/proposal IDs, allowlisted status, verification flag, error code, duration and optional bounded context) are accepted, retained in a four-entry in-memory queue, and included as explicitly untrusted context in the next fresh frame prompt. The provider never interprets a result as authority or as a new action. The M30 RealtimeSession/RealtimePolicyBridge and M31 coordinator retain sole ownership of evidence checks, M21 credential screening, tool allowlisting, policy review, human approval, TaskController, dispatcher and postconditions.
 
 ## Audio devices and M28 reuse
 
