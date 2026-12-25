@@ -365,9 +365,10 @@ def _handle_memory_command(memory, line: str) -> bool:
 
 def main() -> int:
     try:
-        configure_logging(DATA_DIR)
         config = load_config()
         report = run_first_run_checks(config=config)
+        if report.ok:
+            configure_logging(DATA_DIR)
     except Exception as exc:
         print(f"Skyfall preflight failed safely ({type(exc).__name__}).")
         return 1
