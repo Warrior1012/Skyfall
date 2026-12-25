@@ -605,7 +605,7 @@ def test_frame_payload_copy_survives_stop_until_background_http_reader_finishes(
         llm.release.set()
         assert await asyncio.to_thread(llm.finished.wait, 2)
         assert llm.received_image is not None
-        assert llm.received_image.startswith(b"\\xff\\xd8\\xff")
+        assert llm.received_image.startswith(b"\xff\xd8\xff")
         assert not any(packet.payload)
     run(scenario())
 
