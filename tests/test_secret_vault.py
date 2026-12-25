@@ -63,3 +63,27 @@ def test_invalid_secret_value_is_rejected(value):
 def test_invalid_reference_is_rejected():
     with pytest.raises(SecretVaultError):
         SecretParamRef("not-a-secret-reference")
+
+def test_vault_owned_bytearray_is_overwritten_on_take_and_clear():
+    vault = SessionVault()
+    first = vault.put("private-value")
+    first_buffer = vault._values[first.token][0]
+    assert bytes(first_buffer) == b"private-value"
+    assert vault.take(first) == "private-value"
+    assert first_buffer == bytearray(len(first_buffer))
+
+    second = vault.put("another-private-value")
+    second_buffer = vault._values[second.token][0]
+    vault.clear()
+    assert second_buffer == bytearray(len(second_buffer))
+
+
+def test_expiration_overwrites_vault_owned_buffer():
+    now = [100.0]
+    vault = SessionVault(ttl_seconds=10, now=lambda: now[0])
+    reference = vault.put("short-lived")
+    buffer = vault._values[reference.token][0]
+    now[0] = 111.0
+
+    assert len(vault) == 0
+    assert buffer == bytearray(len(buffer))
