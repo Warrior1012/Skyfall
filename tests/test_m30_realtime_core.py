@@ -427,3 +427,85 @@ async def test_provider_credential_split_across_text_deltas_is_blocked():
     assert session.state == RealtimeSessionState.FAILED
     assert "A" * 32 not in "".join(delivered)
     assert controller.state == TaskState.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_stop_during_provider_connect_cannot_transition_back_to_running():
+    class BlockingProvider(FakeProvider):
+        def __init__(self):
+            super().__init__()
+            self.connect_entered = asyncio.Event()
+            self.connect_release = asyncio.Event()
+
+        async def connect(self, config):
+            self.connect_entered.set()
+            await self.connect_release.wait()
+            self.connected = True
+
+        async def close(self):
+            self.closed = True
+            self.connect_release.set()
+
+    provider = BlockingProvider()
+    controller = FakeController()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider, task_controller=controller,
+    )
+    starting = asyncio.create_task(session.start(confirmation="YES"))
+    await asyncio.wait_for(provider.connect_entered.wait(), timeout=1)
+    await session.stop(reason="stop_during_connect")
+    with pytest.raises(RealtimeSessionError, match="stopped during startup"):
+        await starting
+    assert session.state == RealtimeSessionState.STOPPED
+    assert provider.closed is True
+    assert controller.state == TaskState.CANCELLED
+
+
+@pytest.mark.asyncio
+async def test_concurrent_stop_calls_share_one_provider_cleanup():
+    class SlowCloseProvider(FakeProvider):
+        def __init__(self):
+            super().__init__()
+            self.close_calls = 0
+            self.close_entered = asyncio.Event()
+            self.close_release = asyncio.Event()
+
+        async def close(self):
+            self.close_calls += 1
+            self.close_entered.set()
+            await self.close_release.wait()
+            self.closed = True
+
+    provider = SlowCloseProvider()
+    controller = FakeController()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider, task_controller=controller,
+    )
+    await session.start(confirmation="YES")
+    first = asyncio.create_task(session.stop(reason="first_stop"))
+    await asyncio.wait_for(provider.close_entered.wait(), timeout=1)
+    second = asyncio.create_task(session.stop(reason="second_stop"))
+    await asyncio.sleep(0)
+    assert not second.done()
+    provider.close_release.set()
+    await asyncio.gather(first, second)
+    assert provider.close_calls == 1
+    assert provider.closed is True
+    assert session.state == RealtimeSessionState.STOPPED
+
+
+@pytest.mark.asyncio
+async def test_failed_consent_state_remains_failed_after_cleanup():
+    provider = FakeProvider()
+    controller = FakeController()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider, task_controller=controller,
+    )
+    with pytest.raises(RealtimeSessionError, match="Typed YES"):
+        await session.start(confirmation="voice yes")
+    await session.stop(reason="cleanup_failed_start")
+    assert session.state == RealtimeSessionState.FAILED
+    assert provider.closed is True
