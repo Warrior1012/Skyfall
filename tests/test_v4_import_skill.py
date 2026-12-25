@@ -10,6 +10,7 @@ from orchestrator.skills.base import CancellationToken, ExecutionContext, SkillR
 from orchestrator.skills.creator_skill import build_creator_skill_specs
 from orchestrator.skills.imports import ImportSkillError, import_skill_specs, register_import_skill
 from orchestrator.workspace import Workspace, WorkspaceError
+from tests.sensitive_helpers import bind_sensitive_values
 
 
 def _runtime():
@@ -94,7 +95,10 @@ def test_import_skill_creates_sensitive_artifact_and_is_explicit_l3(tmp_path, mo
     assert spec.idempotent is False
     assert spec.outputs[0].sensitive is True
     context = _context(tmp_path)
-    result = runtime.get("workspace_import_file").execute(context, {"source_path": str(source)})
+    secret_params = bind_sensitive_values(
+        context, "workspace_import_file", source_path=str(source),
+    )
+    result = runtime.get("workspace_import_file").execute(context, secret_params)
     assert result["artifact"] == "imports/import/source.mp4"
     assert result["size_bytes"] == source.stat().st_size
     assert runtime.get("workspace_import_file").verify(context, {"source_path": str(source)}, result)
