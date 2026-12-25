@@ -1,6 +1,6 @@
 # M29 — Windows packaging and operational hardening
 
-Status: implementation branch work. This document describes the intended per-user Windows release path; a green CI run and a successful clean-machine installation are still required before publishing a release.
+Status: M29 software implementation and hosted Windows installer acceptance are complete on `integration/v4-release`. This is a per-user Windows development release path, not a signed production release; target-laptop acceptance, licence metadata review and release supply-chain review remain outstanding.
 
 ## Runtime and first run
 
