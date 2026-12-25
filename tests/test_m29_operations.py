@@ -255,8 +255,8 @@ def test_installer_acceptance_script_covers_upgrade_and_user_data_preservation()
     assert "Failure injection did not stop the upgrade" in source
     assert "M29_INSTALL_STAGE_APP_AND_LAUNCHERS_UPDATED" in source
     assert "previous CLI launcher" in source
-    assert "M29_INSTALL_STAGE_APP_AND_LAUNCHERS_UPDATED" in installer
     installer = (root / "installer" / "install.ps1").read_text(encoding="utf-8")
+    assert "M29_INSTALL_STAGE_APP_AND_LAUNCHERS_UPDATED" in installer
     assert "$PreviousLauncherContent" in installer
     assert "$PreviousMcpLauncherContent" in installer
     assert "previous launch metadata could not be restored" in installer
