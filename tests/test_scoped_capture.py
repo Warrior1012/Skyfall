@@ -228,3 +228,30 @@ def test_scoped_capture_repr_does_not_include_sensitive_labels_or_pixel_data(mon
     assert "Save" not in rendered
     assert "255" not in rendered
     assert "Notepad" not in rendered
+
+
+def test_typed_capture_backend_does_not_activate_or_focus_another_window(monkeypatch):
+    import desktop_automation
+    import orchestrator.perception.capture as capture
+
+    calls = []
+    monkeypatch.setattr(
+        desktop_automation, "capture_screen",
+        lambda gate, **kwargs: calls.append(kwargs) or ("frame", {"stored": False}),
+    )
+    capture._capture_raw(object(), target="hwnd:456", stop_check=None)
+    assert calls[0]["target"] == "hwnd:456"
+    assert calls[0]["activate_target"] is False
+
+
+def test_release_overwrites_the_owned_read_only_frame(monkeypatch):
+    import orchestrator.perception.capture as capture
+
+    frame = np.full((30, 40, 3), 91, dtype=np.uint8)
+    monkeypatch.setattr(capture, "_observe_raw", lambda *_a, **_k: _raw_uia())
+    monkeypatch.setattr(capture, "_capture_raw", lambda *_a, **_k: (frame, _capture()))
+
+    result = observe_desktop(object(), CaptureRequest(include_frame=True))
+    assert result.frame.flags.writeable is False
+    result.release()
+    assert np.count_nonzero(frame) == 0
