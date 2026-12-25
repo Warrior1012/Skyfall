@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hmac
+import re
 import threading
 import time
 from uuid import uuid4
@@ -75,9 +76,38 @@ class SessionVault:
             self._values[token] = (buffer, expires_at)
         return SecretParamRef(token)
 
+    def put_payload(self, value: str, *, max_bytes: int = 65536) -> SecretParamRef:
+        """Store a JSON-encoded sensitive payload for one trusted V4 skill sink.
+
+        The payload must already be JSON text. It is held only in a mutable
+        UTF-8 buffer and is never serialized into task state or approval data.
+        """
+        if not isinstance(value, str) or not value:
+            raise SecretVaultError("Sensitive payload must be non-empty JSON text.")
+        if type(max_bytes) is not int or not 1 <= max_bytes <= 262144:
+            raise SecretVaultError("Sensitive payload byte limit is invalid.")
+        encoded = value.encode("utf-8")
+        if not encoded or len(encoded) > max_bytes:
+            raise SecretVaultError("Sensitive payload exceeds its configured byte limit.")
+        token = "sv1:" + uuid4().hex
+        expires_at = self._now() + self.ttl_seconds
+        buffer = bytearray(encoded)
+        with self._lock:
+            self._purge_expired_locked()
+            self._values[token] = (buffer, expires_at)
+        return SecretParamRef(token)
+
     def issue_local_sink_capability(self, caller_skill: str) -> SecretSinkCapability:
-        """Issue a capability only for a narrow, explicitly supported local sink."""
-        if caller_skill != "windows_host.text_entry":
+        """Issue a capability only for the Windows text sink or one named V4 skill."""
+        allowed = (
+            caller_skill == "windows_host.text_entry"
+            or (
+                isinstance(caller_skill, str)
+                and caller_skill.startswith("v4_skill:")
+                and re.fullmatch(r"v4_skill:[a-z][a-z0-9_]{0,63}", caller_skill) is not None
+            )
+        )
+        if not allowed:
             raise SecretVaultError("This caller is not an approved local secret sink.")
         with self._lock:
             token = self._sink_capabilities.get(caller_skill)

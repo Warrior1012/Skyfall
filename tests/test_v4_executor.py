@@ -221,7 +221,7 @@ def test_completed_sensitive_dependency_cannot_be_resumed_from_redacted_history(
         ),
         SkillSpec(
             "summarise",1,"Use the inspected labels.",
-            params=(ParamSpec("snapshot",ValueType.JSON),),
+            params=(ParamSpec("snapshot",ValueType.JSON,sensitive=True),),
             outputs=(OutputSpec("done",ValueType.BOOLEAN),),
             base_risk=RiskLevel.L1_AUTO,side_effect=SideEffect.NONE,
         ),
@@ -229,7 +229,7 @@ def test_completed_sensitive_dependency_cannot_be_resumed_from_redacted_history(
     raw='{"version":1,"nodes":[{"id":"inspect","skill":"inspect","params":{}},{"id":"summarise","skill":"summarise","depends_on":["inspect"],"params":{"snapshot":{"$ref":{"node":"inspect","output":"snapshot"}}}}]}'
     validated,store,policy,runtime,workspace=setup_plan(tmp_path,registry,raw)
     runtime.register("inspect",1,execute=lambda _ctx,_params:{"snapshot":{"window":"Private Banking"}})
-    runtime.register("summarise",1,execute=lambda _ctx,params:{"done":True})
+    runtime.register("summarise",1,execute=lambda ctx,params:{"done":ctx.read_sensitive_param("snapshot")["window"]=="Private Banking"})
     runtime.freeze()
     executor=Executor(registry,store,policy,runtime)
     result=executor.run(validated,plan_id="plan-001",workspace=workspace)
@@ -238,7 +238,7 @@ def test_completed_sensitive_dependency_cannot_be_resumed_from_redacted_history(
     assert rows["inspect"]["output_json"]=="{}"
     assert "Private Banking" not in rows["inspect"]["output_json"]
     with pytest.raises(ExecutionError,match="Sensitive dependency outputs were intentionally redacted"):
-        executor._hydrate_completed_nodes(validated,store.list_nodes("plan-001"),{},workspace)
+        executor._hydrate_completed_nodes(validated,store.list_nodes("plan-001"),{},workspace,plan_id="plan-001")
 
 
 def test_executor_rejects_wrong_output_contract_without_marking_success(tmp_path):
@@ -305,3 +305,184 @@ def test_sensitive_outputs_are_not_persisted_in_v4_history(tmp_path):
     assert row["output_json"]=="{}"
     assert "Banking" not in row["output_json"]
 
+
+
+def test_sensitive_paramref_uses_vault_handle_and_escalates_external_write(tmp_path):
+    from orchestrator.secret_vault import SecretParamRef
+
+    registry = SkillRegistry([
+        SkillSpec(
+            "read_private", 1, "Read private local content.",
+            outputs=(OutputSpec("content", ValueType.STRING, sensitive=True),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        ),
+        SkillSpec(
+            "send_private", 1, "Send approved private content externally.",
+            params=(ParamSpec("body", ValueType.STRING, sensitive=True),),
+            outputs=(OutputSpec("sent", ValueType.BOOLEAN, taint_from_params=()),),
+            base_risk=RiskLevel.L2_CONFIRM, side_effect=SideEffect.NETWORK,
+            idempotent=False, uses_network=True,
+        ),
+    ])
+    raw = """{
+      "version":1,"objective":"Read and send approved private content","nodes":[
+        {"id":"read","skill":"read_private","params":{}},
+        {"id":"send","skill":"send_private","params":{
+          "body":{"$ref":{"node":"read","output":"content"}}
+        },"depends_on":["read"]}
+      ]
+    }"""
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    observed = []
+    runtime.register(
+        "read_private", 1,
+        execute=lambda _ctx, _params: {"content": "PRIVATE-CUSTOMER-NOTE"},
+    )
+
+    def send(ctx, params):
+        assert isinstance(params["body"], SecretParamRef)
+        assert "PRIVATE-CUSTOMER-NOTE" not in repr(params)
+        assert "body" in ctx.secret_inputs
+        value = ctx.read_sensitive_param("body")
+        observed.append(value)
+        return {"sent": value == "PRIVATE-CUSTOMER-NOTE"}
+
+    runtime.register(
+        "send_private", 1, execute=send,
+        verify=lambda _ctx, _params, outputs: outputs.get("sent") is True,
+    )
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+
+    approvals = []
+    def approve(decision):
+        approvals.append(decision.risk_level)
+        return policy.record_human_approval(
+            decision, confirmation_channel="typed", approved_by="test",
+        )
+
+    result = executor.run(
+        validated, plan_id="plan-001", workspace=workspace,
+        approval_handler=approve,
+    )
+    assert result.status == "completed"
+    assert observed == ["PRIVATE-CUSTOMER-NOTE"]
+    assert approvals == [RiskLevel.L3_EXPLICIT]
+
+    rows = {row["node_id"]: row for row in store.list_nodes("plan-001")}
+    assert rows["read"]["output_json"] == "{}"
+    assert "PRIVATE-CUSTOMER-NOTE" not in repr(rows)
+    assert isinstance(executor._session_outputs["plan-001"]["read"]["content"], SecretParamRef)
+    assert isinstance(executor._session_outputs["plan-001"]["send"]["sent"], bool)
+
+    executor.clear_plan_secrets("plan-001")
+    assert "plan-001" not in executor._session_outputs
+    assert "plan-001" not in executor._plan_vaults
+
+
+def test_direct_sensitive_skill_input_is_replaced_before_skill_boundary(tmp_path):
+    from orchestrator.secret_vault import SecretParamRef
+
+    registry = SkillRegistry([
+        SkillSpec(
+            "send_token", 1, "Send a user-approved token.",
+            params=(ParamSpec("token", ValueType.STRING, sensitive=True),),
+            outputs=(OutputSpec("sent", ValueType.BOOLEAN, taint_from_params=()),),
+            base_risk=RiskLevel.L3_EXPLICIT, side_effect=SideEffect.NETWORK,
+            idempotent=False, uses_network=True,
+        )
+    ])
+    raw = (
+        '{"version":1,"nodes":[{"id":"send","skill":"send_token",'
+        '"params":{"token":"DO-NOT-PERSIST-TOKEN"}}]}'
+    )
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    seen = []
+
+    def execute(ctx, params):
+        assert isinstance(params["token"], SecretParamRef)
+        assert "DO-NOT-PERSIST-TOKEN" not in repr(params)
+        seen.append(ctx.read_sensitive_param("token"))
+        return {"sent": True}
+
+    runtime.register("send_token", 1, execute=execute, verify=lambda _c, _p, out: out["sent"] is True)
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+    result = executor.run(
+        validated, plan_id="plan-001", workspace=workspace,
+        approval_handler=lambda decision: policy.record_human_approval(
+            decision, confirmation_channel="typed",
+        ),
+    )
+
+    assert result.status == "completed"
+    assert seen == ["DO-NOT-PERSIST-TOKEN"]
+    assert store.list_nodes("plan-001")[0]["params_json"] != raw
+    assert "DO-NOT-PERSIST-TOKEN" not in repr(store.list_nodes("plan-001"))
+    assert "DO-NOT-PERSIST-TOKEN" not in repr(executor._session_outputs)
+    executor.clear_plan_secrets("plan-001")
+
+
+def test_sensitive_param_cannot_flow_to_non_sensitive_paramref_consumer(tmp_path):
+    registry = SkillRegistry([
+        SkillSpec(
+            "read_secret", 1, "Read a secret.",
+            outputs=(OutputSpec("content", ValueType.STRING, sensitive=True),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        ),
+        SkillSpec(
+            "bad_sink", 1, "Unsafe consumer.",
+            params=(ParamSpec("body", ValueType.STRING, sensitive=False),),
+            outputs=(), base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        ),
+    ])
+    raw = """{
+      "version":1,"nodes":[
+        {"id":"read","skill":"read_secret","params":{}},
+        {"id":"sink","skill":"bad_sink","params":{
+          "body":{"$ref":{"node":"read","output":"content"}}
+        },"depends_on":["read"]}
+      ]
+    }"""
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    calls = []
+    runtime.register("read_secret", 1, execute=lambda _c, _p: {"content": "SECRET"})
+    runtime.register("bad_sink", 1, execute=lambda _c, _p: (calls.append(True) or {}))
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+    result = executor.run(validated, plan_id="plan-001", workspace=workspace)
+
+    assert result.status == "blocked"
+    assert calls == []
+    assert store.list_nodes("plan-001")[1]["state"] == "blocked"
+    executor.clear_plan_secrets("plan-001")
+
+
+def test_executor_redacts_legacy_output_that_becomes_sensitive_by_input_taint(tmp_path):
+    registry = SkillRegistry([
+        SkillSpec(
+            "read_user_file", 1, "Read private file.",
+            params=(ParamSpec("path", ValueType.STRING, sensitive=True),),
+            outputs=(OutputSpec("content", ValueType.STRING),),
+            base_risk=RiskLevel.L1_AUTO, side_effect=SideEffect.NONE,
+        )
+    ])
+    raw = (
+        '{"version":1,"nodes":[{"id":"read","skill":"read_user_file",'
+        '"params":{"path":"C:/private/customer-notes.txt"}}]}'
+    )
+    validated, store, policy, runtime, workspace = setup_plan(tmp_path, registry, raw)
+    runtime.register(
+        "read_user_file", 1,
+        execute=lambda ctx, params: {"content": ctx.read_sensitive_param("path") + ":private"},
+    )
+    runtime.freeze()
+    executor = Executor(registry, store, policy, runtime)
+    result = executor.run(validated, plan_id="plan-001", workspace=workspace)
+
+    assert result.status == "completed"
+    row = store.list_nodes("plan-001")[0]
+    assert row["output_json"] == "{}"
+    assert "customer-notes.txt" not in repr(row)
+    assert "customer-notes.txt" not in repr(executor._session_outputs)
+    executor.clear_plan_secrets("plan-001")

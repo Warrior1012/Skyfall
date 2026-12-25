@@ -124,3 +124,39 @@ def test_direct_secret_reads_and_wrong_sink_capabilities_are_rejected():
     assert vault.take_for_local_sink(
         reference, caller_skill="windows_host.text_entry", capability=capability,
     ) == "do-not-expose"
+
+
+def test_json_payload_is_held_as_reference_and_requires_named_skill_capability():
+    import json
+
+    vault = SessionVault()
+    private = {"path": "C:/private/customer-notes.txt", "content": "PRIVATE-CONTENT"}
+    reference = vault.put_payload(json.dumps(private), max_bytes=4096)
+    assert "PRIVATE-CONTENT" not in repr(reference)
+    assert "PRIVATE-CONTENT" not in repr(vault)
+
+    capability = vault.issue_local_sink_capability("v4_skill:research_fetch_url")
+    decoded = json.loads(vault.peek_for_local_sink(
+        reference,
+        caller_skill="v4_skill:research_fetch_url",
+        capability=capability,
+    ))
+    assert decoded == private
+    assert vault.take_for_local_sink(
+        reference,
+        caller_skill="v4_skill:research_fetch_url",
+        capability=capability,
+    ) == json.dumps(private)
+    vault.clear()
+
+
+def test_secret_sink_capability_cannot_be_reused_for_another_skill():
+    vault = SessionVault()
+    reference = vault.put_payload('{"value":"private"}')
+    capability = vault.issue_local_sink_capability("v4_skill:research_fetch_url")
+    with pytest.raises(SecretVaultError, match="matching local secret-sink capability"):
+        vault.peek_for_local_sink(
+            reference,
+            caller_skill="v4_skill:coding_propose_edit",
+            capability=capability,
+        )

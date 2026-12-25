@@ -84,7 +84,7 @@ def desktop_skill_specs() -> tuple[SkillSpec, ...]:
                 ParamSpec("target", ValueType.STRING, required=False, max_length=160, sensitive=True),
                 ParamSpec("control_name", ValueType.STRING, max_length=160, sensitive=True),
                 ParamSpec("control_type", ValueType.STRING, required=False, choices=tuple(sorted(_CLICKABLE_TYPES))),
-                ParamSpec("snapshot", ValueType.JSON),
+                ParamSpec("snapshot", ValueType.JSON, sensitive=True),
             ),
             outputs=(
                 OutputSpec("verified", ValueType.BOOLEAN),
@@ -144,10 +144,20 @@ def _make_snapshot(safety_gate, target: str | None, *, stop_check) -> dict[str, 
     }
 
 
+def _read_sensitive(context: ExecutionContext, params: Mapping[str, Any], name: str, default=None):
+    if name not in params:
+        return default
+    try:
+        return context.read_sensitive_param(name)
+    except Exception:
+        raise DesktopSkillError(f"Sensitive desktop input {name!r} is unavailable.") from None
+
+
 def _execute_inspect(safety_gate, context: ExecutionContext, params: Mapping[str, Any]):
     context.check_cancelled()
+    target = _read_sensitive(context, params, "target")
     snapshot = _make_snapshot(
-        safety_gate, params.get("target") or None, stop_check=context.check_cancelled,
+        safety_gate, target or None, stop_check=context.check_cancelled,
     )
     context.check_cancelled()
     return {"snapshot": snapshot}
@@ -171,10 +181,10 @@ def _receipt_confirmation(context: ExecutionContext) -> str | None:
 
 
 def _execute_click(safety_gate, context: ExecutionContext, params: Mapping[str, Any]):
-    target = params.get("target") or None
-    control_name = params["control_name"]
+    target = _read_sensitive(context, params, "target") or None
+    control_name = _read_sensitive(context, params, "control_name")
     control_type = params.get("control_type", "")
-    snapshot = params["snapshot"]
+    snapshot = _read_sensitive(context, params, "snapshot")
     if not isinstance(snapshot, Mapping):
         raise DesktopSkillError("A prior desktop snapshot is required.")
     if snapshot.get("target", "") != (target or ""):
@@ -231,11 +241,11 @@ def _verify_click(_context: ExecutionContext, _params: Mapping[str, Any], output
 
 
 def _execute_set_text(safety_gate, context: ExecutionContext, params: Mapping[str, Any]):
-    target = params.get("target") or None
-    control_name = params["control_name"]
-    automation_id = params.get("automation_id", "")
-    text_value = params["text"]
-    snapshot = params["snapshot"]
+    target = _read_sensitive(context, params, "target") or None
+    control_name = _read_sensitive(context, params, "control_name")
+    automation_id = _read_sensitive(context, params, "automation_id", "")
+    text_value = _read_sensitive(context, params, "text")
+    snapshot = _read_sensitive(context, params, "snapshot")
     if not isinstance(snapshot, Mapping):
         raise DesktopSkillError("A prior desktop snapshot is required.")
     if snapshot.get("target", "") != (target or ""):

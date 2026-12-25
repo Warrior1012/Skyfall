@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from .contracts import ParamRef, RiskLevel, SideEffect
 from .registry import SkillRegistry
+from .secret_vault import SecretParamRef
 
 V4_SCHEMA_VERSION = 3
 _PLAN_STATUSES = frozenset({
@@ -227,6 +228,10 @@ def _timestamp(value: str | datetime) -> str:
 def _json_value(value: Any) -> Any:
     if isinstance(value, ParamRef):
         return {"$ref": {"node": value.from_node, "output": value.output_name}}
+    if isinstance(value, SecretParamRef):
+        # Approval hashes may bind an ephemeral handle, but must never contain
+        # the referenced plaintext value.
+        return {"$secret_ref": value.token}
     if isinstance(value, Mapping):
         return {str(key): _json_value(child) for key, child in value.items()}
     if isinstance(value, (tuple, list)):
@@ -957,6 +962,56 @@ class StateStore:
                 (session_id,),
             ).fetchall()
         ))
+
+    def redact_node_outputs(self, plan_id: str, node_id: str, output_names) -> tuple[str, ...]:
+        """Remove selected outputs from historical JSON without changing node state.
+
+        Used when a newer sensitivity contract determines that older history
+        contains values that must no longer remain durable.
+        """
+        if not isinstance(plan_id, str) or not plan_id or not isinstance(node_id, str) or not node_id:
+            raise StateError("A valid plan and node ID are required.")
+        if not isinstance(output_names, (set, frozenset, tuple, list)):
+            raise StateError("Output names must be a collection of strings.")
+        names = set(output_names)
+        if not names or any(
+            not isinstance(name, str) or not name or len(name) > 80 for name in names
+        ):
+            raise StateError("At least one valid output name is required.")
+        now = utc_now()
+
+        def redact(con):
+            row = con.execute(
+                "SELECT state,output_json FROM v4_plan_nodes WHERE plan_id=? AND node_id=?",
+                (plan_id,node_id),
+            ).fetchone()
+            if row is None:
+                raise StateError("Unknown plan node.")
+            if not row["output_json"]:
+                return ()
+            try:
+                outputs = json.loads(row["output_json"])
+            except (TypeError, json.JSONDecodeError):
+                raise StateError("Persisted node outputs are corrupt; refusing redaction.") from None
+            if not isinstance(outputs, dict):
+                raise StateError("Persisted node outputs have an invalid shape.")
+            removed = tuple(sorted(names & set(outputs)))
+            if not removed:
+                return ()
+            for name in removed:
+                outputs.pop(name, None)
+            con.execute(
+                "UPDATE v4_plan_nodes SET output_json=?,updated_at=? WHERE plan_id=? AND node_id=?",
+                (_json_dump(outputs),now,plan_id,node_id),
+            )
+            con.execute(
+                """INSERT INTO v4_state_events
+                   (plan_id,node_id,from_state,to_state,event_code,created_at)
+                   VALUES (?,?,?,?,?,?)""",
+                (plan_id,node_id,row["state"],row["state"],"SENSITIVE_OUTPUT_REDACTED",now),
+            )
+            return removed
+        return self._write(redact)
 
     def add_artifact(
         self, plan_id: str, *, relative_path: str, sha256: str, size_bytes: int,

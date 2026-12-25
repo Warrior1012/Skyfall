@@ -122,6 +122,9 @@ class TaintLedger:
         if not isinstance(node_id, str) or not node_id:
             raise PolicyError("Output provenance requires a node ID.")
         inputs = self.input_taints(params)
+        sensitive_inputs = {
+            param.name for param in spec.params if param.sensitive
+        }
         recorded = {}
         for output in spec.outputs:
             source_names = (
@@ -130,6 +133,8 @@ class TaintLedger:
             labels = set()
             for source_name in source_names:
                 labels.update(inputs.get(source_name, ()))
+                if source_name in sensitive_inputs:
+                    labels.add(TaintLabel.SENSITIVE)
             if spec.reads_untrusted:
                 labels.add(TaintLabel.UNTRUSTED)
             if output.sensitive:
@@ -396,6 +401,10 @@ class PolicyGate:
             input_taints = self.taint_ledger.input_taints(node.params)
         except PolicyError:
             raise
+        input_taints = dict(input_taints)
+        for param in spec.params:
+            if param.sensitive and param.name in input_taints:
+                input_taints[param.name] = input_taints[param.name] | frozenset({TaintLabel.SENSITIVE})
 
         reasons = [f"Base skill risk: {spec.base_risk.name}."]
         risk = max(spec.base_risk, _SIDE_EFFECT_FLOOR[spec.side_effect])
