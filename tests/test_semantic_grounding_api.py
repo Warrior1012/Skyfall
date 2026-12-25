@@ -47,6 +47,18 @@ def _uia(
     }
 
 
+def _identity(snapshot):
+    return ObservationIdentity(
+        observation_id=snapshot.observation_id,
+        scope=snapshot.scope,
+        process_id=int(snapshot.scope.split(":")[0]),
+        hwnd=int(snapshot.scope.split(":")[1]),
+        fingerprint=snapshot.fingerprint,
+        observed_monotonic=snapshot.observed_monotonic,
+        ttl_seconds=snapshot.ttl_seconds,
+    )
+
+
 def _snapshot(
     *,
     observation_id="obs-1",
@@ -250,7 +262,7 @@ def test_locate_rejects_stale_snapshot_and_expected_identity_mismatch():
         locate_target(snapshot, "Save", now=11.0)
 
     fresh = _snapshot(uia=[_uia()], now=lambda: 10.0)
-    old_identity = fresh.identity
+    old_identity = _identity(fresh)
     changed_window = _snapshot(
         uia=[_uia()], observation_id="obs-1", scope="123:457",
         now=lambda: 10.0,
@@ -263,7 +275,7 @@ def test_locate_rejects_stale_snapshot_and_expected_identity_mismatch():
 
 def test_observation_id_fingerprint_pid_hwnd_and_ttl_are_identity_bound():
     original = _snapshot(uia=[_uia()], observation_id="obs-one", scope="123:456", now=lambda: 10.0)
-    original_identity = original.identity
+    original_identity = _identity(original)
 
     variants = [
         _snapshot(uia=[_uia()], observation_id="obs-two", scope="123:456", now=lambda: 10.0),
@@ -368,7 +380,7 @@ def test_annotation_rejects_stale_evidence_wrong_identity_and_bad_frames():
     other = _snapshot(uia=[_uia()], scope="123:457", now=lambda: 10.0)
     with pytest.raises(GroundingError, match="different observation"):
         annotate_snapshot(
-            frame, other, expected_identity=fresh.identity, now=10.1,
+            frame, other, expected_identity=_identity(fresh), now=10.1,
         )
 
     invalid_frames = [
