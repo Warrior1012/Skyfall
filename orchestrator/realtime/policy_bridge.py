@@ -44,6 +44,65 @@ class RealtimePolicyBridge:
         "skyfall_scroll": "scroll",
     }
     DEFAULT_TOOL_ALLOWLIST = frozenset(TOOL_ACTION_TYPES)
+    TOOL_ARGUMENT_KEYS = {
+        "skyfall_inspect_window": frozenset({"target"}),
+        "skyfall_click_control": frozenset({"target_label"}),
+        "skyfall_type_text": frozenset({"target_label", "text"}),
+        "skyfall_press_key": frozenset({"key"}),
+        "skyfall_scroll": frozenset({"target_label", "direction", "amount"}),
+    }
+
+    @classmethod
+    def _validate_tool_arguments(cls, tool_call: RealtimeToolCall) -> None:
+        arguments = dict(tool_call.arguments)
+        expected = cls.TOOL_ARGUMENT_KEYS[tool_call.name]
+        if set(arguments) != expected:
+            raise RealtimePolicyBridgeError("Provider tool arguments do not match the fixed M30 schema.")
+        if tool_call.name == "skyfall_inspect_window":
+            if arguments["target"] != "pinned":
+                raise RealtimePolicyBridgeError("Realtime inspection is limited to the already pinned window.")
+        elif tool_call.name in {"skyfall_click_control", "skyfall_type_text", "skyfall_scroll"}:
+            label = arguments["target_label"]
+            if not isinstance(label, str) or not 1 <= len(label.strip()) <= 300:
+                raise RealtimePolicyBridgeError("Provider target label is invalid.")
+        if tool_call.name == "skyfall_type_text":
+            text_value = arguments["text"]
+            if not isinstance(text_value, str) or not 1 <= len(text_value) <= 2000:
+                raise RealtimePolicyBridgeError("Provider text input is outside the bounded M21 text contract.")
+        elif tool_call.name == "skyfall_press_key":
+            if not isinstance(arguments["key"], str) or not 1 <= len(arguments["key"]) <= 32:
+                raise RealtimePolicyBridgeError("Provider key argument is invalid.")
+        elif tool_call.name == "skyfall_scroll":
+            if arguments["direction"] not in {"up", "down"} or type(arguments["amount"]) is not int or not 1 <= arguments["amount"] <= 5:
+                raise RealtimePolicyBridgeError("Provider scroll arguments are outside the bounded V4 contract.")
+
+    @classmethod
+    def _validate_proposal_matches_tool(
+        cls, tool_call: RealtimeToolCall, proposal: ActionProposal,
+    ) -> None:
+        args = dict(tool_call.arguments)
+        params = dict(proposal.params)
+        if tool_call.name == "skyfall_inspect_window":
+            if params.get("target") != "pinned":
+                raise RealtimePolicyBridgeError("Inspection proposal does not preserve the pinned-window target.")
+        elif tool_call.name == "skyfall_click_control":
+            if proposal.target_label != args["target_label"]:
+                raise RealtimePolicyBridgeError("Click proposal target differs from the provider request.")
+        elif tool_call.name == "skyfall_type_text":
+            if proposal.target_label != args["target_label"]:
+                raise RealtimePolicyBridgeError("Text-entry proposal target differs from the provider request.")
+            if "text" in params or not isinstance(params.get("secret_ref"), str):
+                raise RealtimePolicyBridgeError("Typed text must be staged through the M21 SessionVault.")
+        elif tool_call.name == "skyfall_press_key":
+            if str(params.get("key", "")).casefold() != args["key"].casefold():
+                raise RealtimePolicyBridgeError("Key proposal differs from the provider request.")
+        elif tool_call.name == "skyfall_scroll":
+            if (
+                proposal.target_label != args["target_label"]
+                or params.get("direction") != args["direction"]
+                or params.get("amount") != args["amount"]
+            ):
+                raise RealtimePolicyBridgeError("Scroll proposal differs from the provider request.")
 
     def __init__(
         self, *, task_controller, approval_manager,
@@ -83,6 +142,7 @@ class RealtimePolicyBridge:
             raise RealtimePolicyBridgeError("Provider requested a tool outside the desktop allowlist.")
         if contains_credential_material(tool_call.arguments):
             raise RealtimePolicyBridgeError("Credential-like tool arguments were blocked by the M21 tripwire.")
+        self._validate_tool_arguments(tool_call)
         if tool_call.call_id in self._seen_call_ids:
             raise RealtimePolicyBridgeError("Provider tool-call replay was rejected.")
         if len(self._seen_call_ids) >= self.max_tool_calls:
