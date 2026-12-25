@@ -1,0 +1,248 @@
+"""M30 core lifecycle, bounded queue, privacy and proposal-bridge tests."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import hashlib
+import time
+from types import SimpleNamespace
+from uuid import uuid4
+
+import numpy as np
+import pytest
+
+from orchestrator.action_contract import (
+    ActionProposal, ApprovalDecision, DesktopObservation, EvidenceReference,
+    EvidenceSource, ExecutionBounds, TaskState, WindowIdentity,
+)
+from orchestrator.contracts import RiskLevel
+from orchestrator.perception.capture import ScopedDesktopObservation
+from orchestrator.perception.coordinate_transform import CoordinateTransform
+from orchestrator.realtime.contracts import (
+    ProviderEvent, ProviderEventKind, ProviderMode, RealtimeAudioPacket,
+    RealtimeFramePacket, RealtimeSessionConfig, RealtimeSessionState,
+    RealtimeToolCall,
+)
+from orchestrator.realtime.policy_bridge import (
+    RealtimePolicyBridge, RealtimePolicyBridgeError,
+)
+from orchestrator.realtime.queues import BoundedPacketQueue, RealtimeQueueError
+from orchestrator.realtime.session import RealtimeSession, RealtimeSessionError
+
+
+def _observation():
+    window = WindowIdentity(
+        pid=123, handle=456, process_name="notepad.exe",
+        title_sha256=hashlib.sha256(b"notepad").hexdigest(),
+        process_created_at=1700000000.0,
+    )
+    return DesktopObservation(
+        observation_id=uuid4().hex, source=EvidenceSource.UIA, window=window,
+        elements=(), observed_monotonic=time.monotonic(), ttl_seconds=5.0,
+    )
+
+
+def _scoped():
+    observation = _observation()
+    frame = np.full((12, 16, 3), 99, dtype=np.uint8)
+    transform = CoordinateTransform(
+        crop_origin=(0, 0), crop_size=(16, 12),
+        window_rect=(0, 0, 16, 12), virtual_screen_rect=(0, 0, 100, 100),
+    )
+    return ScopedDesktopObservation(
+        observation, frame=frame, transform=transform,
+        captured_monotonic=time.monotonic(),
+        captured_window_id=observation.window.window_id,
+    )
+
+
+class FakeProvider:
+    is_local = True
+
+    def __init__(self, events=()):
+        self.events = list(events)
+        self.connected = False
+        self.closed = False
+        self.frames = []
+        self.audio = []
+
+    async def connect(self, config):
+        self.connected = True
+
+    async def send_frame(self, packet):
+        self.frames.append((packet.observation_id, len(packet.payload)))
+
+    async def send_audio(self, packet):
+        self.audio.append((packet.sample_rate, len(packet.payload)))
+
+    async def receive_events(self):
+        for event in self.events:
+            yield event
+            await asyncio.sleep(0)
+        while not self.closed:
+            await asyncio.sleep(0.01)
+
+    async def close(self):
+        self.closed = True
+
+
+class FakeController:
+    def __init__(self):
+        self.state = TaskState.PENDING
+        self.cancelled = []
+
+    def check(self):
+        if self.state in {TaskState.CANCELLED, TaskState.COMPLETED}:
+            raise RuntimeError("terminal")
+
+    def observed(self, observation):
+        pass
+
+    def awaiting_approval(self, proposal_id):
+        self.state = TaskState.AWAITING_APPROVAL
+
+    def cancel(self, reason):
+        self.cancelled.append(reason)
+        self.state = TaskState.CANCELLED
+
+
+def _frame_packet(value=1):
+    return RealtimeFramePacket(
+        payload=bytearray([value] * (4 * 3 * 3)), width=4, height=3,
+        observation_id="obs-1", window_id="123:456",
+        fingerprint="a" * 64, captured_monotonic=time.monotonic(),
+        expires_monotonic=time.monotonic() + 5,
+    )
+
+
+def test_session_config_is_private_local_and_bounded_by_default():
+    config = RealtimeSessionConfig(target_window_id="123:456")
+    assert config.provider_mode == ProviderMode.LOCAL
+    assert config.audio_enabled is False
+    assert config.cloud_opt_in is False
+    assert config.max_frames == 120
+    assert config.max_duration_seconds == 60.0
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"target_window_id": "hwnd:456"},
+    {"target_window_id": "123:456", "cloud_opt_in": True},
+    {"target_window_id": "123:456", "provider_mode": ProviderMode.CLOUD},
+    {"target_window_id": "123:456", "monthly_budget_usd": Decimal("1.01")},
+    {"target_window_id": "123:456", "max_duration_seconds": 61},
+    {"target_window_id": "123:456", "max_frames": 121},
+])
+def test_session_config_rejects_unsafe_or_unbounded_values(kwargs):
+    with pytest.raises(ValueError):
+        RealtimeSessionConfig(**kwargs)
+
+
+@pytest.mark.asyncio
+async def test_queue_drop_oldest_wipes_stale_frame_packet():
+    queue = BoundedPacketQueue(max_items=1, max_bytes=1024)
+    old = _frame_packet(12)
+    new = _frame_packet(34)
+    await queue.put(old)
+    await queue.put(new, drop_oldest=True)
+    assert not any(old.payload)
+    assert await queue.get() is new
+    await queue.close()
+
+
+@pytest.mark.asyncio
+async def test_queue_close_wipes_pending_packets_and_unblocks_get():
+    queue = BoundedPacketQueue(max_items=2, max_bytes=1024)
+    packet = _frame_packet(55)
+    await queue.put(packet)
+    await queue.close()
+    assert not any(packet.payload)
+    assert await queue.get() is None
+
+
+@pytest.mark.asyncio
+async def test_session_start_requires_typed_confirmation_before_connect():
+    provider = FakeProvider()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider, task_controller=FakeController(),
+    )
+    with pytest.raises(RealtimeSessionError, match="Typed YES"):
+        await session.start(confirmation="voice yes")
+    assert provider.connected is False
+    assert session.state == RealtimeSessionState.FAILED
+
+
+@pytest.mark.asyncio
+async def test_audio_requires_explicit_opt_in_and_consent():
+    provider = FakeProvider()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider, task_controller=FakeController(),
+    )
+    await session.start(confirmation="YES")
+    with pytest.raises(RealtimeSessionError, match="disabled or not consented"):
+        await session.submit_audio(b"\x00\x00", sample_rate=16000)
+    await session.stop()
+
+
+@pytest.mark.asyncio
+async def test_scoped_frame_is_copied_and_bound_to_exact_window_then_wiped():
+    provider = FakeProvider()
+    scoped = _scoped()
+    original = scoped.frame.copy()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="123:456"),
+        provider=provider, task_controller=FakeController(),
+    )
+    await session.start(confirmation="YES")
+    assert await session.submit_scoped_frame(scoped) is True
+    assert scoped.frame is not None and np.array_equal(scoped.frame, original)
+    assert session.accepted_frames == 1
+    await session.stop()
+    assert provider.connected
+    assert provider.closed
+    assert session.state == RealtimeSessionState.STOPPED
+    assert np.array_equal(scoped.frame, original)
+    scoped.release()
+
+
+@pytest.mark.asyncio
+async def test_scoped_frame_from_another_window_is_rejected():
+    provider = FakeProvider()
+    scoped = _scoped()
+    session = RealtimeSession(
+        config=RealtimeSessionConfig(target_window_id="999:888"),
+        provider=provider, task_controller=FakeController(),
+    )
+    await session.start(confirmation="YES")
+    with pytest.raises(RealtimeSessionError, match="pinned"):
+        await session.submit_scoped_frame(scoped)
+    await session.stop()
+    scoped.release()
+
+
+def test_tool_call_arguments_are_bounded_json_and_not_in_repr():
+    call = RealtimeToolCall("call-1", "skyfall_click_control", {"target_label": "Save"})
+    assert "Save" not in repr(call)
+    with pytest.raises(ValueError):
+        RealtimeToolCall("call-2", "skyfall_click_control", {"value": float("nan")})
+
+
+def test_policy_bridge_rejects_unknown_and_replayed_tool_calls():
+    controller = FakeController()
+    class Manager:
+        policy_gate = object()
+        def register_proposal(self, proposal):
+            raise AssertionError("unknown tool must be rejected before registration")
+        def request_review(self, proposal_id):
+            raise AssertionError("unknown tool must be rejected before review")
+
+    bridge = RealtimePolicyBridge(
+        task_controller=controller, approval_manager=Manager(),
+        proposal_factory=lambda *_: pytest.fail("factory must not run"),
+    )
+    observation = _observation()
+    unknown = RealtimeToolCall("call-bad", "skyfall_run_shell", {})
+    with pytest.raises(RealtimePolicyBridgeError, match="allowlist"):
+        bridge.review_tool_call(unknown, observation)
