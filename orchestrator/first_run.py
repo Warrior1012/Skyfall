@@ -170,3 +170,26 @@ def run_first_run_checks(
 __all__ = [
     "CheckResult", "FirstRunReport", "run_first_run_checks",
 ]
+
+
+def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Run Skyfall's local first-run and health checks.")
+    parser.add_argument(
+        "--skip-ollama",
+        action="store_true",
+        help="Do not contact the local Ollama HTTP endpoint.",
+    )
+    args = parser.parse_args()
+    try:
+        report = run_first_run_checks(check_ollama=not args.skip_ollama)
+    except Exception as exc:
+        print(f"Skyfall preflight failed safely ({type(exc).__name__}).", file=sys.stderr)
+        return 1
+    print(report.render())
+    return 0 if report.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
