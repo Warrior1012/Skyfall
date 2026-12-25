@@ -188,7 +188,7 @@ class RealtimeSession:
             await self.frame_queue.put(packet, drop_oldest=True)
         except (RealtimeQueueError, ValueError, TypeError):
             if payload is not None:
-                payload[:] = b"\\x00" * len(payload)
+                payload[:] = bytes(len(payload))
             raise RealtimeSessionError("Scoped frame could not enter the bounded frame queue.") from None
         self._latest_observation = observation
         self._accepted_frames += 1
