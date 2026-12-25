@@ -110,6 +110,28 @@ def test_visual_duplicates_merge_into_higher_trust_candidates():
     assert all(not item.actionable for item in snapshot.candidates[1:])
 
 
+
+def test_visual_duplicate_ties_keep_highest_score_independent_of_input_order():
+    def create(ocr, geometry):
+        return _snapshot(
+            ocr_texts=ocr,
+            visual_candidates=geometry,
+            now=lambda: 4321.0,
+        )
+
+    ocr_low = {"text": "Status", "confidence": 0.40, "bounds": [0, 120, 90, 145]}
+    ocr_high = {"text": "Status", "confidence": 0.95, "bounds": [0, 120, 90, 145]}
+    geometry_low = {"heuristic_score": 0.30, "bounds": [120, 180, 180, 215]}
+    geometry_high = {"heuristic_score": 0.90, "bounds": [120, 180, 180, 215]}
+
+    first = create([ocr_low, ocr_high], [geometry_low, geometry_high])
+    second = create([ocr_high, ocr_low], [geometry_high, geometry_low])
+
+    assert first.fingerprint == second.fingerprint
+    assert [candidate.quality_score for candidate in first.candidates] == [0.95, 0.90]
+    assert [candidate.quality_score for candidate in second.candidates] == [0.95, 0.90]
+
+
 def test_candidates_outside_window_or_virtual_desktop_are_rejected():
     snapshot = _snapshot(
         uia_elements=[
