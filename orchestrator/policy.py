@@ -228,7 +228,7 @@ class PolicyGate:
             return RiskLevel.L3_EXPLICIT if key in {"ENTER", "SPACE", "BACKSPACE"} else RiskLevel.L2_CONFIRM
         return RiskLevel.L4_NEVER
 
-    def assess_hybrid_action(self, proposal) -> HybridPolicyDecision:
+    def assess_hybrid_action(self, proposal, *, context_text: str = "") -> HybridPolicyDecision:
         """Evaluate a hybrid proposal through the V4 PolicyGate authority.
 
         The method consumes only bounded proposal metadata. It never executes
@@ -239,6 +239,8 @@ class PolicyGate:
 
         if not isinstance(proposal, ActionProposal):
             raise PolicyError("Hybrid policy requires a validated ActionProposal.")
+        if not isinstance(context_text, str) or len(context_text) > 1000:
+            raise PolicyError("Hybrid policy context must be a bounded string of at most 1000 characters.")
         window = proposal.window
         if (
             type(window.pid) is not int or window.pid <= 0
@@ -324,7 +326,7 @@ class PolicyGate:
                     f"Privacy blocklist could not be read; desktop action blocked ({type(exc).__name__})."
                 ) from None
             blocked_reason = _matches_block_all(
-                entries, f"{window.process_name} {proposal.target_label}"
+                entries, f"{window.process_name} {proposal.target_label} {context_text}"
             )
             if blocked_reason:
                 reasons.append(blocked_reason)
