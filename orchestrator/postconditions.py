@@ -406,11 +406,18 @@ def _uia_match(kind: PostconditionKind, evidence: UIAControlEvidence) -> bool | 
     if kind == PostconditionKind.CONTROL_PRESENT:
         return evidence.present
     if kind == PostconditionKind.CONTROL_INACTIVE:
+        # A partial tree cannot establish exact identity or absence: another
+        # same-label/type control may be outside the bounded observation.
+        if not evidence.tree_complete:
+            return None
         if not evidence.present:
-            return True if evidence.tree_complete else None
+            return True
         if evidence.enabled is None or evidence.visible is None:
             return None
         return (not evidence.enabled) or (not evidence.visible)
+    if kind in {PostconditionKind.CONTROL_SELECTED, PostconditionKind.CONTROL_UNSELECTED}:
+        if not evidence.tree_complete:
+            return None
     if kind == PostconditionKind.CONTROL_ABSENT:
         if evidence.present:
             return False
