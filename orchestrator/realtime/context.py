@@ -324,8 +324,11 @@ class RealtimeContextBuilder:
             ):
                 raise RealtimeContextError("M24 visual evidence is not bound to this exact observation.")
         som_uia: dict[tuple[str, str], list[GroundedUIAControl]] = {}
+        has_som_uia = False
         if som_snapshot is not None:
             for candidate in som_snapshot.candidates:
+                if isinstance(candidate, GroundedUIAControl):
+                    has_som_uia = True
                 if isinstance(candidate, GroundedUIAControl):
                     normalized = _safe_label(candidate.label)
                     if normalized is not None:
@@ -359,7 +362,7 @@ class RealtimeContextBuilder:
                 operation = "skyfall_type_text"
             else:
                 continue
-            if som_uia:
+            if has_som_uia:
                 grounded_matches = som_uia.get((safe.casefold(), element.control_type), [])
                 if (
                     len(grounded_matches) != 1
