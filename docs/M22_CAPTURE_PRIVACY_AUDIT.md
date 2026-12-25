@@ -39,6 +39,7 @@ The M22 adversarial tests cover:
 - Password Edit name/AutomationId redaction in both ordinary and hybrid UIA observation; unknown Edit sensitivity fails closed.
 - Process restart with reused HWND/PID/title invalidates the observation identity.
 - Foreground drift between capture acquisition and post-capture verification is rejected, and the temporary full-monitor frame is overwritten before the error returns.
+- Successful capture returns an independent window crop and overwrites the temporary full-monitor NumPy copy; a regression asserts the source copy is cleared while the crop remains intact.
 - Deterministic mixed-DPI transforms with negative monitor coordinates, strict capture geometry metadata and topology/crop containment rejection.
 
 Existing scoped-capture, frame-gate, DPI-awareness, SOM/grounding, M24 and M25 tests remain in place. Their compatibility must be confirmed by the Windows/Python 3.11 workflow.
@@ -61,3 +62,4 @@ Record the Windows build, GPU/display adapter, monitor model/EDID, DPI settings,
 - The physical multi-monitor/DPI procedure above has not been performed by this software-only patch; no physical acceptance is claimed.
 - Providers that expose incomplete or unreliable UIA metadata may cause capture/observation to fail closed. This trades coverage for privacy.
 - Secure desktop/UAC prompts and third-party overlay surfaces are not supported capture targets.
+- Explicit overwrite applies to application-owned NumPy copies only. Skyfall cannot guarantee zeroization of DXcam internal ring buffers, display-driver/Desktop Duplication buffers, operating-system memory, Python immutable objects or interpreter-managed copies.
