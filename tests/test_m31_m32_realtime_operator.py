@@ -513,3 +513,84 @@ def test_m32_click_and_text_actions_require_complete_uia_tree():
             ),
             incomplete,
         )
+
+
+def test_m32_failed_text_review_discards_staged_m21_secret():
+    controller = TaskController("Type hello into Search")
+    safety = SafetyGate(None, "PRIVATE")
+    vault = SessionVault()
+    observation = _observation((ObservedElement("Search", "Edit"),))
+
+    class FailingManager:
+        policy_gate = _fake_policy()
+        def register_proposal(self, proposal):
+            pass
+        def request_review(self, proposal_id):
+            raise RuntimeError("review ledger unavailable")
+
+    factory = build_realtime_proposal_factory(
+        objective="Type hello into Search",
+        safety_gate=safety,
+        secret_vault=vault,
+    )
+    bridge = CoordinatedRealtimePolicyBridge(
+        task_controller=controller,
+        approval_manager=FailingManager(),
+        proposal_factory=factory,
+    )
+    call = RealtimeToolCall(
+        "call-text-review-fail", "skyfall_type_text",
+        {"target_label": "Search", "text": "hello"},
+    )
+    with pytest.raises(RealtimePolicyBridgeError, match="review registration failed"):
+        bridge.review_tool_call(call, observation)
+    assert len(vault) == 0
+
+
+def test_m32_expired_unconsumed_text_proposal_discards_staged_m21_secret():
+    from dataclasses import replace
+
+    controller = TaskController("Type hello into Search")
+    safety = SafetyGate(None, "PRIVATE")
+    vault = SessionVault()
+    observation = _observation((ObservedElement("Search", "Edit"),))
+
+    class ReviewManager:
+        policy_gate = _fake_policy()
+        def register_proposal(self, proposal):
+            pass
+        def request_review(self, proposal_id):
+            return {
+                "proposal_id": proposal_id,
+                "risk_level": "L3_EXPLICIT",
+                "target_label": "Search",
+                "intended_result": "Enter user-authorized text",
+                "requires_human": True,
+            }
+
+    factory = build_realtime_proposal_factory(
+        objective="Type hello into Search",
+        safety_gate=safety,
+        secret_vault=vault,
+    )
+    bridge = CoordinatedRealtimePolicyBridge(
+        task_controller=controller,
+        approval_manager=ReviewManager(),
+        proposal_factory=factory,
+    )
+    review = bridge.review_tool_call(
+        RealtimeToolCall(
+            "call-text-expire", "skyfall_type_text",
+            {"target_label": "Search", "text": "hello"},
+        ),
+        observation,
+    )
+    retained = bridge._reviewed[review.proposal_id]
+    bridge._reviewed[review.proposal_id] = replace(
+        retained, created_monotonic=time.monotonic() - 31.0,
+    )
+    with bridge._review_lock:
+        bridge._prune_reviewed_locked()
+    assert len(vault) == 0
+    with pytest.raises(RealtimeOperatorError, match="missing"):
+        bridge.take_reviewed_tool(review)
