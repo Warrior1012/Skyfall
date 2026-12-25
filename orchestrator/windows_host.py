@@ -91,7 +91,7 @@ def _reject_duplicate_json_keys(pairs):
 
 
 class LocalHybridStepProposer:
-    """One-step, local-Ollama proposer with a strict UIA-only output schema."""
+    """One-step, local-Ollama proposer with observation-local candidate IDs."""
 
     def __init__(
         self, generate: Callable, safety_gate: SafetyGate,
@@ -103,7 +103,9 @@ class LocalHybridStepProposer:
             raise WindowsHostError("stop_check must be callable when configured.")
         self.generate = generate
         self.safety_gate = safety_gate
-        self.stop_c    def __call__(self, objective: str, observation: DesktopObservation, prior_results):
+        self.stop_check = stop_check
+
+    def __call__(self, objective: str, observation: DesktopObservation, prior_results):
         # Candidate IDs are scoped to this exact observation. Ambiguous labels
         # are omitted rather than asking the model to guess between duplicates.
         label_counts = {}
