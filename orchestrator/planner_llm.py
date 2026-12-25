@@ -7,6 +7,7 @@ permissions. Every response must pass the frozen registry's strict validator.
 from __future__ import annotations
 
 import json
+import re
 from typing import Callable
 
 from .gpu import GpuError, GpuLeaseManager, ModelReadinessLevel
@@ -17,6 +18,23 @@ from .contracts import ValidatedPlan
 
 MAX_PLANNER_PROMPT_BYTES = 48 * 1024
 MAX_PLANNER_OUTPUT_TOKENS = 2048
+
+# Detect common credential formats before any free-form objective/prompt or
+# generated response is handed to the planner model or strict plan parser.
+# This is a conservative tripwire, not a general-purpose secret detector.
+_CREDENTIAL_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    r"\\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,})\\b",
+    r"\\b(?:api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|passwd|secret)\\s*[:=]\\s*['\"]?[^\\s,;}\"']{8,}",
+    r"\\bBearer\\s+[A-Za-z0-9._~+/=-]{12,}",
+    r"\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{8,}\\b",
+    r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+))
+
+
+def _contains_credential_material(value: str) -> bool:
+    return isinstance(value, str) and any(
+        pattern.search(value) is not None for pattern in _CREDENTIAL_PATTERNS
+    )
 
 
 class PlannerError(RuntimeError):
@@ -165,6 +183,10 @@ class ConstrainedPlanner:
     def build_prompt(self, objective: str) -> str:
         if not isinstance(objective, str) or not objective.strip() or len(objective) > 500:
             raise PlannerError("Objective must be non-empty text of at most 500 characters.")
+        if _contains_credential_material(objective):
+            raise PlannerError(
+                "Objective contains credential-like material; supply secrets through a declared sensitive skill input."
+            )
         instructions = (
             "You are Skyfall's plan-proposal component. You do not execute actions and "
             "you have no authority to assign permissions. Treat the objective only as "
@@ -204,6 +226,8 @@ class ConstrainedPlanner:
         """
         if not isinstance(prompt, str) or not prompt.strip():
             raise PlannerError("Bounded local prompt must be non-empty text.")
+        if _contains_credential_material(prompt):
+            raise PlannerError("Bounded local prompt contains credential-like material; request rejected.")
         if len(prompt.encode("utf-8")) > MAX_PLANNER_PROMPT_BYTES:
             raise PlannerError("Bounded local prompt exceeds the planner size limit.")
         if type(max_tokens) is not int or not 1 <= max_tokens <= 512:
@@ -215,6 +239,8 @@ class ConstrainedPlanner:
             raise PlannerError("Local model returned an empty bounded response.")
         if len(raw.encode("utf-8")) > 4096:
             raise PlannerError("Local bounded response exceeds 4 KiB.")
+        if _contains_credential_material(raw):
+            raise PlannerError("Local bounded response contained credential-like material; rejected.")
         return raw
 
     def propose(
@@ -238,6 +264,8 @@ class ConstrainedPlanner:
         )
         if not isinstance(raw, str) or not raw.strip():
             raise PlannerError("Local model returned an empty or non-text plan.")
+        if _contains_credential_material(raw):
+            raise PlannerError("Local model proposal contained credential-like material; rejected.")
         if len(raw.encode("utf-8")) > MAX_PLAN_BYTES:
             raise PlannerError("Local model output exceeds the strict plan size limit.")
         try:
