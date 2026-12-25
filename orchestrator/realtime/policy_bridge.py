@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Mapping
 
-from ..action_contract import ActionProposal, DesktopObservation
+from ..action_contract import ActionProposal, DesktopObservation, validate_action_proposal
 from ..secret_vault import contains_credential_material
 from .contracts import RealtimeToolCall
 
@@ -36,13 +36,14 @@ class RealtimePolicyBridge:
     invokes the dispatcher.
     """
 
-    DEFAULT_TOOL_ALLOWLIST = frozenset({
-        "skyfall_inspect_window",
-        "skyfall_click_control",
-        "skyfall_type_text",
-        "skyfall_press_key",
-        "skyfall_scroll",
-    })
+    TOOL_ACTION_TYPES = {
+        "skyfall_inspect_window": "inspect_window",
+        "skyfall_click_control": "click_control",
+        "skyfall_type_text": "type_text",
+        "skyfall_press_key": "press_key",
+        "skyfall_scroll": "scroll",
+    }
+    DEFAULT_TOOL_ALLOWLIST = frozenset(TOOL_ACTION_TYPES)
 
     def __init__(
         self, *, task_controller, approval_manager,
@@ -55,7 +56,8 @@ class RealtimePolicyBridge:
         required_approval_methods = ("register_proposal", "request_review")
         if any(not callable(getattr(approval_manager, name, None)) for name in required_approval_methods):
             raise RealtimePolicyBridgeError("The existing V4 ApprovalReviewManager is required.")
-        if getattr(approval_manager, "policy_gate", None) is None:
+        policy_gate = getattr(approval_manager, "policy_gate", None)
+        if not callable(getattr(policy_gate, "assess_hybrid_action", None)):
             raise RealtimePolicyBridgeError("Realtime actions require the configured V4 PolicyGate.")
         if not callable(proposal_factory):
             raise RealtimePolicyBridgeError("A trusted host proposal factory is required.")
