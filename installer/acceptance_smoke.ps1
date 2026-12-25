@@ -97,7 +97,9 @@ try {
     if (-not (Test-Path -LiteralPath $Marker -PathType Leaf)) {
         throw "Failed upgrade damaged existing user data."
     }
-    Remove-Item -LiteralPath $StartMenu -Force
+    if (Test-Path -LiteralPath $StartMenu) {
+        Remove-Item -LiteralPath $StartMenu -Recurse -Force -ErrorAction Stop
+    }
 
     Write-Host "Acceptance: in-place application upgrade preserves user data"
     & $InstallScript
