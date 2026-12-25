@@ -89,9 +89,11 @@ The provider adapter must emit usage events frequently enough for the budget gua
 
 ## Frame and audio submission
 
-Screen frames enter only through RealtimeSession.submit_scoped_frame(ScopedDesktopObservation), using M28's existing make_scoped_frame_capture and LiveFrameLoop:
-- LiveFrameLoop invokes its on_change callback synchronously and releases the ScopedDesktopObservation as soon as the callback returns. The M30 integration callback must therefore submit the coroutine to the session event loop with a bounded thread-safe handoff and wait for completion before returning. It must not fire-and-forget the coroutine or retain the ScopedDesktopObservation.
-- Run the synchronous M28 observation loop on a worker thread, not on the M30 asyncio event-loop thread. The adapter must not call run_coroutine_threadsafe(...).result() from the event-loop thread itself.
+Screen frames enter only through RealtimeSession.submit_scoped_frame(ScopedDesktopObservation), using M28's existing make_scoped_frame_capture and LiveFrameLoop via orchestrator.realtime.m28_bridge:
+- LiveFrameLoop invokes its on_change callback synchronously and releases the ScopedDesktopObservation as soon as the callback returns. Use the provided make_m28_change_callback(session, event_loop) helper. It submits to the M30 event loop and waits for the queue-copy result before returning; it never fire-and-forgets the frame.
+- Run the synchronous M28 observation loop on a worker thread, not on the M30 asyncio event-loop thread. For example: capture the running loop, build the callback, then await asyncio.to_thread(voice_session.run_live_observation, target=..., on_change=callback). Do not call run_coroutine_threadsafe(...).result() from the event-loop thread itself.
+- The voice session's active TaskController must be the same TaskController used by the M30 RealtimeSession so M28's stop check and M30's lifecycle guard observe the same cancellation/pause/takeover state.
+- The handoff has a bounded timeout; on timeout it cancels the coroutine. The M30 frame-submit path explicitly wipes the owned packet if it is cancelled while waiting to enter the frame queue.
 - Exact configured PID:HWND identity is required.
 - The observation must be fresh and contain a frame.
 - The payload must be contiguous uint8 BGR data and stay within the configured byte cap.
