@@ -219,6 +219,7 @@ Start with [docs/README.md](docs/README.md) for the full documentation map.
 | Document | Purpose |
 |---|---|
 | [Project status](docs/PROJECT_STATUS.md) | Current M21–M29 implementation checklist |
+| [M25 postconditions](docs/M25_POSTCONDITIONS.md) | Typed LIVE action verification, UIA state evidence, fail-closed outcomes and recovery |
 | [V4 foundation plan](docs/V4_FOUNDATION_PLAN.md) | V4 M0–M20 foundation scope and history |
 | [V4 policy model](docs/V4_POLICY_MODEL.md) | DAG PolicyGate, risk and provenance |
 | [Hybrid integration](docs/hybrid_integration.md) | Hybrid runtime architecture and current authority boundaries |
