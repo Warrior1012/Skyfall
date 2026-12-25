@@ -127,6 +127,7 @@ def build_v4_hybrid_runtime(
         approval_manager=approvals, audit=audit,
         input_monitor=monitor if mode == ExecutionMode.LIVE else None,
         safety_gate=safety_gate,
+        policy_gate=getattr(session, "policy", None),
         release_key=release_key if mode == ExecutionMode.LIVE else (lambda _key: None),
         release_mouse=release_mouse if mode == ExecutionMode.LIVE else (lambda _button, _point: None),
     )
