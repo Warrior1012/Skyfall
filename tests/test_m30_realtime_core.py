@@ -673,10 +673,7 @@ async def test_task_controller_pause_stops_stream_and_preserves_paused_state():
     )
     await session.start(confirmation="YES")
     controller.state = TaskState.PAUSED
-    for _ in range(50):
-        if session.state != RealtimeSessionState.RUNNING:
-            break
-        await asyncio.sleep(0.01)
+    await asyncio.wait_for(session._closed_event.wait(), timeout=1)
     assert session.state == RealtimeSessionState.STOPPED
     assert provider.closed is True
     assert controller.state == TaskState.PAUSED
