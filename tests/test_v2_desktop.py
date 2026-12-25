@@ -62,6 +62,13 @@ class FakeWindow:
         return 5678
 
 
+def patch_process_identity(monkeypatch):
+    """Provide deterministic OS process-incarnation metadata for UIA test doubles."""
+    monkeypatch.setattr(
+        desktop_automation, "_process_created_at", lambda _pid: 1700000000.0,
+    )
+
+
 def patch_window(monkeypatch, window, process="notepad.exe"):
     monkeypatch.setattr(
         desktop_automation, "_active_window",
@@ -163,7 +170,7 @@ def test_v2_browser_capture_fails_closed_when_url_cannot_be_read(monkeypatch):
         desktop_automation.observe_active_window(FakeSafety())
 
 
-def test_browser_origin_preserves_port_without_exposing_url_userinfo(monkeypatch):
+def test_browser_url_is_used_only_for_local_privacy_gate_and_not_returned(monkeypatch):
     window = FakeWindow([], title="Skyfall Local Registration Test")
     monkeypatch.setattr(
         desktop_automation,
@@ -186,7 +193,7 @@ def test_browser_origin_preserves_port_without_exposing_url_userinfo(monkeypatch
         safety, target="Skyfall Local Registration Test"
     )
 
-    assert context["url"] == "https://127.0.0.1:8765"
+    assert context["url"] == ""
     assert safety.calls[-1][2] == (
         "https://user:secret@127.0.0.1:8765/unfamiliar_registration.html"
     )
@@ -469,6 +476,7 @@ def test_inspect_target_app_applies_privacy_before_tree_read(monkeypatch):
         desktop_automation, "_resolve_window_target",
         lambda _target: (window, "Online Bank", "bank.exe", 1234, 5678),
     )
+    patch_process_identity(monkeypatch)
     with pytest.raises(SafetyError):
         desktop_automation.observe_active_window(FakeSafety(), target="Online Bank")
     assert window._reads == 0
@@ -814,6 +822,7 @@ def test_focus_target_skips_redundant_foreground_request(monkeypatch):
         "_resolve_window_target",
         lambda _target: (window, "Notepad", "notepad.exe", 1234, hwnd),
     )
+    patch_process_identity(monkeypatch)
     set_foreground = MagicMock(side_effect=AssertionError("must not be called"))
     monkeypatch.setitem(
         sys.modules,
@@ -961,6 +970,7 @@ def test_capture_refuses_when_target_is_not_the_foreground_window(monkeypatch):
         ),
     )
 
+    patch_process_identity(monkeypatch)
     with pytest.raises(
         desktop_automation.DesktopAutomationError,
         match="refused to capture another application's visible content",
@@ -1043,6 +1053,7 @@ def test_targeted_capture_blocks_password_window_before_focus(monkeypatch):
     focus_spy = MagicMock(side_effect=AssertionError("sensitive target must not be focused"))
     monkeypatch.setattr(desktop_automation, "focus_target_window", focus_spy)
 
+    patch_process_identity(monkeypatch)
     with pytest.raises(SafetyError, match="password field"):
         desktop_automation.capture_screen(FakeSafety(), target="Local sign-in form")
 

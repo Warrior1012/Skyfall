@@ -698,8 +698,10 @@ def test_hybrid_uia_observation_reports_whether_tree_was_truncated(monkeypatch):
     window = object()
     context = {
         "title": "Untitled - Notepad",
+        "title_sha256": "a" * 64,
         "process_name": "notepad.exe",
         "process_id": 123,
+        "process_created_at": 1700000000.0,
         "hwnd": 456,
     }
     monkeypatch.setattr(desktop_automation, "_context", lambda *a, **k: (window, context))
