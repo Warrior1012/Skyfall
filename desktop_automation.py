@@ -302,6 +302,68 @@ def observe_active_window(safety_gate, *, target=None, max_elements: int = 80, s
     window, context = _context(safety_gate, target=target)
     return _observe_window(window, context, max_elements=max_elements, stop_check=stop_check)
 
+def observe_active_window_for_hybrid(safety_gate, *, target=None, max_elements: int = 80, stop_check=None):
+    """Return ephemeral, privacy-filtered UIA metadata for hybrid action contracts.
+
+    No screenshots or control values are captured. _context() applies the
+    existing privacy gate before UIA traversal and validates browser origins.
+    Password Edit controls are marked sensitive; an unknown IsPassword value
+    causes a fail-closed error.
+    """
+    _stop(stop_check)
+    if type(max_elements) is not int or not 1 <= max_elements <= 80:
+        raise DesktopAutomationError("Hybrid UIA observation is limited to 1–80 controls.")
+    window, context = _context(safety_gate, target=target)
+    records = []
+    try:
+        for control in _iter_controls(
+            window, max_nodes=max_elements, timeout_seconds=1.5,
+            stop_check=stop_check, raise_on_limit=False,
+        ):
+            _stop(stop_check)
+            try:
+                record = _element_record(control)
+                sensitive = False
+                if str(record.get("control_type") or "").casefold() == "edit":
+                    try:
+                        sensitive = _is_password_edit_control(control, control.element_info)
+                    except Exception as exc:
+                        raise SafetyError(
+                            "E_PRIV_02",
+                            "Hybrid observation blocked because Edit sensitivity could not be verified.",
+                        ) from exc
+                if record["name"] or record["control_type"]:
+                    records.append({
+                        "name": record["name"][:160],
+                        "control_type": record["control_type"][:40],
+                        "automation_id": record["automation_id"][:100],
+                        "enabled": record["enabled"],
+                        "visible": record["visible"],
+                        "sensitive": sensitive,
+                    })
+            except SafetyError:
+                raise
+            except Exception:
+                continue
+    except SafetyError:
+        raise
+    except Exception as exc:
+        raise DesktopAutomationError(
+            f"Hybrid UIA observation failed ({type(exc).__name__})."
+        ) from None
+    return {
+        "window": {
+            "title_sha256": hashlib.sha256(context["title"].casefold().encode("utf-8")).hexdigest(),
+            "process_name": context["process_name"],
+            "process_id": context["process_id"],
+            "hwnd": context["hwnd"],
+        },
+        "elements": records,
+        "element_count": len(records),
+        "uia_fingerprint": _fingerprint(records),
+        "source": "uia",
+    }
+
 def _window_is_foreground(window):
     try:
         import win32gui
@@ -312,16 +374,20 @@ def _window_is_foreground(window):
         return False
 
 
-def click_control_exact(name: str, safety_gate, *, window_target=None, control_type: str = "", stop_check=None):
+def click_control_exact(name: str, safety_gate, *, window_target=None, control_type: str = "", automation_id: str = "", expected_fingerprint: str = "", stop_check=None):
     """Search the full UIA tree; prefer InvokePattern and only use click_input in foreground."""
     wanted = (name or "").strip()
     if not wanted:
         raise DesktopAutomationError("Control name cannot be empty.")
+    if automation_id and (not isinstance(automation_id, str) or len(automation_id) > 100):
+        raise DesktopAutomationError("Automation ID is invalid or too long.")
     _stop(stop_check)
     if window_target:
         focus_target_window(window_target, safety_gate, stop_check=stop_check)
     window, context = _context(safety_gate, target=window_target)
     before = _observe_window(window, context, stop_check=stop_check)
+    if expected_fingerprint and before["fingerprint"] != expected_fingerprint:
+        raise DesktopAutomationError("The UIA fingerprint changed immediately before clicking.")
     matches = []
     try:
         for control in _iter_controls(window, max_nodes=5000, timeout_seconds=3.0, stop_check=stop_check):
@@ -333,6 +399,7 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
             if (record["name"].casefold() == wanted.casefold()
                 and record["control_type"] in CLICKABLE_CONTROL_TYPES
                 and (not control_type or record["control_type"].casefold() == control_type.casefold())
+                and (not automation_id or record["automation_id"] == automation_id)
                 and record["enabled"] and record["visible"]):
                 matches.append(control)
     except Exception as exc:

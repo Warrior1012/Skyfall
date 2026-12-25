@@ -20,6 +20,14 @@ def _stub_native_hooks_for_simulated_backend(monkeypatch):
     monkeypatch.setattr(UserInputMonitor, "hooks_active", property(lambda self: True))
 
 
+def _test_safety_gate():
+    class EmptyBlocklistDB:
+        def get_blocklist(self):
+            return []
+
+    return SafetyGate(EmptyBlocklistDB(), "PRIVATE")
+
+
 def test_dry_run_stops_after_one_simulation_without_dispatch():
     obs=observation(); ctrl=TaskController("Click Save")
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
@@ -34,7 +42,7 @@ def test_dry_run_stops_after_one_simulation_without_dispatch():
 
 
 def test_live_loop_requires_typed_approval_and_verifies_each_step():
-    ctrl=TaskController("Click Save"); gate=SafetyGate(None,"PRIVATE"); mgr=ApprovalReviewManager(safety_gate=gate)
+    ctrl=TaskController("Click Save"); gate=_test_safety_gate(); mgr=ApprovalReviewManager(safety_gate=gate)
     calls={"obs":0,"backend":0}
     def observe():
         calls["obs"]+=1; return observation(f"obs-{calls['obs']}")
@@ -57,7 +65,7 @@ def test_live_loop_requires_typed_approval_and_verifies_each_step():
 
 
 def test_live_loop_pauses_when_no_human_approval_handler():
-    obs=observation(); ctrl=TaskController("Click Save"); gate=SafetyGate(None,"PRIVATE"); mgr=ApprovalReviewManager(safety_gate=gate)
+    obs=observation(); ctrl=TaskController("Click Save"); gate=_test_safety_gate(); mgr=ApprovalReviewManager(safety_gate=gate)
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
         intended_result="Click Save",postcondition="Saved")
     disp=HybridActionDispatcher(mode=ExecutionMode.LIVE,controller=ctrl,
@@ -70,7 +78,7 @@ def test_live_loop_pauses_when_no_human_approval_handler():
 
 
 def test_uncertain_backend_outcome_is_never_retried():
-    obs=observation(); ctrl=TaskController("Click Save"); gate=SafetyGate(None,"PRIVATE"); mgr=ApprovalReviewManager(safety_gate=gate)
+    obs=observation(); ctrl=TaskController("Click Save"); gate=_test_safety_gate(); mgr=ApprovalReviewManager(safety_gate=gate)
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
         intended_result="Click Save",postcondition="Saved")
     calls=[]
@@ -86,7 +94,7 @@ def test_uncertain_backend_outcome_is_never_retried():
 
 
 def test_verifier_output_does_not_echo_untrusted_text():
-    ctrl=TaskController("Click Save"); gate=SafetyGate(None,"PRIVATE"); mgr=ApprovalReviewManager(safety_gate=gate)
+    ctrl=TaskController("Click Save"); gate=_test_safety_gate(); mgr=ApprovalReviewManager(safety_gate=gate)
     disp=HybridActionDispatcher(
         mode=ExecutionMode.LIVE, controller=ctrl,
         backend=lambda p,t,s: {"ok": True},
@@ -137,7 +145,7 @@ def test_dispatcher_requires_fresh_observation_even_in_dry_run():
 
 
 def test_input_release_failure_overrides_success_with_uncertain_outcome():
-    obs=observation(); ctrl=TaskController("Click Save"); gate=SafetyGate(None,"PRIVATE"); mgr=ApprovalReviewManager(safety_gate=gate)
+    obs=observation(); ctrl=TaskController("Click Save"); gate=_test_safety_gate(); mgr=ApprovalReviewManager(safety_gate=gate)
     p=build_evidence_proposal(obs,action_type="click_control",target_label="Save",
         intended_result="Click Save",postcondition="Saved")
     disp=HybridActionDispatcher(

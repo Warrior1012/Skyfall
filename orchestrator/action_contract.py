@@ -173,6 +173,7 @@ class DesktopObservation:
     observed_monotonic: float
     ttl_seconds: float
     fingerprint: str = ""
+    host_fingerprint: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.observation_id, str) or not self.observation_id or len(self.observation_id) > 128:
@@ -189,6 +190,8 @@ class DesktopObservation:
             raise ActionContractError("Observation timestamp is invalid.")
         if not isinstance(self.ttl_seconds, (int, float)) or not 0.1 <= self.ttl_seconds <= 60:
             raise ActionContractError("Observation TTL must be between 0.1 and 60 seconds.")
+        if self.host_fingerprint and not _SHA256_RE.fullmatch(self.host_fingerprint):
+            raise ActionContractError("Host fingerprint must be a SHA-256 hash.")
         expected = self.calculate_fingerprint()
         if self.fingerprint and not hmac.compare_digest(self.fingerprint, expected):
             raise ActionContractError("Observation fingerprint does not match its contents.")
@@ -198,6 +201,7 @@ class DesktopObservation:
         return _digest({
             "window": [self.window.window_id, self.window.process_name, self.window.title_sha256, self.window.bounds],
             "source": self.source.value,
+            "host_fingerprint": self.host_fingerprint,
             "elements": [
                 [e.label_sha256, e.control_type, e.automation_id, e.visible, e.enabled, e.bounds, e.sensitive]
                 for e in self.elements
@@ -221,6 +225,7 @@ class EvidenceReference:
     captured_at_utc: datetime
     expires_at_utc: datetime
     sha256: str = ""
+    host_fingerprint: str = ""
 
     def __post_init__(self) -> None:
         for name in ("evidence_id", "observation_id", "window_id"):
@@ -233,6 +238,8 @@ class EvidenceReference:
         if not isinstance(self.source, EvidenceSource):
             raise ActionContractError("Evidence source is invalid.")
         validate_bounds_rect(self.target_bounds)
+        if self.host_fingerprint and not _SHA256_RE.fullmatch(self.host_fingerprint):
+            raise ActionContractError("Host evidence fingerprint must be a SHA-256 hash.")
         if not isinstance(self.captured_at_utc, datetime) or not isinstance(self.expires_at_utc, datetime):
             raise ActionContractError("Evidence timestamps must be datetimes.")
         if self.captured_at_utc.tzinfo is None or self.expires_at_utc.tzinfo is None:
@@ -253,6 +260,7 @@ class EvidenceReference:
             "fingerprint": self.fingerprint,
             "target_label_sha256": self.target_label_sha256,
             "target_bounds": self.target_bounds,
+            "host_fingerprint": self.host_fingerprint,
             "captured_at_utc": self.captured_at_utc.astimezone(timezone.utc).isoformat(),
             "expires_at_utc": self.expires_at_utc.astimezone(timezone.utc).isoformat(),
         }
