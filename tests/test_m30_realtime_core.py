@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import wraps
+from threading import Event as ThreadEvent
 
 import asyncio
 from datetime import datetime, timedelta, timezone
@@ -878,17 +879,26 @@ async def test_m28_callback_rejects_same_event_loop_thread_and_times_out():
         pass
 
     class Session:
+        def __init__(self):
+            self.cancel_completed = ThreadEvent()
+
         async def submit_scoped_frame(self, _scoped):
-            await asyncio.sleep(1)
-            return True
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.02)
+                self.cancel_completed.set()
+                raise
 
     loop = asyncio.get_running_loop()
+    session = Session()
     with pytest.raises(M28FrameHandoffError, match="worker thread"):
-        submit_scoped_frame_from_m28_callback(Session(), loop, Scoped())
+        submit_scoped_frame_from_m28_callback(session, loop, Scoped())
 
-    callback = make_m28_change_callback(Session(), loop, timeout_seconds=0.05)
-    with pytest.raises(M28FrameHandoffError, match="deadline"):
+    callback = make_m28_change_callback(session, loop, timeout_seconds=0.05)
+    with pytest.raises(M28FrameHandoffError, match="cleanup completed"):
         await asyncio.to_thread(callback, Scoped(), object())
+    assert session.cancel_completed.is_set()
 
 
 @_run_async_test
