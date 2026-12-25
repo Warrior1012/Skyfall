@@ -105,6 +105,9 @@ def test_analyze_screen_refuses_invalid_capture_geometry_before_ocr(monkeypatch)
     frame = np.zeros((10, 10, 3), dtype=np.uint8)
     raw_window = _install_capture(monkeypatch, frame)
     invalid_capture = _grounding_capture()
+    invalid_capture["width"] = int(frame.shape[1])
+    invalid_capture["height"] = int(frame.shape[0])
+    invalid_capture["window_bounds"] = [0, 0, 10, 10]
     invalid_capture.pop("window_bounds")
     import orchestrator.perception.capture as capture_module
     monkeypatch.setattr(
