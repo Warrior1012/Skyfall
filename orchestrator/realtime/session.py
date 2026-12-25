@@ -88,6 +88,7 @@ class RealtimeSession:
         self._lock = asyncio.Lock()
         self._closed_event = asyncio.Event()
         self._cleanup_task = None
+        self._startup_task = None
         self._worker_task = None
         self._deadline_task = None
         self._task_guard_task = None
@@ -148,6 +149,7 @@ class RealtimeSession:
             self._state = RealtimeSessionState.FAILED
             raise RealtimeSessionError("Cloud consent is not accepted in PRIVATE/local mode.")
 
+        self._startup_task = asyncio.current_task()
         try:
             if self._state != RealtimeSessionState.STARTING or self._closing:
                 raise RealtimeSessionError("Realtime session was stopped before provider connection.")
@@ -157,6 +159,7 @@ class RealtimeSession:
                     startup_cancelled = True
                 else:
                     startup_cancelled = False
+                    self._startup_task = None
                     self._state = RealtimeSessionState.RUNNING
                     self._worker_task = asyncio.create_task(
                         self._run_workers(), name="skyfall-m30-provider-workers",
@@ -170,6 +173,8 @@ class RealtimeSession:
             if startup_cancelled:
                 raise RealtimeSessionError("Realtime session was stopped during provider connection.")
         except asyncio.CancelledError:
+            if self._closing:
+                raise RealtimeSessionError("Realtime session was stopped during startup.") from None
             self._failed = True
             self._failure_code = "startup_cancelled"
             await asyncio.shield(self.stop(reason=self._failure_code, preserve_failure=True))
@@ -301,7 +306,7 @@ class RealtimeSession:
 
     async def _cleanup(self, *, reason: str, was_failed: bool, initiator) -> None:
         """Close queues/provider once; do not await the task that initiated Stop."""
-        for task in (self._deadline_task, self._worker_task, self._task_guard_task):
+        for task in (self._startup_task, self._deadline_task, self._worker_task, self._task_guard_task):
             if task is not None and task is not initiator and not task.done():
                 task.cancel()
         try:
@@ -314,7 +319,7 @@ class RealtimeSession:
             except Exception:
                 was_failed = True
 
-            for task in (self._worker_task, self._deadline_task, self._task_guard_task):
+            for task in (self._startup_task, self._worker_task, self._deadline_task, self._task_guard_task):
                 if task is not None and task is not initiator:
                     try:
                         await asyncio.gather(task, return_exceptions=True)
@@ -337,6 +342,7 @@ class RealtimeSession:
                 finally:
                     self._budget_reserved = False
 
+            self._startup_task = None
             self._latest_observation = None
             self._provider_text_tail = ""
             state_value = getattr(getattr(self.task_controller, "state", None), "value", None)
