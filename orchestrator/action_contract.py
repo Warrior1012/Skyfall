@@ -177,6 +177,7 @@ class DesktopObservation:
     ttl_seconds: float
     fingerprint: str = ""
     host_fingerprint: str = ""
+    tree_complete: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.observation_id, str) or not self.observation_id or len(self.observation_id) > 128:
@@ -195,6 +196,8 @@ class DesktopObservation:
             raise ActionContractError("Observation TTL must be between 0.1 and 60 seconds.")
         if self.host_fingerprint and not _SHA256_RE.fullmatch(self.host_fingerprint):
             raise ActionContractError("Host fingerprint must be a SHA-256 hash.")
+        if type(self.tree_complete) is not bool:
+            raise ActionContractError("Observation tree_complete must be boolean.")
         expected = self.calculate_fingerprint()
         if self.fingerprint and not hmac.compare_digest(self.fingerprint, expected):
             raise ActionContractError("Observation fingerprint does not match its contents.")
@@ -205,6 +208,7 @@ class DesktopObservation:
             "window": [self.window.window_id, self.window.process_name, self.window.title_sha256, self.window.bounds],
             "source": self.source.value,
             "host_fingerprint": self.host_fingerprint,
+            "tree_complete": self.tree_complete,
             "elements": [
                 [e.label_sha256, e.control_type, e.automation_id, e.visible, e.enabled, e.bounds, e.sensitive, e.selected]
                 for e in self.elements
