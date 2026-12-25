@@ -453,3 +453,21 @@ def test_m32_failed_second_review_only_removes_its_own_staged_proposal():
     assert retained.call_id == "call-first"
     with pytest.raises(RealtimeOperatorError, match="missing"):
         bridge.take_reviewed_tool(first)
+
+
+def test_m32_l3_text_approval_fails_closed_without_session_vault_preview():
+    from orchestrator.realtime.operator import make_visible_stop_approval_handler, ToolCallReview
+
+    class StopControl:
+        def request_approval(self, proposal, **kwargs):
+            pytest.fail("Approval UI must not open without a safe text preview.")
+
+    handler = make_visible_stop_approval_handler(StopControl())
+    review = ToolCallReview(
+        call_id="call-text", proposal_id="proposal-text",
+        action_type="type_text", target_label="Search",
+        intended_result="Enter user-authorized text", risk_level="L3_EXPLICIT",
+        requires_human=True,
+    )
+    with pytest.raises(RealtimeOperatorError, match="capability-bound local preview"):
+        handler(SimpleNamespace(action_type="type_text"), review)
