@@ -449,10 +449,15 @@ async def test_stop_during_provider_connect_cannot_transition_back_to_running():
             super().__init__()
             self.connect_entered = asyncio.Event()
             self.connect_release = asyncio.Event()
+            self.connect_cancelled = False
 
         async def connect(self, config):
             self.connect_entered.set()
-            await self.connect_release.wait()
+            try:
+                await self.connect_release.wait()
+            except asyncio.CancelledError:
+                self.connect_cancelled = True
+                raise
             self.connected = True
 
         async def close(self):
@@ -472,6 +477,8 @@ async def test_stop_during_provider_connect_cannot_transition_back_to_running():
         await starting
     assert session.state == RealtimeSessionState.STOPPED
     assert provider.closed is True
+    assert provider.connect_cancelled is True
+    assert provider.connected is False
     assert controller.state == TaskState.CANCELLED
 
 
