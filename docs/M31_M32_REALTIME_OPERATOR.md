@@ -34,7 +34,7 @@ Visual hints never become actionable because a model selects them. Only exact UI
 
 M32 is implemented in orchestrator/realtime/operator.py.
 
-CoordinatedRealtimePolicyBridge subclasses the M30 review-only bridge. It retains a bounded one-shot host reference to each reviewed proposal so the execution stage can retrieve exactly the proposal whose digests and evidence were reviewed. A proposal is removed from this bridge store when consumed. The raw media and tool arguments are not added to the provider-facing review object.
+CoordinatedRealtimePolicyBridge subclasses the M30 review-only bridge. It retains a bounded one-shot host reference to each reviewed proposal so the execution stage can retrieve exactly the proposal whose digests and evidence were reviewed. A proposal is removed from this bridge store when consumed or expired; any associated M21 secret handle is discarded when the proposal cannot be executed or after the local dispatcher consumes it. The raw media and tool arguments are not added to the provider-facing review object.
 
 RealtimeActionCoordinator then:
 1. Receives the redacted M30 ToolCallReview.
