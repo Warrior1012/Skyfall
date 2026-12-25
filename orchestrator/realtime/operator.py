@@ -262,17 +262,7 @@ def build_realtime_proposal_factory(
             params = {"control_type": target.control_type}
             if target.automation_id:
                 params["automation_id"] = target.automation_id
-            if target.control_type == "CheckBox":
-                if target.selected is None:
-                    raise RealtimeOperatorError("CheckBox click requires a trusted pre-action selected state.")
-                params["selected_before"] = target.selected
-                postcondition = "The exact CheckBox UIA selected state toggles from its observed pre-action state."
-            elif target.control_type in {"RadioButton", "TabItem"}:
-                if target.selected is not None:
-                    params["selected_before"] = target.selected
-                postcondition = f"The exact {target.control_type} becomes selected after the click."
-            else:
-                postcondition = "The exact UIA target becomes absent in a complete tree, disabled, or hidden."
+            postcondition = "The exact UIA target becomes absent in a complete tree, disabled, or hidden."
             return build_evidence_proposal(
                 observation,
                 action_type="click_control",
