@@ -250,6 +250,62 @@ def test_stop_during_typed_postcondition_verification_remains_authoritative(monk
 
 
 
+def test_postcondition_adapter_failure_blocks_retry_until_reconciliation(monkeypatch):
+    import orchestrator.runtime_control as runtime_control
+    from orchestrator.action_contract import ExecutionMode
+    from orchestrator.approval_review import ApprovalReviewManager, build_evidence_proposal
+    from safety import SafetyGate
+
+    monkeypatch.setattr(runtime_control.sys, "platform", "linux")
+    gate = SafetyGate(None, "PRIVATE")
+    policy = make_policy_gate(gate)
+    controller = TaskController("Inspect current window")
+    before = observation("before-adapter-failure")
+    proposal = build_evidence_proposal(
+        before,
+        action_type="inspect_window",
+        target_label="Current window",
+        intended_result="Inspect current window",
+        postcondition="Current window metadata was inspected",
+        safety_gate=gate,
+    )
+    approvals = ApprovalReviewManager(safety_gate=gate, policy_gate=policy)
+    approvals.register_proposal(proposal)
+    approvals.request_review(proposal.proposal_id)
+    approval = approvals.auto_decision_if_allowed(proposal.proposal_id)
+    backend_calls = []
+
+    hooks = typed_postcondition_hooks()
+    def unavailable_evidence(*_args, **_kwargs):
+        raise RuntimeError("host UIA provider unavailable")
+    hooks["postcondition_evidence_provider"] = unavailable_evidence
+
+    dispatcher = HybridActionDispatcher(
+        mode=ExecutionMode.LIVE,
+        controller=controller,
+        backend=lambda *_args: backend_calls.append("dispatched") or {"ok": True},
+        approval_manager=approvals,
+        input_monitor=UserInputMonitor(controller),
+        safety_gate=gate,
+        policy_gate=policy,
+        release_key=lambda _key: None,
+        release_mouse=lambda _button, _point: None,
+        **hooks,
+    )
+    result = dispatcher.dispatch(proposal, approval=approval, current_observation=before)
+
+    assert result.status == "outcome_unknown"
+    assert result.error_code == "E_POSTCONDITION_UNKNOWN"
+    assert backend_calls == ["dispatched"]
+    assert controller.uncertain_proposal_id == proposal.proposal_id
+    with pytest.raises(RuntimeControlError, match="reconciled"):
+        controller.revise("Continue with another action")
+
+    controller.reconcile_uncertain(proposal.proposal_id, resolution="safe_to_replan")
+    assert controller.uncertain_proposal_id is None
+    assert controller.can_dispatch()
+
+
 def test_held_mouse_release_failure_retains_only_the_exact_failed_item():
     tracker = HeldInputTracker()
     tracker.mouse_down("left", (10, 10))
