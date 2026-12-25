@@ -45,7 +45,7 @@ match = locate_target(
 print(match.candidate_id, match.source, match.control_type)
 print(match.frame_bounds, match.desktop_bounds)
 print(match.observation_id, match.fingerprint)
-print(match.actionable)  # descriptive eligibility only, not an action
+# Locate returns descriptive data only, not an action or permission.
 \`\`\`
 
 \`locate_target(snapshot, target_description, ...)\` accepts a bounded 1–200
@@ -54,7 +54,8 @@ partial/fuzzy matching is deliberately not used. It raises \`GroundingError\`
 for malformed or stale snapshots, identity mismatches, absent targets, and
 ambiguous exact matches. The returned \`GroundingMatch\` contains the candidate
 ID, source, control type, frame/desktop bounds, observation ID, fingerprint,
-and the candidate's existing actionability flag. It has no dispatch behavior.
+and observation identity. It exposes no actionability flag and has no dispatch
+behavior.
 
 The optional expected observation ID and fingerprint must be supplied
 together. Use them when a caller is carrying identity across an API boundary.
