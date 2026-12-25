@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Any, Callable, Mapping
 
 from .contracts import ParamRef, RiskLevel, SideEffect, ValidatedPlan, ValueType
-from .policy import PolicyError, PolicyGate
+from .policy import PolicyError, PolicyGate, TaintLabel
 from .registry import SkillRegistry
 from .skills.base import (
     CancellationToken, ExecutionCancelled, ExecutionContext,
@@ -180,13 +180,16 @@ class Executor:
                 )
                 if source_output is None or source_output.value_type != param.value_type:
                     raise ExecutionError("Dependency output type no longer matches the consumer parameter contract.")
-                if source_output.sensitive:
+                source_taints = self.policy_gate.taint_ledger.get(
+                    raw_value.from_node, raw_value.output_name,
+                )
+                if TaintLabel.SENSITIVE in source_taints:
                     if not param.sensitive or not isinstance(value, SecretParamRef):
                         raise ExecutionError("Sensitive dependency output cannot flow into a non-sensitive parameter.")
                     resolved[name] = value
                     continue
                 if isinstance(value, SecretParamRef):
-                    raise ExecutionError("A secret reference was found for an output not declared sensitive.")
+                    raise ExecutionError("A secret reference was found for an output not tainted sensitive.")
             else:
                 value = _to_plain(raw_value)
             if not self._validate_value(value, param.value_type, workspace):
@@ -234,7 +237,7 @@ class Executor:
         }
 
     def _hydrate_completed_nodes(self, validated_plan, rows, outputs_by_node, workspace) -> None:
-        """Restore outputs and provenance without trusting planner-supplied state."""
+        """Restore safe outputs and provenance; redact any legacy sensitive history."""
         by_id = {row["node_id"]: row for row in rows}
         referenced = {
             value.from_node
@@ -247,20 +250,51 @@ class Executor:
             if row["state"] != "completed":
                 continue
             spec = self.registry.get(node.skill_name)
+
+            known = self.policy_gate.taint_ledger.snapshot()
+            provenance_keys = {(node.node_id, output.name) for output in spec.outputs}
+            present = provenance_keys & set(known)
+            if present and present != provenance_keys:
+                raise ExecutionError("Completed node has incomplete output provenance; safe resume is unavailable.")
+            if not present:
+                output_taints = self.policy_gate.record_node_outputs(node)
+            else:
+                output_taints = {
+                    output.name: self.policy_gate.taint_ledger.get(node.node_id, output.name)
+                    for output in spec.outputs
+                }
+            sensitive_names = {
+                output.name for output in spec.outputs
+                if output.sensitive or TaintLabel.SENSITIVE in output_taints[output.name]
+            }
+
             if node.node_id in outputs_by_node:
                 outputs = outputs_by_node[node.node_id]
+                for name in sensitive_names:
+                    if name in outputs and not isinstance(outputs[name], SecretParamRef):
+                        raise ExecutionError("Sensitive output remained in plain executor memory; refusing resume.")
             elif row["output_json"]:
                 try:
                     outputs = json.loads(row["output_json"])
                 except (TypeError, json.JSONDecodeError):
                     raise ExecutionError("Persisted node outputs are corrupt; refusing resume.") from None
+                if not isinstance(outputs, dict):
+                    raise ExecutionError("Persisted node outputs have an invalid shape.")
+                # Remove output values written by older versions before the
+                # current taint metadata classified them as sensitive.
+                legacy_sensitive = sensitive_names & set(outputs)
+                if legacy_sensitive:
+                    self.state_store.redact_node_outputs(
+                        validated_plan.plan and next(iter(by_id.values())).get("plan_id", "") or "",
+                        node.node_id, legacy_sensitive,
+                    )
+                    for name in legacy_sensitive:
+                        outputs.pop(name, None)
                 expected_keys = {output.name for output in spec.outputs}
                 missing = expected_keys - set(outputs)
                 unexpected = set(outputs) - expected_keys
-                sensitive_missing = {
-                    output.name for output in spec.outputs if output.sensitive
-                } & missing
-                non_sensitive_missing = missing - sensitive_missing
+                sensitive_missing = sensitive_names & missing
+                non_sensitive_missing = missing - sensitive_names
                 if unexpected or non_sensitive_missing:
                     raise ExecutionError("Completed node output set no longer matches its skill contract.")
                 if sensitive_missing and node.node_id in referenced:
@@ -274,25 +308,21 @@ class Executor:
                 outputs_by_node[node.node_id] = outputs
             elif spec.outputs and node.node_id in referenced:
                 raise ExecutionError(
-                    "Completed dependency outputs were not persisted; safe resume is unavailable in this privacy mode."
+                    "Completed dependency outputs were intentionally redacted; safe resume is unavailable."
                 )
             else:
                 outputs = {}
                 outputs_by_node[node.node_id] = outputs
+
             expected_keys = {output.name for output in spec.outputs}
             missing = expected_keys - set(outputs)
-            missing_sensitive = {
-                output.name for output in spec.outputs if output.sensitive
-            } & missing
-            if missing - missing_sensitive:
+            sensitive_missing = sensitive_names & missing
+            if missing - sensitive_names:
                 raise ExecutionError("Completed node output set no longer matches its skill contract.")
-            if missing_sensitive and node.node_id in referenced:
+            if sensitive_missing and node.node_id in referenced:
                 raise ExecutionError(
-                    "Sensitive dependency outputs were intentionally redacted from history; safe resume is unavailable."
+                    "Sensitive dependency outputs were intentionally redacted; safe resume is unavailable."
                 )
-            known = self.policy_gate.taint_ledger.snapshot()
-            if any((node.node_id, output.name) not in known for output in spec.outputs):
-                self.policy_gate.record_node_outputs(node)
 
     def _pause(self, plan_id: str, completed: list[str], node_id: str, error_code: str | None = None):
         self.state_store.set_plan_status(plan_id, "paused", event_code="EXECUTION_PAUSED")
@@ -476,11 +506,16 @@ class Executor:
                             size_bytes=artifact.size_bytes,
                             node_id=node.node_id,
                         )
-                self.policy_gate.record_node_outputs(node)
+                output_taints = self.policy_gate.record_node_outputs(node)
+                sensitive_output_names = {
+                    output_spec.name for output_spec in spec.outputs
+                    if output_spec.sensitive
+                    or TaintLabel.SENSITIVE in output_taints[output_spec.name]
+                }
                 durable_outputs = {
                     output_spec.name: outputs[output_spec.name]
                     for output_spec in spec.outputs
-                    if not output_spec.sensitive
+                    if output_spec.name not in sensitive_output_names
                 }
                 self.state_store.transition_node(
                     plan_id, node.node_id, "completed", output=durable_outputs,
