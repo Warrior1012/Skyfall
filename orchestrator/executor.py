@@ -1,0 +1,453 @@
+"""Sequential, policy-gated V4 plan executor.
+
+The executor accepts only ValidatedPlan objects and pre-registered skill
+bindings. It never interprets shell strings or imports skills from plan data.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import math
+from types import MappingProxyType
+from typing import Any, Callable, Mapping
+
+from .contracts import ParamRef, RiskLevel, SideEffect, ValidatedPlan, ValueType
+from .policy import PolicyError, PolicyGate
+from .registry import SkillRegistry
+from .skills.base import (
+    CancellationToken, ExecutionCancelled, ExecutionContext,
+    SkillBindingError, SkillRuntimeRegistry,
+)
+from .state import StateError, StateStore
+from .workspace import Workspace, WorkspaceError
+from .gpu import GpuError, GpuLeaseManager
+
+
+class ExecutionError(RuntimeError):
+    """A plan cannot be executed safely or a skill failed verification."""
+
+
+@dataclass(frozen=True)
+class ExecutionResult:
+    plan_id: str
+    status: str
+    completed_nodes: tuple[str, ...]
+    failed_node: str | None = None
+    error_code: str | None = None
+
+
+ApprovalHandler = Callable[[object], str | bool | None]
+
+
+def _to_plain(value: Any) -> Any:
+    if isinstance(value, ParamRef):
+        raise ExecutionError("Unresolved ParamRef reached the skill boundary.")
+    if isinstance(value, Mapping):
+        return {key: _to_plain(child) for key, child in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_to_plain(child) for child in value]
+    return value
+
+
+def _json_safe(value: Any) -> bool:
+    try:
+        json.dumps(_to_plain(value), ensure_ascii=False, allow_nan=False)
+        return True
+    except (TypeError, ValueError, ExecutionError):
+        return False
+
+
+class Executor:
+    """Runs validated DAG nodes sequentially on one foreground desktop/runtime."""
+
+    def __init__(
+        self,
+        registry: SkillRegistry,
+        state_store: StateStore,
+        policy_gate: PolicyGate,
+        runtime: SkillRuntimeRegistry,
+        gpu_manager: GpuLeaseManager | None = None,
+    ):
+        if not isinstance(registry, SkillRegistry) or not registry.frozen:
+            raise ExecutionError("Executor requires a frozen SkillRegistry.")
+        if not isinstance(state_store, StateStore):
+            raise ExecutionError("Executor requires a V4 StateStore.")
+        if not isinstance(policy_gate, PolicyGate) or policy_gate.registry.digest != registry.digest:
+            raise ExecutionError("PolicyGate registry does not match the executor registry.")
+        if not isinstance(runtime, SkillRuntimeRegistry) or not runtime.frozen:
+            raise ExecutionError("Executor requires frozen runtime skill bindings.")
+        if runtime.contract_registry.digest != registry.digest:
+            raise ExecutionError("Runtime bindings were created for a different registry.")
+        self.registry = registry
+        self.state_store = state_store
+        self.policy_gate = policy_gate
+        if gpu_manager is not None and not isinstance(gpu_manager, GpuLeaseManager):
+            raise ExecutionError("gpu_manager must be a GpuLeaseManager.")
+        self.runtime = runtime
+        self.gpu_manager = gpu_manager
+        self._session_outputs: dict[str, dict[str, dict[str, Any]]] = {}
+
+    @staticmethod
+    def _validate_value(value: Any, expected: ValueType, workspace: Workspace) -> bool:
+        if expected == ValueType.STRING:
+            return isinstance(value, str) and len(value) <= 16 * 1024
+        if expected == ValueType.ARTIFACT:
+            if not isinstance(value, str):
+                return False
+            try:
+                workspace.describe(value)
+                return True
+            except WorkspaceError:
+                return False
+        if expected == ValueType.PATH:
+            if not isinstance(value, str):
+                return False
+            try:
+                workspace.safe_path(value)
+                return True
+            except WorkspaceError:
+                return False
+        if expected == ValueType.INTEGER:
+            return type(value) is int
+        if expected == ValueType.NUMBER:
+            return type(value) in (int, float) and math.isfinite(value)
+        if expected == ValueType.BOOLEAN:
+            return type(value) is bool
+        if expected == ValueType.JSON:
+            return _json_safe(value)
+        return False
+
+    def _resolve_params(self, node, outputs_by_node, workspace) -> dict[str, Any]:
+        spec = self.registry.get(node.skill_name)
+        param_specs = {param.name: param for param in spec.params}
+        resolved = {}
+        for name, raw_value in node.params.items():
+            if isinstance(raw_value, ParamRef):
+                source_outputs = outputs_by_node.get(raw_value.from_node)
+                if source_outputs is None or raw_value.output_name not in source_outputs:
+                    raise ExecutionError(
+                        f"Dependency output {raw_value.from_node}.{raw_value.output_name} is unavailable."
+                    )
+                value = source_outputs[raw_value.output_name]
+            else:
+                value = _to_plain(raw_value)
+            param = param_specs[name]
+            if not self._validate_value(value, param.value_type, workspace):
+                raise ExecutionError(f"Resolved input {spec.name}.{name} failed its declared type check.")
+            if isinstance(value, str) and param.max_length is not None and len(value) > param.max_length:
+                raise ExecutionError(f"Resolved input {spec.name}.{name} exceeds its length limit.")
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                if param.minimum is not None and value < param.minimum:
+                    raise ExecutionError(f"Resolved input {spec.name}.{name} is below its minimum.")
+                if param.maximum is not None and value > param.maximum:
+                    raise ExecutionError(f"Resolved input {spec.name}.{name} exceeds its maximum.")
+            if param.choices and value not in param.choices:
+                raise ExecutionError(f"Resolved input {spec.name}.{name} is not an allowed choice.")
+            resolved[name] = value
+        return resolved
+
+    def _validate_outputs(
+        self, node_id, spec, raw_outputs, workspace, *, allow_missing_sensitive: bool = False,
+    ) -> dict[str, Any]:
+        if not isinstance(raw_outputs, Mapping):
+            raise ExecutionError("Skill execute() must return a mapping of declared outputs.")
+        expected = {item.name: item for item in spec.outputs}
+        actual = set(raw_outputs)
+        if allow_missing_sensitive:
+            allowed = {name for name, output in expected.items() if output.sensitive}
+            if actual - set(expected) or (set(expected) - actual) - allowed:
+                raise ExecutionError("Skill outputs do not match the registered output contract.")
+        elif actual != set(expected):
+            raise ExecutionError("Skill outputs do not exactly match the registered output contract.")
+        outputs = {}
+        for name, value in raw_outputs.items():
+            plain = _to_plain(value)
+            output_spec = expected[name]
+            if not self._validate_value(plain, output_spec.value_type, workspace):
+                raise ExecutionError(f"Output {node_id}.{name} failed its declared type check.")
+            outputs[name] = plain
+        if not _json_safe(outputs):
+            raise ExecutionError("Skill outputs are not finite JSON-safe values.")
+        return outputs
+
+    @staticmethod
+    def _safe_to_retry(spec) -> bool:
+        return spec.idempotent and spec.side_effect in {
+            SideEffect.NONE, SideEffect.WORKSPACE_WRITE,
+        }
+
+    def _hydrate_completed_nodes(self, validated_plan, rows, outputs_by_node, workspace) -> None:
+        """Restore outputs and provenance without trusting planner-supplied state."""
+        by_id = {row["node_id"]: row for row in rows}
+        referenced = {
+            value.from_node
+            for node in validated_plan.ordered_nodes
+            for value in node.params.values()
+            if isinstance(value, ParamRef)
+        }
+        for node in validated_plan.ordered_nodes:
+            row = by_id[node.node_id]
+            if row["state"] != "completed":
+                continue
+            spec = self.registry.get(node.skill_name)
+            if node.node_id in outputs_by_node:
+                outputs = outputs_by_node[node.node_id]
+            elif row["output_json"]:
+                try:
+                    outputs = json.loads(row["output_json"])
+                except (TypeError, json.JSONDecodeError):
+                    raise ExecutionError("Persisted node outputs are corrupt; refusing resume.") from None
+                expected_keys = {output.name for output in spec.outputs}
+                missing = expected_keys - set(outputs)
+                unexpected = set(outputs) - expected_keys
+                sensitive_missing = {
+                    output.name for output in spec.outputs if output.sensitive
+                } & missing
+                non_sensitive_missing = missing - sensitive_missing
+                if unexpected or non_sensitive_missing:
+                    raise ExecutionError("Completed node output set no longer matches its skill contract.")
+                if sensitive_missing and node.node_id in referenced:
+                    raise ExecutionError(
+                        "Sensitive dependency outputs were intentionally redacted from history; safe resume is unavailable."
+                    )
+                outputs = self._validate_outputs(
+                    node.node_id, spec, outputs, workspace,
+                    allow_missing_sensitive=bool(sensitive_missing),
+                )
+                outputs_by_node[node.node_id] = outputs
+            elif spec.outputs and node.node_id in referenced:
+                raise ExecutionError(
+                    "Completed dependency outputs were not persisted; safe resume is unavailable in this privacy mode."
+                )
+            else:
+                outputs = {}
+                outputs_by_node[node.node_id] = outputs
+            expected_keys = {output.name for output in spec.outputs}
+            missing = expected_keys - set(outputs)
+            missing_sensitive = {
+                output.name for output in spec.outputs if output.sensitive
+            } & missing
+            if missing - missing_sensitive:
+                raise ExecutionError("Completed node output set no longer matches its skill contract.")
+            if missing_sensitive and node.node_id in referenced:
+                raise ExecutionError(
+                    "Sensitive dependency outputs were intentionally redacted from history; safe resume is unavailable."
+                )
+            known = self.policy_gate.taint_ledger.snapshot()
+            if any((node.node_id, output.name) not in known for output in spec.outputs):
+                self.policy_gate.record_node_outputs(node)
+
+    def _pause(self, plan_id: str, completed: list[str], node_id: str, error_code: str | None = None):
+        self.state_store.set_plan_status(plan_id, "paused", event_code="EXECUTION_PAUSED")
+        return ExecutionResult(plan_id, "paused", tuple(completed), node_id, error_code)
+
+    def run(
+        self,
+        validated_plan: ValidatedPlan,
+        *,
+        plan_id: str,
+        workspace: Workspace,
+        approval_handler: ApprovalHandler | None = None,
+        cancellation: CancellationToken | None = None,
+        resume: bool = False,
+    ) -> ExecutionResult:
+        if not isinstance(validated_plan, ValidatedPlan):
+            raise ExecutionError("Executor accepts only a ValidatedPlan.")
+        if not isinstance(workspace, Workspace):
+            raise ExecutionError("A task-scoped Workspace is required.")
+        if validated_plan.registry_digest != self.registry.digest:
+            raise ExecutionError("Plan registry digest is stale; revalidate before execution.")
+        stored = self.state_store.get_plan(plan_id)
+        if stored is None:
+            raise ExecutionError("Plan is not present in the durable V4 state store.")
+        if stored["plan_digest"] != validated_plan.digest or stored["registry_digest"] != self.registry.digest:
+            raise ExecutionError("Persisted plan or registry digest mismatch.")
+        status = stored["status"]
+        if status == "paused":
+            if not resume:
+                return ExecutionResult(plan_id, "paused", ())
+            self.state_store.set_plan_status(plan_id, "validated", event_code="USER_RESUMED_PLAN")
+        elif status != "validated":
+            raise ExecutionError(f"Plan in state {status!r} cannot be started by this executor.")
+        token = cancellation or CancellationToken()
+        outputs_by_node = self._session_outputs.setdefault(plan_id, {})
+        completed: list[str] = []
+        try:
+            self.state_store.set_plan_status(plan_id, "running")
+            rows = self.state_store.list_nodes(plan_id)
+            self._hydrate_completed_nodes(validated_plan, rows, outputs_by_node, workspace)
+        except (StateError, ExecutionError, WorkspaceError) as exc:
+            current = self.state_store.get_plan(plan_id)
+            if current and current["status"] == "running":
+                self.state_store.set_plan_status(plan_id, "interrupted", event_code="EXECUTOR_PREFLIGHT_FAILED")
+            raise ExecutionError(str(exc)) from None
+
+        for node in validated_plan.ordered_nodes:
+            current_rows = {row["node_id"]: row for row in self.state_store.list_nodes(plan_id)}
+            current_row = current_rows[node.node_id]
+            if current_row["state"] == "completed":
+                completed.append(node.node_id)
+                continue
+            if current_row["state"] not in {"pending", "awaiting_approval"}:
+                self.state_store.set_plan_status(plan_id, "interrupted", event_code="EXECUTOR_NODE_STATE_UNSAFE")
+                return ExecutionResult(plan_id, "interrupted", tuple(completed), node.node_id, "E_EXEC_STATE")
+            for dependency in node.depends_on:
+                if current_rows[dependency]["state"] != "completed":
+                    self.state_store.transition_node(
+                        plan_id, node.node_id, "blocked", error_code="E_EXEC_DEPENDENCY",
+                    )
+                    self.state_store.set_plan_status(plan_id, "blocked", event_code="DEPENDENCY_NOT_COMPLETED")
+                    return ExecutionResult(plan_id, "blocked", tuple(completed), node.node_id, "E_EXEC_DEPENDENCY")
+
+            spec = self.registry.get(node.skill_name)
+            if spec.requires_gpu and self.gpu_manager is None:
+                self.state_store.transition_node(plan_id, node.node_id, "blocked", error_code="E_GPU_MANAGER_MISSING")
+                self.state_store.set_plan_status(plan_id, "blocked", event_code="GPU_MANAGER_MISSING")
+                return ExecutionResult(plan_id, "blocked", tuple(completed), node.node_id, "E_GPU_MANAGER_MISSING")
+            try:
+                # Resolve the trusted implementation before asking for approval or
+                # marking the node running; a missing adapter must not strand a task.
+                binding = self.runtime.get(node.skill_name)
+                resolved = self._resolve_params(node, outputs_by_node, workspace)
+                decision = self.policy_gate.assess(
+                    plan_digest=validated_plan.digest,
+                    plan_id=plan_id,
+                    node=node,
+                    resolved_params=resolved,
+                    context_text=" ".join([node.skill_name] + [
+                        value for value in resolved.values() if isinstance(value, str)
+                    ]),
+                )
+            except (ExecutionError, PolicyError, WorkspaceError, SkillBindingError) as exc:
+                state = current_row["state"]
+                if state in {"pending", "awaiting_approval"}:
+                    self.state_store.transition_node(plan_id, node.node_id, "blocked", error_code="E_EXEC_POLICY")
+                self.state_store.set_plan_status(plan_id, "blocked", event_code="POLICY_REJECTED")
+                return ExecutionResult(plan_id, "blocked", tuple(completed), node.node_id, "E_EXEC_POLICY")
+
+            if decision.blocked:
+                self.state_store.transition_node(plan_id, node.node_id, "blocked", error_code="E_EXEC_BLOCKED")
+                self.state_store.set_plan_status(plan_id, "blocked", event_code="POLICY_BLOCKED")
+                return ExecutionResult(plan_id, "blocked", tuple(completed), node.node_id, "E_EXEC_BLOCKED")
+
+            if decision.requires_approval:
+                if current_row["state"] == "pending":
+                    self.state_store.transition_node(plan_id, node.node_id, "awaiting_approval")
+                if approval_handler is None:
+                    return self._pause(plan_id, completed, node.node_id, "E_EXEC_APPROVAL_REQUIRED")
+                try:
+                    approval_id = approval_handler(decision)
+                except Exception:
+                    return self._pause(plan_id, completed, node.node_id, "E_EXEC_APPROVAL_UI")
+                if approval_id is None:
+                    return self._pause(plan_id, completed, node.node_id, "E_EXEC_APPROVAL_REQUIRED")
+                if approval_id is False:
+                    self.state_store.transition_node(plan_id, node.node_id, "cancelled", error_code="E_EXEC_USER_DECLINED")
+                    self.state_store.set_plan_status(plan_id, "cancelled", event_code="USER_DECLINED_APPROVAL")
+                    return ExecutionResult(plan_id, "cancelled", tuple(completed), node.node_id, "E_EXEC_USER_DECLINED")
+                if not isinstance(approval_id, str):
+                    return self._pause(plan_id, completed, node.node_id, "E_EXEC_APPROVAL_INVALID")
+                try:
+                    receipt = self.policy_gate.consume_approval(decision, approval_id)
+                except PolicyError:
+                    return self._pause(plan_id, completed, node.node_id, "E_EXEC_APPROVAL_INVALID")
+            else:
+                receipt = self.policy_gate.automatic_receipt(decision)
+
+            try:
+                token.check()
+            except (ExecutionCancelled, KeyboardInterrupt):
+                token.cancel()
+                state = current_row["state"]
+                if state in {"pending", "awaiting_approval"}:
+                    self.state_store.transition_node(plan_id, node.node_id, "cancelled", error_code="E_EXEC_CANCELLED")
+                self.state_store.set_plan_status(plan_id, "cancelled", event_code="TASK_CANCELLED_BEFORE_SKILL")
+                return ExecutionResult(plan_id, "cancelled", tuple(completed), node.node_id, "E_EXEC_CANCELLED")
+
+            gpu_lease = None
+            if spec.requires_gpu:
+                try:
+                    gpu_lease = self.gpu_manager.acquire(
+                        plan_id, node.node_id, requested_vram_mb=spec.gpu_memory_mb,
+                    )
+                except GpuError:
+                    return self._pause(plan_id, completed, node.node_id, "E_GPU_UNAVAILABLE")
+            try:
+                binding_version = binding.version
+                if binding_version != spec.version:
+                    raise SkillBindingError(f"Runtime version drift for {node.skill_name}.")
+                context = ExecutionContext(
+                    plan_id=plan_id,
+                    node_id=node.node_id,
+                    workspace=workspace,
+                    cancellation=token,
+                    policy_receipt=receipt,
+                    gpu_lease=gpu_lease,
+                )
+                immutable_params = MappingProxyType(dict(resolved))
+                self.state_store.transition_node(plan_id, node.node_id, "running")
+                raw_outputs = binding.execute(context, immutable_params)
+                token.check()
+                outputs = self._validate_outputs(node.node_id, spec, raw_outputs, workspace)
+                if binding.verify is not None:
+                    verified = binding.verify(context, immutable_params, MappingProxyType(outputs))
+                    if verified is not True:
+                        raise ExecutionError(f"Post-condition verification failed for {node.node_id}.")
+                if gpu_lease is not None:
+                    gpu_lease.release()
+                    gpu_lease = None
+                # Register only verified workspace artifacts (never arbitrary paths).
+                for output_spec in spec.outputs:
+                    if output_spec.value_type == ValueType.ARTIFACT:
+                        artifact = workspace.describe(outputs[output_spec.name])
+                        self.state_store.add_artifact(
+                            plan_id,
+                            relative_path=artifact.relative_path,
+                            sha256=artifact.sha256,
+                            size_bytes=artifact.size_bytes,
+                            node_id=node.node_id,
+                        )
+                self.policy_gate.record_node_outputs(node)
+                durable_outputs = {
+                    output_spec.name: outputs[output_spec.name]
+                    for output_spec in spec.outputs
+                    if not output_spec.sensitive
+                }
+                self.state_store.transition_node(
+                    plan_id, node.node_id, "completed", output=durable_outputs,
+                )
+                outputs_by_node[node.node_id] = outputs
+                completed.append(node.node_id)
+            except (ExecutionCancelled, KeyboardInterrupt):
+                token.cancel()
+                if gpu_lease is not None:
+                    try:
+                        gpu_lease.release()
+                    except GpuError:
+                        pass
+                safe = self._safe_to_retry(spec)
+                target_state = "cancelled" if safe else "outcome_unknown"
+                plan_state = "cancelled" if safe else "interrupted"
+                self.state_store.transition_node(
+                    plan_id, node.node_id, target_state, error_code="E_EXEC_CANCELLED",
+                )
+                self.state_store.set_plan_status(plan_id, plan_state, event_code="SKILL_CANCELLED")
+                return ExecutionResult(plan_id, plan_state, tuple(completed), node.node_id, "E_EXEC_CANCELLED")
+            except Exception as exc:
+                if gpu_lease is not None:
+                    try:
+                        gpu_lease.release()
+                    except GpuError:
+                        pass
+                safe = self._safe_to_retry(spec)
+                target_state = "failed" if safe else "outcome_unknown"
+                plan_state = "failed" if safe else "interrupted"
+                self.state_store.transition_node(
+                    plan_id, node.node_id, target_state,
+                    error_code="E_EXEC_SKILL_FAILED",
+                )
+                self.state_store.set_plan_status(plan_id, plan_state, event_code="SKILL_FAILED")
+                return ExecutionResult(plan_id, plan_state, tuple(completed), node.node_id, "E_EXEC_SKILL_FAILED")
+
+        self.state_store.set_plan_status(plan_id, "completed")
+        return ExecutionResult(plan_id, "completed", tuple(completed))

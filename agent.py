@@ -1,4 +1,4 @@
-"""CLI entry point for Skyfall V2 desktop automation."""
+"""CLI entry point for Skyfall (V3: desktop automation, hands-free voice, creator tools)."""
 import sys
 import json
 import ctypes
@@ -12,6 +12,9 @@ import tools
 import desktop_automation
 import visual_perception
 import input_automation
+import creator
+from creator_common import CreatorError
+from voice_input import VoiceInputError
 
 
 ACTION_LAYER = {
@@ -38,7 +41,13 @@ ACTION_LAYER = {
     "detect_visual_controls": "VISUAL_AI",
     "detect_visual_controls_for_app": "VISUAL_AI",
     "voice_input": "VOICE_LOCAL",
+    "voice_session": "VOICE_LOCAL",
+    **{name: "CREATOR" for name in creator.CREATOR_ACTIONS},
 }
+
+
+def _is_windows() -> bool:
+    return sys.platform == "win32"
 
 
 def _configure_utf8_console():
@@ -56,6 +65,15 @@ def _safe_db(fn, *args, **kwargs):
         fn(*args, **kwargs)
     except Exception as db_exc:
         print(f"[DB warning] Could not record event: {type(db_exc).__name__}")
+
+
+def _permission_target(action: str, args: dict, default_target: str) -> str:
+    """Use the object being clicked as the permission target, not its containing window."""
+    if action == "click_ocr_text":
+        return str(args.get("text") or "")
+    if action in {"click_control", "click_control_in_app", "click_control_expect_text"}:
+        return str(args.get("target") or default_target or "")
+    return str(default_target or "")
 
 
 def _prompt_confirmation(level: PermissionLevel, action: str, target: str) -> str:
@@ -119,6 +137,29 @@ def _prompt_file_choice(matches, stop_check=None):
         print(f"Enter a number from 0 to {len(matches)}.")
 
 
+class ConsoleUI:
+    """Typed prompts and printed results. VoiceInteraction offers the same methods by voice."""
+    watcher = None
+
+    def confirm(self, level, action, target):
+        return _prompt_confirmation(level, action, target)
+
+    def choose_path(self, matches, stop_check=None):
+        return _prompt_path_choice(matches, stop_check=stop_check)
+
+    def choose_file(self, matches, stop_check=None):
+        return _prompt_file_choice(matches, stop_check=stop_check)
+
+    def say(self, text):
+        print(text)
+
+    def report(self, action, result):
+        print(result)
+
+    def error(self, message, spoken=None):
+        print(message)
+
+
 def _set_per_monitor_dpi_awareness():
     """Request Per-Monitor V2 coordinates before UIA or DXcam initialization."""
     try:
@@ -132,8 +173,8 @@ def main():
     _set_per_monitor_dpi_awareness()
     _configure_utf8_console()
 
-    if sys.platform != "win32":
-        print("Skyfall V2 currently requires Windows 10/11.")
+    if not _is_windows():
+        print("Skyfall currently requires Windows 10/11.")
         return
 
     config = load_config()
@@ -146,22 +187,42 @@ def main():
     stop = StopController()
     hotkey_ok = stop.start_global_hotkey(enable_esc_double_tap=True)
 
-    print(f"\nSkyfall V2.0-alpha | {safety.privacy_mode.value} MODE")
+    print(f"\nSkyfall V3 | {safety.privacy_mode.value} MODE")
     print(f"Database: {DB_PATH}")
-    print('Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | detect visual controls [for <app>] | capture screen | click control <exact name> | type text "..." in <app> | press keys CTRL+S in <app> | scroll down 3 in <app> | click point x,y in <app> | click text "..." in <app> | open app/folder/file/URL | search files | voice | stop | exit')
+    print('Commands: list windows | inspect app <name or pid:N> | focus app <name> | analyze screen [for <app>] | click control <name> in <app> expect text <text> | capture screen for <app> | click control <name> in <app> | inspect window | analyze screen | detect visual controls [for <app>] | capture screen | click control <exact name> | type text "..." in <app> | press keys CTRL+S in <app> | scroll down 3 in <app> | click point x,y in <app> | click text "..." in <app> | open app/folder/file/URL | search files | voice | voice session | video info/trim/audio/vertical/compress/frame <file> | make html/thumbnail/blender ... | stop | exit')
     if hotkey_ok:
         print("Global stop: Ctrl+Alt+Esc or double-tap Esc")
     else:
         print(f"Global hotkey unavailable ({stop.hotkey_error}); use the stop command or Ctrl+C.")
-    print("V2 desktop observation is privacy-gated. Screen frames stay in memory and are not saved.\n")
+    print("Desktop observation is privacy-gated. Screen frames stay in memory and are not saved.\n")
+
+    ui = ConsoleUI()
+    voice_session = None
+    make_watcher = None
+    pending = ["voice session"] if "--voice" in sys.argv[1:] else []
 
     try:
         while True:
-            try:
-                instruction = input("You > ").strip()
-            except (KeyboardInterrupt, EOFError):
-                print("\nExiting.")
-                break
+            if voice_session is not None:
+                try:
+                    instruction = voice_session.next_instruction()
+                except (KeyboardInterrupt, EOFError):
+                    instruction = None
+                except VoiceInputError as exc:
+                    print(f"Voice session error: {exc}")
+                    instruction = None
+                if instruction is None:
+                    ui.say("Voice control is off. You can type commands again.")
+                    voice_session, make_watcher, ui = None, None, ConsoleUI()
+                    continue
+            elif pending:
+                instruction = pending.pop(0)
+            else:
+                try:
+                    instruction = input("You > ").strip()
+                except (KeyboardInterrupt, EOFError):
+                    print("\nExiting.")
+                    break
 
             if not instruction:
                 continue
@@ -173,10 +234,10 @@ def main():
             if action == "voice_input":
                 # Clear a previous stop before starting a new, explicitly requested command.
                 stop.reset()
-                voice_confirmation = _prompt_confirmation(
+                voice_confirmation = ui.confirm(
                     PermissionLevel.L2_CONFIRM, "voice_input", "local microphone"
                 )
-                from voice_input import listen_and_transcribe, VoiceInputError
+                from voice_input import listen_and_transcribe
                 try:
                     safety.authorize_action(
                         "voice_input", instruction="explicit local voice capture",
@@ -195,12 +256,35 @@ def main():
                 if action in {"unknown", "voice_input"}:
                     print("The spoken instruction is not a supported Skyfall command. Nothing was executed.")
                     continue
+            if action == "exit_voice":
+                print("No voice session is active.")
+                continue
+            if action == "voice_session":
+                if voice_session is not None:
+                    print("A voice session is already active.")
+                    continue
+                stop.reset()
+                consent = ConsoleUI().confirm(PermissionLevel.L2_CONFIRM, "voice_session", "local microphone")
+                try:
+                    safety.authorize_action(
+                        "voice_session", instruction="hands-free local voice session",
+                        confirmation=consent, target="local microphone",
+                    )
+                    stop.check()
+                    from voice_session import preflight, start_voice_runtime
+                    preflight()
+                    voice_session, ui, make_watcher = start_voice_runtime(stop)
+                except (SafetyError, VoiceInputError) as exc:
+                    print(f"Voice session not started: {exc}")
+                    continue
+                ui.say("Skyfall voice control is on. Say Skyfall, then your command. Say Skyfall exit voice to leave.")
+                continue
             if action == "stop":
                 stop.request_stop()
                 print("Stop requested. Any active loop will cancel; run a new command to continue or type exit.")
                 continue
             if action == "unknown":
-                print("I don't have a supported Skyfall V2.0-alpha tool for that instruction. Nothing was executed.")
+                print("I don't have a supported Skyfall tool for that instruction. Nothing was executed.")
                 continue
 
             task_id = str(uuid.uuid4())
@@ -208,6 +292,7 @@ def main():
             layer = ACTION_LAYER.get(action, "PYTHON_SCRIPT")
             level = PermissionLevel.L2_CONFIRM
             task_created = False
+            watcher = None
 
             try:
                 db.create_task(
@@ -219,19 +304,29 @@ def main():
                 task_created = True
                 stop.reset()
 
-                level = safety.classify_permission(action, instruction=instruction, target=target)
+                policy_target = _permission_target(action, route["args"], target)
+                level = safety.classify_permission(action, instruction=instruction, target=policy_target)
                 confirmation = None
                 if level in (PermissionLevel.L2_CONFIRM, PermissionLevel.L3_EXPLICIT):
-                    confirmation = _prompt_confirmation(level, action, target)
+                    shown_target = policy_target or target
+                    app_query = route["args"].get("app")
+                    if app_query:
+                        shown_target = f"{shown_target} in {app_query}" if policy_target and policy_target != app_query else target
+                        window_note = desktop_automation.describe_target(app_query)
+                        if window_note:
+                            shown_target = f"{shown_target} -> {window_note}"
+                    confirmation = ui.confirm(level, action, shown_target)
 
                 level = safety.authorize_action(
                     action,
                     instruction=instruction,
                     confirmation=confirmation,
-                    target=target,
+                    target=policy_target,
                     task_id=task_id,
                 )
                 stop.check()
+                if voice_session is not None and make_watcher is not None:
+                    watcher = make_watcher().start()   # a spoken "stop" now cancels the action
 
                 if action == "list_windows":
                     observation = desktop_automation.list_windows(safety, stop_check=stop.check)
@@ -401,9 +496,10 @@ def main():
                         route["args"]["text"], safety, target=route["args"]["app"],
                         stop_check=stop.check,
                     )
-                    result = f"Clicked the unique OCR match {input_result['matched_text']!r} in {input_result['window']['title']}."
+                    result = f"Clicked the unique OCR match in {input_result['window']['title']}."
                     verification = "not_checked"
-                    details = {"matched_text": input_result["matched_text"], "ocr_confidence": input_result["ocr_confidence"], "verification": input_result["verification"]}
+                    # OCR contents may include credentials or private messages. Never persist them.
+                    details = {"unique_ocr_match": True, "ocr_confidence": input_result["ocr_confidence"], "verification": input_result["verification"]}
                 elif action == "click_point":
                     input_result = input_automation.click_point(
                         route["args"]["x"], route["args"]["y"], safety,
@@ -432,7 +528,7 @@ def main():
                             stop_check=stop.check,
                         )
                     except tools.AmbiguousPathError as exc:
-                        selected = _prompt_path_choice(exc.matches, stop_check=stop.check)
+                        selected = ui.choose_path(exc.matches, stop_check=stop.check)
                         if selected is None:
                             raise tools.SelectionCancelled("Folder selection cancelled.")
                         result = tools.open_path(
@@ -454,7 +550,7 @@ def main():
                         verification = "passed"
                         details = {"match_count": 0}
                     else:
-                        selected = _prompt_file_choice(found, stop_check=stop.check)
+                        selected = ui.choose_file(found, stop_check=stop.check)
                         if selected is None:
                             raise tools.SelectionCancelled("File selection cancelled.")
 
@@ -466,7 +562,7 @@ def main():
                         )
                         open_confirmation = None
                         if open_level in (PermissionLevel.L2_CONFIRM, PermissionLevel.L3_EXPLICIT):
-                            open_confirmation = _prompt_confirmation(
+                            open_confirmation = ui.confirm(
                                 open_level, "open_path", selected
                             )
                         safety.authorize_action(
@@ -492,6 +588,11 @@ def main():
                             "selected_path": str(selected_path),
                             "selected_kind": selected_kind,
                         }
+                elif action in creator.CREATOR_ACTIONS:
+                    outcome = creator.run(action, route["args"], stop_check=stop.check)
+                    result = outcome["result"]
+                    verification = outcome["verification"]
+                    details = outcome["details"]
                 else:
                     raise tools.ToolError("Unsupported action.")
 
@@ -507,11 +608,11 @@ def main():
                     db.update_task, task_id, task_status,
                     checkpoint={"completed_action": action},
                 )
-                print(result)
+                ui.report(action, result)
             except tools.SelectionCancelled as exc:
                 if task_created:
                     _safe_db(db.update_task, task_id, "cancelled", error_code="E_SEC_02")
-                print(str(exc))
+                ui.error(str(exc))
             except SafetyError as exc:
                 task_status = "cancelled" if exc.code == "E_SEC_02" else "blocked"
                 step_status = "skipped" if exc.code == "E_SEC_02" else "blocked"
@@ -525,7 +626,31 @@ def main():
                     )
                     _safe_db(db.update_task, task_id, task_status, error_code=exc.code)
                 _safe_db(db.log_security_event, exc.code, "warning", str(exc), task_id=task_id if task_created else None)
-                print(f"Blocked [{exc.code}]: {exc}")
+                ui.error(f"Blocked [{exc.code}]: {exc}", spoken="That was blocked for safety.")
+            except KeyboardInterrupt:
+                # Ctrl+C is an emergency stop for THIS task only: tool process trees were already killed by
+                # the runner; record the cancellation so the task is never left looking "running".
+                if task_created:
+                    _safe_db(
+                        db.log_step,
+                        task_id, 1, action, layer, level.value, "failed",
+                        status="skipped", error_code="E_SEC_02",
+                        details={"reason_code": "E_SEC_02", "interrupt": "ctrl_c"},
+                    )
+                    _safe_db(db.update_task, task_id, "cancelled", error_code="E_SEC_02")
+                _safe_db(db.log_security_event, "E_SEC_02", "warning", "KeyboardInterrupt", task_id=task_id if task_created else None)
+                ui.error("Task cancelled by Ctrl+C. Skyfall is still running; type exit to quit.", spoken="Cancelled.")
+            except CreatorError as exc:
+                if task_created:
+                    _safe_db(
+                        db.log_step,
+                        task_id, 1, action, layer, level.value, "failed",
+                        status="failed", error_code="E_CRT_01",
+                        details={"error_type": "CreatorError"},
+                    )
+                    _safe_db(db.update_task, task_id, "failed", error_code="E_CRT_01")
+                _safe_db(db.log_security_event, "E_CRT_01", "warning", "CreatorError", task_id=task_id if task_created else None)
+                ui.error(f"Creator tool: {exc}", spoken=str(exc))
             except Exception as exc:
                 code = "E_WIN_01" if "DPI" in str(exc) else "E_WIN_00"
                 if task_created:
@@ -538,7 +663,11 @@ def main():
                     )
                     _safe_db(db.update_task, task_id, "failed", error_code=code)
                 _safe_db(db.log_security_event, code, "error", type(exc).__name__, task_id=task_id if task_created else None)
-                print(f"Task failed [{code}]: {exc}")
+                ui.error(f"Task failed [{code}]: {exc}", spoken="That task failed.")
+            finally:
+                if watcher is not None:
+                    watcher.stop()
+                    ui.watcher = None
     finally:
         desktop_automation.release_cameras()
         stop.cleanup()

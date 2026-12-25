@@ -86,6 +86,10 @@ def press_keys(keys: str, safety_gate, *, target=None, stop_check=None):
         raise DesktopAutomationError("Unsupported key or key combination.")
     if {"CTRL", "ALT", "DELETE"}.issubset(tokens):
         raise DesktopAutomationError("CTRL+ALT+DELETE is a protected system sequence and is not permitted.")
+    if "WIN" in tokens:
+        raise DesktopAutomationError("Windows-key shortcuts are disabled because they can open command and launch surfaces.")
+    if set(tokens) == {"CTRL", "SHIFT", "ESC"}:
+        raise DesktopAutomationError("CTRL+SHIFT+ESC is a protected system shortcut and is not permitted.")
     if len(set(tokens)) != len(tokens):
         raise DesktopAutomationError("Duplicate keys are not allowed.")
     _check(stop_check)

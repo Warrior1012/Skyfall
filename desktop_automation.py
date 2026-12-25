@@ -1,6 +1,7 @@
 """Privacy-gated Windows desktop observation and UI Automation primitives for Skyfall V2."""
 from __future__ import annotations
 import hashlib
+import ipaddress
 import os
 import re
 import threading
@@ -10,6 +11,10 @@ from urllib.parse import urlparse
 from safety import SafetyError
 
 BROWSER_PROCESSES = frozenset({"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe"})
+UNSUPPORTED_BROWSER_PROCESSES = frozenset({
+    "vivaldi.exe", "chromium.exe", "yandex.exe", "waterfox.exe",
+    "librewolf.exe", "zen.exe", "arc.exe", "msedgewebview2.exe", "browser.exe",
+})
 BROWSER_ADDRESS_IDS = ("omnibox", "addressEditBox", "urlbar-input")
 _CAMERA_CACHE = {}
 _CAMERA_LOCK = threading.RLock()
@@ -52,63 +57,56 @@ def _active_window():
 
 def _looks_like_web_address(value: str):
     raw = (value or "").strip()
-    if not raw or any(ch.isspace() for ch in raw):
+    if not raw or any(ch.isspace() for ch in raw) or len(raw) > 4096:
         return None
     candidate = raw if "://" in raw else "https://" + raw
     try:
         parsed = urlparse(candidate)
-        host = parsed.hostname or ""
-        if parsed.scheme.casefold() not in {"http", "https"}:
+        host = (parsed.hostname or "").casefold().rstrip(".")
+        if parsed.scheme.casefold() not in {"http", "https"} or not host:
             return None
-        if not host or "." not in host or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+        try:
+            ipaddress.ip_address(host)
+            valid_host = True
+        except ValueError:
+            valid_host = (
+                host == "localhost"
+                or ("." in host and bool(re.fullmatch(r"[a-z0-9.-]+", host))
+                    and not host.startswith(".") and not host.endswith(".") and ".." not in host)
+            )
+        if not valid_host or parsed.username or parsed.password:
             return None
-        if host.startswith(".") or host.endswith(".") or ".." in host:
-            return None
+        # Accessing .port validates malformed and out-of-range ports.
+        _ = parsed.port
         return candidate
     except ValueError:
         return None
 
 
 def _browser_url(window, process_name: str) -> str:
-    if process_name.casefold() not in BROWSER_PROCESSES:
+    process = (process_name or "").casefold()
+    if process in UNSUPPORTED_BROWSER_PROCESSES:
+        raise DesktopAutomationError("Browser capture blocked: this browser is not yet supported.")
+    if process not in BROWSER_PROCESSES:
         return ""
-    candidates = []
+
+    # Only browser-owned, well-known chrome AutomationIds are trusted. Searching
+    # arbitrary Edit descendants lets a webpage spoof its own search/address field.
     for automation_id in BROWSER_ADDRESS_IDS:
         try:
             address = window.child_window(auto_id=automation_id, control_type="Edit").wrapper_object()
-            if address.is_visible() and address.is_enabled():
-                candidates.append(address)
-        except Exception:
-            pass
-    try:
-        for control in _iter_controls(window, max_nodes=3000, timeout_seconds=2.0):
-            try:
-                info = control.element_info
-                if (getattr(info, "control_type", "") or "").casefold() != "edit":
-                    continue
-                if not control.is_visible() or not control.is_enabled():
-                    continue
-                label = " ".join(str(getattr(info, key, "") or "") for key in ("name", "automation_id")).casefold()
-                if any(word in label for word in ("address", "search", "url", "omnibox", "location")):
-                    candidates.append(control)
-            except Exception:
+            if not address.is_visible() or not address.is_enabled():
                 continue
-    except Exception:
-        pass
-    seen = set()
-    for address in candidates:
-        try:
             info = address.element_info
-            marker = (getattr(info, "automation_id", ""), getattr(info, "name", ""))
-            if marker in seen:
+            actual_id = str(getattr(info, "automation_id", "") or "")
+            if actual_id != automation_id:
                 continue
-            seen.add(marker)
             normalized = _looks_like_web_address(address.get_value() or "")
             if normalized:
                 return normalized
         except Exception:
             continue
-    raise DesktopAutomationError("Browser capture blocked: Skyfall could not safely identify the current URL.")
+    raise DesktopAutomationError("Browser capture blocked: trusted browser address control for the current URL was not found.")
 
 def _window_handle(window):
     """Read a pywinauto HWND whether the wrapper exposes handle as a method or int."""
@@ -133,6 +131,9 @@ def _context(safety_gate, target=None):
     else:
         window, title, process_name, pid = _active_window()
         hwnd = _window_handle(window)
+    # Unknown browser families fail closed instead of being captured without URL context.
+    if process_name.casefold() in UNSUPPORTED_BROWSER_PROCESSES:
+        raise DesktopAutomationError("Desktop capture blocked: this browser's URL cannot be verified.")
     # Apply title/process privacy rules before reading browser UI for its URL.
     safety_gate.assert_capture_allowed(title, process_name, url="")
     url = _browser_url(window, process_name)
@@ -408,6 +409,106 @@ def click_control_exact(name: str, safety_gate, *, window_target=None, control_t
     }
 
 
+
+def set_edit_text_exact(name: str, text: str, safety_gate, *, window_target=None,
+                        automation_id: str = "", expected_fingerprint: str = "",
+                        expected_title_sha256: str = "", expected_process_name: str = "",
+                        expected_process_id: int | None = None, stop_check=None):
+    """Set text in one exact, non-password UIA Edit control; never sends keystrokes."""
+    wanted = (name or "").strip()
+    if not wanted or len(wanted) > 160:
+        raise DesktopAutomationError("Edit control name must contain 1–160 characters.")
+    if not isinstance(text, str) or not text or len(text) > 2000:
+        raise DesktopAutomationError("Text input must contain 1–2000 characters.")
+    if any(ord(char) < 32 and char not in "\n\t" for char in text):
+        raise DesktopAutomationError("Text input contains unsupported control characters.")
+    if automation_id and (not isinstance(automation_id, str) or len(automation_id) > 100):
+        raise DesktopAutomationError("Automation ID is invalid or too long.")
+
+    _stop(stop_check)
+    if window_target:
+        focus_target_window(window_target, safety_gate, stop_check=stop_check)
+    window, context = _context(safety_gate, target=window_target)
+    if expected_process_id is not None and context.get("process_id") != expected_process_id:
+        raise DesktopAutomationError("The target process changed after inspection; no value was written.")
+    if expected_process_name and str(context.get("process_name") or "").casefold() != expected_process_name.casefold():
+        raise DesktopAutomationError("The target application changed after inspection; no value was written.")
+    title = str(context.get("title") or "")
+    if expected_title_sha256 and hashlib.sha256(title.casefold().encode("utf-8")).hexdigest() != expected_title_sha256:
+        raise DesktopAutomationError("The target window changed after inspection; no value was written.")
+    _assert_no_password_fields(window, stop_check=stop_check)
+    if not _window_is_foreground(window):
+        raise DesktopAutomationError("The selected application is not foregrounded; refusing text entry.")
+
+    matches = []
+    records = []
+    try:
+        for control in _iter_controls(
+            window, max_nodes=80, timeout_seconds=1.5,
+            stop_check=stop_check, raise_on_limit=False,
+        ):
+            _stop(stop_check)
+            try:
+                info = control.element_info
+                record = _element_record(control)
+            except Exception:
+                continue
+            if record["name"] or record["control_type"]:
+                records.append(record)
+            if (
+                record["name"].casefold() != wanted.casefold()
+                or record["control_type"].casefold() != "edit"
+                or not record["enabled"] or not record["visible"]
+                or (automation_id and record["automation_id"] != automation_id)
+            ):
+                continue
+            if _is_password_edit_control(control, info):
+                raise DesktopAutomationError("Password fields are never eligible for automated text entry.")
+            matches.append(control)
+        if expected_fingerprint and _fingerprint(records) != expected_fingerprint:
+            raise DesktopAutomationError("The UIA fingerprint changed immediately before text entry; no value was written.")
+    except DesktopAutomationError:
+        raise
+    except Exception as exc:
+        raise DesktopAutomationError(
+            f"UI Automation could not identify the requested edit control ({type(exc).__name__})."
+        ) from exc
+
+    if not matches:
+        raise DesktopAutomationError("No unique visible, enabled UIA Edit control matched the inspection snapshot.")
+    if len(matches) != 1:
+        raise DesktopAutomationError("More than one UIA Edit control matched; add its exact AutomationId and inspect again.")
+    selected = matches[0]
+    setter = getattr(selected, "set_edit_text", None)
+    getter = getattr(selected, "get_value", None)
+    if not callable(setter) or not callable(getter):
+        raise DesktopAutomationError("The selected control does not expose safe UIA set_edit_text/get_value methods.")
+
+    _stop(stop_check)
+    if not _window_is_foreground(window):
+        raise DesktopAutomationError("Foreground window changed before text entry; no value was written.")
+    _assert_foreground_window(context.get("hwnd"))
+    try:
+        setter(text)
+    except Exception as exc:
+        raise DesktopAutomationError(f"UIA text entry failed ({type(exc).__name__}).") from exc
+    _stop(stop_check)
+    try:
+        verified_value = getter()
+    except Exception as exc:
+        raise DesktopAutomationError(
+            f"UIA could not verify the text entry ({type(exc).__name__}); outcome may be unknown."
+        ) from exc
+    if verified_value != text:
+        raise DesktopAutomationError("UIA text entry was dispatched but exact value verification failed.")
+    return {
+        "verified": True,
+        "control_name": wanted,
+        "control_type": "Edit",
+        "summary": "The exact UIA Edit value was read back and matched in memory.",
+    }
+
+
 def _monitor_for_window(hwnd):
     """Resolve HWND monitor identity to DXcam's exact (device_idx, output_idx) pair."""
     import win32api
@@ -633,11 +734,11 @@ def _resolve_window_target(query: str):
         alias = _APP_ALIASES.get(wanted.casefold())
         process_query = (alias or wanted).casefold()
         expected_exe = process_query if process_query.endswith(".exe") else process_query + ".exe"
-        matches = [
-            item for item in windows
-            if item[3].casefold() in {process_query, expected_exe}
-            or wanted.casefold() in item[2].casefold()
-        ]
+        # Prefer a real process match. Fall back to title text only when no process
+        # matches, so a browser tab titled "notepad" cannot shadow the Notepad app.
+        matches = [item for item in windows if item[3].casefold() in {process_query, expected_exe}]
+        if not matches:
+            matches = [item for item in windows if wanted.casefold() in item[2].casefold()]
     if not matches:
         raise DesktopAutomationError(
             f"No visible application window matched '{wanted}'. Try 'list windows' to see available targets."
@@ -650,6 +751,15 @@ def _resolve_window_target(query: str):
             f"Application target '{wanted}' is ambiguous. Matches: {choices}. Use hwnd:<number> from list windows to select one exact window."
         )
     return matches[0][1], matches[0][2], matches[0][3], matches[0][4], matches[0][0]
+
+
+def describe_target(query: str) -> str:
+    """Human-readable 'window "<title>" (<process>)' for a confirmation prompt; '' if unresolved."""
+    try:
+        _window, title, process, _pid, _hwnd = _resolve_window_target(query)
+    except Exception:
+        return ""
+    return f'window "{title[:60]}" ({process})'
 
 
 def list_windows(safety_gate, *, stop_check=None):

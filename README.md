@@ -53,6 +53,8 @@ The current `main` branch contains the V1 safe core, V2 desktop-observation foun
 - Opt-in Windows cross-application acceptance tests for UIA, capture, and OCR.
 - Local OpenCV geometric visual candidates, exposed through screen analysis and a dedicated command.
 - Optional, explicitly confirmed push-to-talk voice input using local VAD and CPU transcription.
+- **V3 (branch `v3-voice-creator`, not yet merged):** hands-free voice sessions (wake word, Hindi/Hinglish commands, spoken confirmations, spoken stop), local text-to-speech, and deterministic creator tools for FFmpeg video edits, HTML pages/thumbnails and Blender low-poly characters.
+- **V2.1 audit fixes (same branch):** audit rows for input/voice actions now save, monthly budget no longer forgets spend, safer window targeting, stricter risky-click approval.
 
 These are controlled, bounded capabilities. Skyfall does not yet plan and execute arbitrary multi-step tasks autonomously.
 
@@ -66,6 +68,8 @@ These are controlled, bounded capabilities. Skyfall does not yet plan and execut
 | P1 | Opt-in real-Windows cross-application acceptance suite | Merged ([PR #7](https://github.com/Warrior1012/Skyfall/pull/7)) |
 | P2 | Local OpenCV geometric visual-control candidate detection | Merged ([PR #8](https://github.com/Warrior1012/Skyfall/pull/8)) |
 | P3 | Local push-to-talk voice command input | Merged ([PR #9](https://github.com/Warrior1012/Skyfall/pull/9)) |
+| V2.1 | Audit fixes: DB layer migration, budget retention, window targeting, risky-label approval, search roots | Branch `v3-voice-creator` |
+| V3 | Hands-free voice (wake word, TTS, spoken confirm/stop, Hindi/Hinglish) and creator tools (FFmpeg, HTML/thumbnail, Blender) | Branch `v3-voice-creator` |
 
 P1 is an acceptance-testing phase, **not** the autonomous task planner. Hosted CI validates the automated suite; interactive desktop and physical microphone acceptance still require testing on a real Windows machine.
 
@@ -184,6 +188,39 @@ Voice input is command dictation, not an always-listening assistant. There is no
 
 ---
 
+### V2.1 — Audit fixes (on branch `v3-voice-creator`)
+
+- `task_steps` now accepts the layers the agent really uses (`INPUT`, `VISUAL_INPUT`, `VOICE_LOCAL`, `CREATOR`). Before this fix, audit rows for P0 input actions, OCR clicks and voice actions failed to save (the error was swallowed). Existing databases are migrated automatically (schema version 3).
+- `update_task` changes only the fields it is given, so a status update no longer wipes a saved checkpoint.
+- The monthly spend cap keeps the current month's cost rows (they hold no prompt content), so startup cleanup cannot make Skyfall forget spend.
+- App targeting prefers a real process match; a browser tab whose title contains the app name no longer shadows the app. Confirmation prompts show the window that will be acted on.
+- Clicking a control whose label means delete / send / pay / submit / install / reset etc. needs explicit approval (L3), not just YES.
+- More dangerous file types are treated as executable (macro Office files, `.chm`, `.iso`, `.vhd(x)`, `.appx`, `.rdp`, `.settingcontent-ms`, `.library-ms`, `.search-ms`, and others).
+- File search also covers Desktop/Documents/Downloads redirected into OneDrive.
+
+### V3 — Hands-free voice and creator tools (on branch `v3-voice-creator`)
+
+**Voice (all local; audio is never saved):**
+
+- `voice session` starts hands-free control after a typed L2 YES (or run `python agent.py --voice`). Say the wake word **“Skyfall”** then a command. Speech without the wake word is discarded.
+- Commands can be English, Hindi (Devanagari) or Hinglish, for example “Skyfall, notepad kholo”, “resume dhundo”, “windows dikhao”. **`voice_normalizer.py` is a deterministic phrase normalizer** (fixed patterns and word lists) that rewrites a small set of known phrasings into the existing router commands. It is **not a general natural-language-understanding system and not a task planner**: it does not support arbitrary natural-language requests or multi-step workflows, and anything it does not recognise is refused, never guessed. A separate V3.1 layer (local NLU + task planning that produces validated, structured tool plans for the existing router and safety gate) is planned but **not implemented**.
+- Confirmations are spoken: L2 needs a clear “yes / haan”; L3 needs “approve” plus a random two-digit code read aloud, so TV audio or a stray “yes” cannot approve a dangerous action. Unclear, noisy or low-confidence answers count as **no**.
+- Numbered file/folder choices can be answered by voice (“two”, “दो”, “cancel”).
+- While an action runs, a stop-word watcher listens for “stop / ruko / रुको” and triggers the same stop signal as Ctrl+Alt+Esc.
+- Results are spoken as short privacy-safe summaries; OCR/UI text is never read aloud and full folder paths are shortened to file names.
+- Text-to-speech uses Windows SAPI (no network). Hindi text is only spoken if a Hindi voice is installed.
+- Transcripts carry a confidence score; the Whisper model is loaded once per run. CUDA is opt-in with `SKYFALL_WHISPER_DEVICE=cuda`.
+
+**Creator tools (fixed templates, no model-written code):**
+
+- FFmpeg: `video info | trim | audio | vertical | compress | frame`. Runs without a shell, never overwrites, writes only to the Skyfall creator folder, and verifies each output by probing it. NVENC is used when FFmpeg's `-encoders` listing (printed on stdout) reports a `h264_nvenc` encoder; if that encode fails (for example no NVIDIA GPU), Skyfall automatically retries with libx264. `SKYFALL_VIDEO_ENCODER` can force `libx264` or `h264_nvenc`.
+- Child processes: FFmpeg, Blender and the headless browser run in their own process group (POSIX) or Windows Job Object. On a stop request, timeout or Ctrl+C the **whole process tree** is terminated and reaped (with `taskkill /T /F` as a Windows fallback), and stragglers are cleaned up after a normal exit. The Windows branch is covered by mock-based unit tests on every platform plus an opt-in real-Windows test (`windows_real` in `tests/test_v3_review_fixes.py`, which runs in the Windows CI job).
+- HTML: `make html landing | portfolio | links` and `make thumbnail` (1280x720 PNG rendered by headless Edge/Chrome). All text is escaped, colours are validated, images are checked by their real file signature and embedded, and every page carries a Content-Security-Policy that blocks scripts and network access.
+- Blender: `make blender character robot | hero | creature` runs one shipped script in a separate background Blender process, with `PYTHON*`, `BLENDER_USER_*` and `BLENDER_SYSTEM_*` environment variables removed and the output folder as working directory. Before every run an AST validator checks the script against an **exact allow-list of the Python constructs and `bpy` APIs the script uses** (five imported modules, no aliasing, no `from` imports, no extra file/process/data-loading APIs, file paths only from the sanitised parameters). **This is an integrity tripwire for the bundled file, not a Python sandbox**: Blender still runs with your user privileges, and anyone who can edit this repository can edit the validator. The script receives only sanitised parameters and produces `.blend`, `.glb` and a preview PNG.
+- Outputs go to `%LOCALAPPDATA%\Skydive-Lite\creator` (override with `SKYFALL_CREATOR_DIR`).
+
+---
+
 ## Architecture
 
 ### Main modules
@@ -200,6 +237,16 @@ Voice input is command dictation, not an always-listening assistant. There is no
 | `input_automation.py` | P0 foreground text/key/mouse input primitives with bounds and stop checks. |
 | `visual_control_detection.py` | P2 OpenCV geometric candidate detection; not semantic object recognition. |
 | `voice_input.py` | P3 in-memory microphone capture, Silero VAD, and Faster-Whisper transcription. |
+| `voice_normalizer.py` | V3 deterministic phrase normalizer (fixed patterns; not NLU, not a planner): Hindi/Hinglish/English to router commands, wake-word, yes/no/stop and spoken-code parsing. |
+| `voice_output.py` | V3 local text-to-speech through Windows SAPI with interrupt support. |
+| `voice_confirm.py` | V3 spoken L2/L3 confirmations (approval code) and numbered choices. |
+| `voice_session.py` | V3 wake-word session loop and the spoken stop-word watcher. |
+| `creator_commands.py` | V3 strict grammar for creator commands (pure parsing). |
+| `creator_common.py` | V3 safe paths, time/colour parsing, and the bounded subprocess runner (stdout/stderr capture, timeout, cooperative stop, process-tree termination) shared by creator tools. |
+| `creator_ffmpeg.py` | V3 FFmpeg workflows with output verification. |
+| `creator_html.py` | V3 HTML templates and thumbnail rendering. |
+| `creator_blender.py`, `blender_scripts/` | V3 Blender character builder, script validator and the vetted script. |
+| `creator.py` | V3 dispatcher for creator actions. |
 | `db.py` | SQLite schema, migrations, settings, task history, steps, provider usage, artifacts, and security events. |
 | `config.py` | Application configuration and environment-based settings. |
 | `tests/` | Unit/regression tests and opt-in Windows acceptance instructions. |
@@ -224,7 +271,7 @@ API secrets and raw screenshots must not be stored in SQLite. Screen pixels and 
 
 The architecture prefers structured, bounded tools over arbitrary shell execution:
 
-1. Windows APIs / Python operations.
+1. Windows APIs / Python operations. (V3 creator tools are also fixed, bounded tools: FFmpeg, headless browser rendering and Blender run with argument lists, never a shell.)
 2. Explicit scripts and shortcuts.
 3. UI Automation for controls exposed by an application.
 4. Visual perception for text and geometric candidates.
@@ -284,6 +331,8 @@ The safety layer blocks destructive operations such as drive formatting and atte
 - Capture queries the Windows UI Automation IsPassword property for Edit controls and blocks on TRUE or query failure. Some custom/native providers may still report incomplete accessibility metadata.
 - OCR output may contain sensitive visible text. It is returned to the CLI for the current operation and must not be copied into persistent task logs.
 - P3 microphone audio is held in memory and discarded after transcription; the voice module does not write audio recordings to disk.
+- V3 hands-free sessions listen continuously but transcribe locally and discard anything that does not start with the wake word. Audio and transcripts of ambient speech are never saved or logged. The console always shows what was heard.
+- Spoken output never includes OCR text or full file paths.
 - Whisper model weights may be downloaded/cached on first use. This is model setup, not upload of microphone audio.
 - Do not test with real passwords, OTPs, banking screens, private messages, or sensitive documents visible.
 
@@ -338,8 +387,8 @@ python -m pip install --upgrade pip
 # Remove conflicting OpenCV wheel variants before installing the headless build.
 python -m pip uninstall -y opencv-python opencv-python-headless opencv-contrib-python opencv-contrib-python-headless
 
-python -m pip install -r requirements.txt
-python -m pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt     # runtime + tests (includes requirements.txt)
+# runtime only: python -m pip install -r requirements.txt
 python -m pip check
 ```
 
@@ -453,6 +502,30 @@ voice
 ```
 
 After L2 confirmation, speak one short supported command, for example “Open Notepad”. The transcript is displayed and routed like typed input. If the transcript does not match a supported command, nothing is executed.
+
+### V3 voice session (branch `v3-voice-creator`)
+
+```text
+voice session          (or start with: python agent.py --voice)
+exit voice session     (typed, or say: "Skyfall exit voice")
+```
+
+### V3 creator tools (branch `v3-voice-creator`)
+
+```text
+video info "C:\clips\a.mp4"
+video trim "C:\clips\a.mp4" from 00:00:05 to 00:00:20
+video audio "C:\clips\a.mp4"
+video vertical "C:\clips\a.mp4"          # 1080x1920 centre crop for Reels/Shorts
+video compress "C:\clips\a.mp4"
+video frame "C:\clips\a.mp4" at 00:00:03
+make html landing My Launch Page tagline Fast and private accent #ff3b30 and preview
+make html portfolio | make html links  (same options)
+make thumbnail iPad mini vs Mac mini tagline Which one to buy accent #0a84ff image "C:\pics\cutout.png"
+make blender character robot named Bolt color blue and open     (robot | hero | creature)
+```
+
+Titles and taglines need no quotes, so they can be spoken. All creator actions need L2 confirmation. Install FFmpeg with `winget install Gyan.FFmpeg`; thumbnails need Microsoft Edge or Chrome; Blender characters need Blender from blender.org.
 
 ### Stop and exit
 
@@ -568,6 +641,10 @@ For the browser fixture, start a local server and use the exact HWND selector as
 
 [tests/PHASE2_MANUAL_ACCEPTANCE.md](tests/PHASE2_MANUAL_ACCEPTANCE.md) describes a local-only registration preview page. It uses fake values, does not create an account, and does not submit anything. It checks OCR, UIA control discovery, and an expected-text postcondition.
 
+### V3 acceptance (voice session, FFmpeg, thumbnails, Blender)
+
+See `tests/V3_ACCEPTANCE.md`. The automated V3 tests use real FFmpeg where installed and fakes for the microphone, SAPI, browser and Blender.
+
 ### Local microphone acceptance (P3)
 
 [tests/P3_VOICE_ACCEPTANCE.md](tests/P3_VOICE_ACCEPTANCE.md) covers permission denial, a safe spoken command, missing microphone, no-speech behavior, unsupported transcripts, and stop behavior.
@@ -594,6 +671,15 @@ For the browser fixture, start a local server and use the exact HWND selector as
 8. **Voice input is push-to-talk.** It requires optional dependencies, a working default microphone, model weights, and CPU time. Accents, noise, and small models can reduce transcription accuracy.
 9. **First-use model setup may need internet.** Whisper model weights may need downloading once; PRIVATE mode still does not permit cloud inference.
 10. **Stop is cooperative.** An OS operation already in progress may not be instantly reversible.
+12. **V3 voice has only been tested with fakes in CI.** Real microphone, wake-word reliability, Hindi accuracy, speaker echo and the stop-word watcher need the manual checks in `tests/V3_ACCEPTANCE.md`. Background audio can still trigger an L2 yes; L3 approval needs a spoken random code for that reason.
+13. **The wake-word loop transcribes every utterance locally** (CPU). It is the cost of staying hands-free; leave the session with “Skyfall exit voice”.
+14. **Blender output is validated, not artistic.** Characters are simple low-poly primitives (robot, hero, creature). The Blender script has been tested against a stand-in `bpy`, so confirm it once on your Blender version.
+17. **The Blender validator is not a sandbox.** It rejects edits to the bundled script that go beyond its exact API surface, but it cannot make arbitrary Python safe, and it does not protect against someone who can modify the repository or Blender itself. Blender runs with your user's privileges.
+18. **The voice layer is not NLU.** `voice_normalizer.py` knows a fixed set of phrasings. It cannot interpret open-ended requests or chain several steps; that is the planned V3.1 work.
+19. **Process-tree cleanup on Windows was not executed on Linux CI.** The logic is unit-tested with mocks, the POSIX behaviour is tested with real process trees, and a real-Windows test exists but must be run on a Windows machine. Children created in the few milliseconds before a Job Object is attached are covered by the `taskkill /T` fallback, not by the job itself. Browsers or Blender may also ignore a polite terminate, so a force-kill follows after a short grace period.
+20. **NVENC detection reports availability, not a working GPU.** A listed encoder can still fail at run time (driver, no NVIDIA GPU); that case falls back to libx264 automatically and the encoder actually used is reported.
+15. **Thumbnail rendering depends on Edge/Chrome headless behaviour.** Skyfall checks the PNG is exactly 1280x720 and reports a mismatch instead of hiding it.
+16. **Video editing is scripted, not interactive.** Trim/crop/compress are fixed recipes; there is no timeline, captions or generative video.
 11. **Hardware and app compatibility are not universal.** Multi-monitor capture, DPI scaling, app process hosting, UIA providers, and audio drivers vary between Windows machines.
 
 ---
@@ -612,8 +698,13 @@ The frozen project direction is to improve generic automation without hardcoding
 
 ### V3 — Voice and creator workflows
 
-- Voice track: local speech segmentation and transcription; P3 on main provides push-to-talk command dictation.
-- Creator track: Blender `bpy` automation, HTML generation/preview, and FFmpeg workflows. This creator pipeline is **not implemented yet**.
+- Voice track: P3 push-to-talk dictation is on `main`. Hands-free wake-word sessions, spoken confirmations/stop, TTS and Hindi/Hinglish commands are implemented on branch `v3-voice-creator`.
+- Creator track: FFmpeg workflows, HTML/thumbnail generation and Blender character building are implemented on branch `v3-voice-creator` (fixed templates, no model-written code). Captions, timeline editing and richer 3D are future work.
+
+### V3.1 — Planned (not implemented)
+
+- A separate local NLU and task-planning layer using local inference. It would produce **validated, structured tool plans** that are executed only through the existing deterministic router, permission levels and safety gate. No arbitrary shell execution and no model-generated Python execution.
+- Until then, V3 supports only the fixed command patterns documented above; it does not support arbitrary natural-language or multi-step workflows.
 
 ### V4 — Guided and cross-app agent
 
@@ -642,3 +733,33 @@ A running OS action may not be instantly interruptible. Roadmap items are intent
 ---
 
 **Current snapshot:** V1/V2 and P0–P3 are integrated on `main`. Real interactive desktop coverage and physical microphone acceptance remain separate checks from hosted CI.
+
+## V4 foundation branch (active development)
+
+The experimental v4-foundation branch now contains a guided local-first runtime:
+strict Ollama plan proposals, typed policy approvals, sequential execution,
+task-scoped artifacts, startup recovery inspection, V3 creator adapters,
+editable offline PowerPoint output, limited UIA inspect/exact-click/exact-Edit-text actions,
+explicit local file import, opt-in FTS5 notes, bounded public HTTPS source
+capture, fixed-provider DuckDuckGo search discovery, local quote-grounded two-source research synthesis and a local review-only single-file and coordinated two-file code edit proposal workbench.
+
+To try it from that branch:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python skyfall_v4.py
+```
+
+Ollama must be running locally with the configured model already pulled. There
+is no cloud fallback. Review each proposal, type RUN, and provide typed
+approval for L2/L3 operations. Each research fetch node captures one HTTPS URL. A separate planned synthesis
+node can send two captured sources to local Ollama and produce a quote-grounded
+draft that still requires human review. The code proposal skills take one or two
+explicitly imported files and write candidate/diff artifacts only to the task workspace. After execution, the guided CLI prints registered artifact paths that it verifies are confined to the task workspace. Search discovery uses one fixed DuckDuckGo endpoint; there is no automatic result fetching, multi-query search or crawling. Local memory is disabled by default and stores only notes the user
+explicitly saves.
+
+This is **not yet a V4 release** and is not merged into main. Wake-word/hands-free
+V4 voice, richer keyboard/app-launch workflows and full repository-level coding
+automation remain unfinished. Code proposal skills only emit candidate and
+diff artifacts; they do not apply patches or run tests. Physical Windows desktop,
+microphone, Edge, FFmpeg, Blender and SAPI acceptance is still required.
