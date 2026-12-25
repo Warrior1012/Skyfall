@@ -633,3 +633,81 @@ def test_m32_dry_run_discards_staged_text_after_simulation():
     assert results[0]["status"] == "simulated"
     assert results[0]["verified"] is False
     assert len(vault) == 0
+
+
+def test_m32_clear_pending_discards_all_unconsumed_m21_text_handles():
+    controller = TaskController("Type hello into Search")
+    safety = SafetyGate(None, "PRIVATE")
+    vault = SessionVault()
+    observation = _observation((ObservedElement("Search", "Edit"),))
+    factory = build_realtime_proposal_factory(
+        objective="Type hello into Search",
+        safety_gate=safety,
+        secret_vault=vault,
+    )
+    class ReviewManager:
+        policy_gate = _fake_policy()
+        def register_proposal(self, proposal):
+            pass
+        def request_review(self, proposal_id):
+            return {
+                "proposal_id": proposal_id,
+                "risk_level": "L3_EXPLICIT",
+                "target_label": "Search",
+                "intended_result": "Enter user-authorized text",
+                "requires_human": True,
+            }
+
+    bridge = CoordinatedRealtimePolicyBridge(
+        task_controller=controller,
+        approval_manager=ReviewManager(),
+        proposal_factory=factory,
+    )
+    review = bridge.review_tool_call(
+        RealtimeToolCall(
+            "call-stop-pending", "skyfall_type_text",
+            {"target_label": "Search", "text": "hello"},
+        ),
+        observation,
+    )
+    assert len(vault) == 1
+    assert bridge.clear_pending() == 1
+    assert len(vault) == 0
+    with pytest.raises(RealtimeOperatorError, match="missing"):
+        bridge.take_reviewed_tool(review)
+
+
+def test_m32_cancelled_task_discards_text_before_coordinator_returns():
+    objective = "Type hello into Search"
+    controller, safety, approvals, dispatcher = _dry_runtime(objective)
+    vault = SessionVault()
+    observation = _observation((ObservedElement("Search", "Edit"),))
+    bridge = CoordinatedRealtimePolicyBridge(
+        task_controller=controller,
+        approval_manager=approvals,
+        proposal_factory=build_realtime_proposal_factory(
+            objective=objective, safety_gate=safety, secret_vault=vault,
+        ),
+    )
+    review = bridge.review_tool_call(
+        RealtimeToolCall(
+            "call-stop-before-dispatch", "skyfall_type_text",
+            {"target_label": "Search", "text": "hello"},
+        ),
+        observation,
+    )
+    assert len(vault) == 1
+    controller.cancel("user_stop")
+    results = []
+    coordinator = RealtimeActionCoordinator(
+        policy_bridge=bridge,
+        controller=controller,
+        approvals=approvals,
+        dispatcher=dispatcher,
+        observer=lambda: observation,
+        approval_handler=None,
+        result_sink=results.append,
+    )
+    asyncio.run(coordinator.handle_event(review))
+    assert results[0]["status"] == "failed"
+    assert len(vault) == 0
