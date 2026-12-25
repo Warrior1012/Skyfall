@@ -804,21 +804,23 @@ def build_windows_hybrid_runtime(
         }:
             if proposal.action_type != "click_control":
                 raise WindowsHostError("Windows host UIA postconditions are valid only for control clicks.")
-            if spec.kind in {PostconditionKind.CONTROL_SELECTED, PostconditionKind.CONTROL_UNSELECTED}:
-                if spec.condition_id != "uia_target_selection":
-                    raise WindowsHostError("Windows host received an unsupported UIA selection postcondition.")
-                adapter_id = _uia_selection_adapter_id
-            else:
-                if spec.condition_id != "uia_target_inactive":
-                    raise WindowsHostError("Windows host received an unsupported UIA inactive-state postcondition.")
-                if str(getattr(proposal, "params", {}).get("control_type", "")) not in {"Button", "Hyperlink", "MenuItem"}:
-                    raise WindowsHostError("Inactive-state postconditions are limited to ordinary clickable controls.")
-                adapter_id = _uia_inactive_adapter_id
             params = getattr(proposal, "params", None)
             if not callable(getattr(params, "get", None)):
                 params = {}
             control_type = str(params.get("control_type", ""))
             automation_id = str(params.get("automation_id", ""))
+            if spec.kind in {PostconditionKind.CONTROL_SELECTED, PostconditionKind.CONTROL_UNSELECTED}:
+                if spec.condition_id != "uia_target_selection":
+                    raise WindowsHostError("Windows host received an unsupported UIA selection postcondition.")
+                if control_type not in {"CheckBox", "RadioButton", "TabItem"}:
+                    raise WindowsHostError("Selection postconditions are limited to checkable UIA controls.")
+                adapter_id = _uia_selection_adapter_id
+            else:
+                if spec.condition_id != "uia_target_inactive":
+                    raise WindowsHostError("Windows host received an unsupported UIA inactive-state postcondition.")
+                if control_type not in {"Button", "Hyperlink", "MenuItem"}:
+                    raise WindowsHostError("Inactive-state postconditions are limited to ordinary clickable controls.")
+                adapter_id = _uia_inactive_adapter_id
             matches = [
                 element for element in post_observation.elements
                 if element.label == proposal.target_label
