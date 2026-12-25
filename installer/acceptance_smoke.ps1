@@ -60,21 +60,22 @@ try {
     $LauncherPath = Join-Path $InstallRoot "Skyfall.ps1"
     $PreviousLauncherContent = Get-Content -LiteralPath $LauncherPath -Raw
     $PreviousMcpLauncherContent = Get-Content -LiteralPath (Join-Path $InstallRoot "Skyfall-MCP.ps1") -Raw
-    Remove-Item -LiteralPath $StartMenu -Recurse -Force
-    New-Item -ItemType File -Path $StartMenu -Force | Out-Null
     $ExpectedUpgradeFailure = $false
     $FailureOutput = ""
+    $env:SKYFALL_TEST_INSTALL_FAILURE = "after_app_and_launchers_updated"
     try {
         $FailureOutput = (& $InstallScript 2>&1 | Out-String)
     } catch {
         $FailureOutput += $_ | Out-String
         $ExpectedUpgradeFailure = $true
-        Write-Host "Observed expected upgrade failure after application swap."
+        Write-Host "Observed expected failure injected after app and launcher swap."
+    } finally {
+        Remove-Item Env:\SKYFALL_TEST_INSTALL_FAILURE -ErrorAction SilentlyContinue
     }
     if (-not $ExpectedUpgradeFailure) {
         throw "Failure injection did not stop the upgrade at the intended post-swap point."
     }
-    if ($FailureOutput -notmatch "M29_INSTALL_STAGE_APP_AND_LAUNCHERS_UPDATED") {
+    if ($FailureOutput -notmatch "M29_TEST_FORCED_FAILURE_AFTER_APP_AND_LAUNCHERS_UPDATED") {
         throw "Failure injection did not occur after the app swap and launcher update stage."
     }
     $LauncherAfterFailure = Get-Content -LiteralPath $LauncherPath -Raw
