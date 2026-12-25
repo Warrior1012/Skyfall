@@ -158,6 +158,7 @@ class RealtimeSession:
 
         self._startup_task = asyncio.current_task()
         try:
+            self.task_controller.check()
             if self._state != RealtimeSessionState.STARTING or self._closing:
                 raise RealtimeSessionError("Realtime session was stopped before provider connection.")
             await asyncio.wait_for(self.provider.connect(self.config), timeout=10.0)
