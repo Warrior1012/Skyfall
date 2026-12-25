@@ -7,6 +7,7 @@ credentials.
 from __future__ import annotations
 
 import ctypes
+import re
 import sys
 from ctypes import wintypes
 
@@ -22,6 +23,17 @@ SE_FILE_OBJECT = 1
 DACL_SECURITY_INFORMATION = 0x00000004
 ACL_SIZE_INFORMATION_CLASS = 2
 ERROR_INSUFFICIENT_BUFFER = 122
+
+# A SID is embedded into an SDDL ACE. Restrict it to canonical decimal SID
+# syntax before interpolation so a caller cannot inject additional ACEs.
+_SID_TEXT_RE = re.compile(r"S-1-[0-9]+(?:-[0-9]+){1,15}\\Z")
+
+
+def validate_sid_text(value: str) -> str:
+    """Validate canonical decimal Windows SID text before using it in SDDL."""
+    if not isinstance(value, str) or not _SID_TEXT_RE.fullmatch(value):
+        raise WindowsSecurityError("A canonical Windows SID is required.")
+    return value
 
 
 class _SID_AND_ATTRIBUTES(ctypes.Structure):
@@ -136,8 +148,7 @@ def build_restricted_security_attributes(user_sid: str):
     free_security_descriptor after CreateNamedPipe/CreateMutex returns.
     """
     kernel32, advapi32 = _libraries()
-    if not isinstance(user_sid, str) or not user_sid.startswith("S-1-"):
-        raise WindowsSecurityError("A canonical Windows user SID is required.")
+    user_sid = validate_sid_text(user_sid)
     sddl = f"D:P(A;;GA;;;SY)(A;;GA;;;{user_sid})"
     convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
     convert.argtypes = (
@@ -192,8 +203,7 @@ def verify_named_pipe_client(pipe_handle, expected_user_sid: str) -> int:
     impersonation. RevertToSelf is executed in a finally block on every path.
     """
     kernel32, advapi32 = _libraries()
-    if not isinstance(expected_user_sid, str) or not expected_user_sid.startswith("S-1-"):
-        raise WindowsSecurityError("Expected client SID is invalid.")
+    expected_user_sid = validate_sid_text(expected_user_sid)
 
     kernel32.GetCurrentThread.argtypes = ()
     kernel32.GetCurrentThread.restype = wintypes.HANDLE

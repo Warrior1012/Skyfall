@@ -37,7 +37,7 @@ from orchestrator.locking import InstanceAlreadyRunning, SingleInstanceLock
 from orchestrator.windows_named_pipe import WindowsNamedPipeClient, WindowsNamedPipeServer
 from orchestrator.windows_security import (
     WindowsSecurityError, current_user_sid, inspect_pipe_dacl_allowed_sids,
-    verify_named_pipe_client,
+    validate_sid_text, verify_named_pipe_client,
 )
 from orchestrator.mcp_gateway import (
     MCPGatewayError,
@@ -113,6 +113,21 @@ def test_central_host_scans_recovery_before_exposing_desktop_host(tmp_path):
         assert host.state == HostLifecycleState.READY
     finally:
         host.stop()
+
+
+def test_windows_sid_validation_rejects_sddl_ace_injection():
+    assert validate_sid_text("S-1-5-18") == "S-1-5-18"
+    assert validate_sid_text("S-1-5-21-1000-2000-3000-4000") == "S-1-5-21-1000-2000-3000-4000"
+    for malicious in (
+        "S-1-5-18)(A;;GA;;;WD",
+        "S-1-5-18);O:BA",
+        "S-1-5-18;D:(A;;GA;;;WD)",
+        "S-1-5-18\\n(A;;GA;;;WD)",
+        "S-1-5",
+        "S-1-5-18-" + "-".join("1" for _ in range(16)),
+    ):
+        with pytest.raises(WindowsSecurityError, match="canonical Windows SID"):
+            validate_sid_text(malicious)
 
 
 def test_central_host_lifecycle_transitions(tmp_path):

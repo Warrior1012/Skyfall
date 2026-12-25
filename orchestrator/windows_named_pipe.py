@@ -442,10 +442,18 @@ class WindowsNamedPipeServer:
                 raise HostIPCError("E_IPC_IDENTITY", str(exc)) from None
             if self.on_authenticated_client is not None:
                 self.on_authenticated_client(handle, client_pid)
+            request_document = decode_frame(raw)
+            request_id = request_document.get("request_id")
+            if not isinstance(request_id, str) or not request_id:
+                raise HostIPCError("E_IPC_SCHEMA", "IPC request has no valid request_id.")
             response = self.dispatch_frame(raw)
             if not isinstance(response, (bytes, bytearray)):
                 raise HostIPCError("E_IPC_RESPONSE", "Central Host handler returned a non-byte response.")
-            _write_all(kernel32, handle, bytes(response), deadline)
+            response_bytes = bytes(response)
+            # Enforce the same framing, 64 KiB cap and request correlation on
+            # responses as on requests before any bytes are sent to the client.
+            _validate_response(response_bytes, request_id)
+            _write_all(kernel32, handle, response_bytes, deadline)
             # DisconnectNamedPipe can discard bytes still buffered for the
             # client. FlushFileBuffers guarantees the client has consumed the
             # full response before the server disconnects. A watchdog cancels
