@@ -36,15 +36,16 @@ def _install_capture(monkeypatch, frame):
         "process_id": 123, "hwnd": 456, "process_name": "notepad.exe",
         "title_sha256": title_hash,
     }
+    import orchestrator.perception.capture as capture_module
     monkeypatch.setattr(
-        visual_perception, "_observe_raw",
+        capture_module, "_observe_raw",
         lambda *_a, **_k: {
             "window": raw_window, "elements": [], "uia_fingerprint": "a" * 64,
             "source": "uia",
         },
     )
     monkeypatch.setattr(
-        visual_perception, "_capture_raw",
+        capture_module, "_capture_raw",
         lambda *_a, **_k: (frame.copy(), capture),
     )
     return raw_window
