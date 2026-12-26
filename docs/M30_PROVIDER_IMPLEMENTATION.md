@@ -10,11 +10,46 @@ The M30 core is being delivered separately in PR #30, branch agent/m30-realtime-
 
 Fresh-checkout Linux Python 3.11 baseline was run against exact integration commit 1da1ab3af444d50904d0675bcf9b5bae5017364f. The run installed FFmpeg and requirements-dev.txt and produced exactly **29 failed, 1,095 passed, 19 skipped**.
 
-Failure classification:
-- 3 tests in tests/test_dpi_awareness.py are Windows API limitations. They invoke ctypes.WinDLL and thread DPI APIs unavailable in Linux Python.
-- 25 tests in tests/test_v2_desktop.py fail before reaching their mocked Win32 operations because desktop_automation intentionally enforces the Windows 10/11 guard. Five of those show a secondary regex/assertion mismatch because the Windows guard error occurs before the expected validation message. These tests require Windows execution and are not evidence that the underlying desktop paths pass on Windows.
-- 1 test, tests/test_v4_creator_skills.py::test_v4_scoped_executable_override_must_match_expected_name, is a POSIX test-fixture defect. It creates a dummy ffmpeg.exe file but does not set the POSIX executable bit. Production validation correctly rejects a path for which os.access(path, os.X_OK) is false.
-- The suite produced no proven M30 or M21-M29 implementation regression from these 29 failures. The same integration commit passed the Windows/Python 3.11 CI baseline.
+The 29 failures were individually inventoried by test ID and classified as follows:
+
+**Windows API limitations (3):** all fail while the test tries to monkeypatch `ctypes.WinDLL`, which is not defined in Linux Python:
+- `tests/test_dpi_awareness.py::test_thread_dpi_context_is_set_and_verified_as_per_monitor_v2`
+- `tests/test_dpi_awareness.py::test_thread_dpi_context_failure_is_fail_closed`
+- `tests/test_dpi_awareness.py::test_unexpected_dpi_context_is_restored_and_rejected`
+
+**Windows-specific desktop/platform guard (19):** these enter the deliberate `Skyfall V2 desktop automation requires Windows 10/11.` guard before their mocked Win32/UIA/DXcam path can run. The Linux run therefore does not validate the intended assertion. They require a Windows run, not an inference that the mocked paths are broken:
+- `test_v2_observation_privacy_check_happens_before_tree_traversal`
+- `test_v2_observation_returns_bounded_control_metadata`
+- `test_v2_exact_click_observes_before_and_after`
+- `test_browser_url_is_used_only_for_local_privacy_gate_and_not_returned`
+- `test_v2_capture_never_writes_a_screenshot`
+- `test_v2_capture_prefers_fresh_frame_when_available_without_using_cached_fallback`
+- `test_v2_capture_privacy_gate_runs_before_dxcam`
+- `test_v2_password_edit_field_blocks_capture_before_dxcam`
+- `test_v2_unknown_password_metadata_fails_closed`
+- `test_inspect_target_app_applies_privacy_before_tree_read`
+- `test_click_prefers_uia_invoke_pattern`
+- `test_click_input_fallback_requires_foreground_window`
+- `test_click_falls_back_when_invoke_pattern_raises`
+- `test_click_uses_frame_diff_when_uia_tree_is_unchanged`
+- `test_active_window_context_accepts_integer_handle_attribute`
+- `test_focus_target_skips_redundant_foreground_request`
+- `test_focus_target_uses_uia_fallback_when_set_foreground_raises_pywintypes_error`
+- `test_targeted_capture_reuses_prevalidated_context_and_checks_password_before_focus`
+- `test_targeted_capture_blocks_password_window_before_focus`
+
+**Test defects masked by the Linux guard (6):** these assert a specific inner error message, but the platform guard is raised first, so the expected regex cannot match. The tests need to explicitly mock/skip the Windows requirement before they can exercise the intended case. This is a test setup defect, not evidence the intended Windows behavior fails:
+- `test_v2_ambiguous_click_is_rejected` (expected `More than one`)
+- `test_v2_browser_capture_fails_closed_when_url_cannot_be_read` (expected `current URL`)
+- `test_capture_rejects_cached_frame_when_no_fresh_frame_is_available` (expected `Refusing to use a cached frame`)
+- `test_click_input_fallback_refuses_background_window` (expected `not foregrounded`)
+- `test_focus_target_fails_clearly_when_windows_keeps_other_window_foreground` (expected `Bring that window to the front`)
+- `test_capture_refuses_when_target_is_not_the_foreground_window` (expected a sensitive-content refusal)
+
+**POSIX test-fixture defect (1):**
+- `tests/test_v4_creator_skills.py::test_v4_scoped_executable_override_must_match_expected_name` creates a dummy `ffmpeg.exe` but does not set its POSIX executable bit. Production validation correctly rejects a path for which `os.access(path, os.X_OK)` is false.
+
+Totals: **3 Windows API limitations + 19 Windows-gated tests + 6 assertion/setup defects + 1 POSIX fixture defect = 29**. No failure was classified as a proven M30/M21-M29 runtime regression or as unknown. A separate Windows/Python 3.11 run on the same baseline commit passed the repository suite.
 
 The initial Linux run without FFmpeg was not used as the canonical baseline because it skipped FFmpeg-dependent tests.
 
