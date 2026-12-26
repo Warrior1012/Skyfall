@@ -131,12 +131,9 @@ class V4Session:
                 spec = self.registry.get(node.skill_name)
                 if spec.name != node.skill_name:
                     return
-                self.learning.record_episode(
-                    task_kind=spec.name, app_id="skyfall.v4", outcome=skill_outcome,
-                    summary=f"Registered skill {spec.name} {skill_outcome} in a V4 workflow.",
-                    failure_reason=reason,
-                    tags=("v4", "skill", skill_outcome),
-                    provenance="v4_skill_outcome",
+                self.learning.record_registered_skill_outcome(
+                    registry=self.registry, skill_name=spec.name,
+                    outcome=skill_outcome, failure_reason=reason,
                 )
             except Exception:
                 # A blocked/sensitive skill identifier or persistence error must
