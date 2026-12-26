@@ -68,10 +68,19 @@ def test_sle_cli_can_verify_fact_with_explicit_confirmation(tmp_path, monkeypatc
         subject="notepad", predicate="supports", object_text="plain text",
         confidence=0.4, provenance="user_manual",
     )
-    monkeypatch.setattr("builtins.input", lambda _prompt: f"VERIFY SKYFALL FACT {fact_id}")
+    prompts = []
+    def confirm(prompt):
+        prompts.append(prompt)
+        return f"VERIFY SKYFALL FACT {fact_id}"
+    monkeypatch.setattr("builtins.input", confirm)
     assert _handle_sle_command(session, f":learn verify {fact_id}") is True
     assert session.learning.search_facts(query="notepad")[0].verified is True
-    assert "user-verified" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Exact fact content to be verified:" in output
+    assert "plain text" in output
+    assert f"Type exactly: VERIFY SKYFALL FACT {fact_id}" in output
+    assert "Verified fact content SHA-256:" in output
+    assert prompts == ["> "]
 
 
 def test_sle_cli_can_forget_skill_with_exact_id_confirmation(tmp_path, monkeypatch, capsys):
