@@ -399,6 +399,7 @@ def test_recall_context_uses_only_verified_facts_and_registered_skill_outcomes(t
         ),
     ))
     registry.freeze()
+    store.bind_trusted_registry(registry)
     episode_id = store.record_registered_skill_outcome(
         registry=registry, skill_name="presentation_create", outcome="success",
     )
@@ -458,6 +459,15 @@ def test_recall_eligible_skill_outcome_requires_frozen_registered_skill(tmp_path
         SkillSpec(name="presentation_create", version=1, description="Create a deck."),
     ))
     frozen.freeze()
+    store.bind_trusted_registry(frozen)
+    impostor = SkillRegistry((
+        SkillSpec(name="presentation_create", version=1, description="Different registry."),
+    ))
+    impostor.freeze()
+    with pytest.raises(LearningError, match="does not match"):
+        store.record_registered_skill_outcome(
+            registry=impostor, skill_name="presentation_create", outcome="success",
+        )
     with pytest.raises(LearningError, match="not present"):
         store.record_registered_skill_outcome(
             registry=frozen, skill_name="unknown_skill", outcome="success",
