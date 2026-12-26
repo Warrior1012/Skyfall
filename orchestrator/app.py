@@ -98,7 +98,7 @@ class V4Session:
         self.learning.set_enabled(enabled, confirmation=confirmation)
 
     def search_learning(self, *, task_kind: str | None = None, limit: int = 10):
-        """Retrieve structured task episodes only when SLE consent is enabled."""
+        """Read existing structured episodes; new collection still requires opt-in."""
         return self.learning.search_episodes(task_kind=task_kind, limit=limit)
 
     def reflect_learning_episode(self, episode_id: str):
