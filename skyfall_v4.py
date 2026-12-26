@@ -294,7 +294,7 @@ def _handle_memory_command(memory, line: str) -> bool:
         return False
 
     if command == ":help":
-        print("Commands: :voice, :hybrid <task>, :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
+        print("Commands: :voice, :hybrid <task>, :learn [on|off|episodes|reflect|facts|skills|erase], :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
         return True
     if memory is None:
         print("Local memory is unavailable on this SQLite build; no notes were stored.")
@@ -362,6 +362,71 @@ def _handle_memory_command(memory, line: str) -> bool:
         print(f"Memory command not completed: {type(exc).__name__}: {exc}")
         return True
     return False
+
+
+def _handle_sle_command(session, line: str) -> bool:
+    """Expose explicit SLE consent, recall, reflection and erase controls."""
+    if not line.startswith(":learn"):
+        return False
+    command, _, argument = line.partition(" ")
+    argument = argument.strip()
+    try:
+        if not argument or argument == "status":
+            print("Skyfall Learning Engine: " + ("enabled" if session.learning.enabled else "disabled"))
+            print("SLE stores structured task outcomes only; it does not store screenshots, raw OCR, audio or transcripts.")
+            return True
+        if argument == "on":
+            print("Enabling SLE allows bounded task outcome summaries to be stored locally in the existing V4 SQLite database.")
+            confirmation = input("Type ENABLE SKYFALL LEARNING to opt in > ").strip()
+            session.set_learning_enabled(True, confirmation=confirmation)
+            print("SLE enabled. No historical tasks will be imported.")
+            return True
+        if argument == "off":
+            confirmation = input("Type DISABLE SKYFALL LEARNING to pause learning > ").strip()
+            session.set_learning_enabled(False, confirmation=confirmation)
+            print("SLE disabled. Existing learning data is retained.")
+            return True
+        if argument == "episodes":
+            episodes = session.search_learning(limit=20)
+            if not episodes:
+                print("No stored SLE episodes.")
+            for item in episodes:
+                print(f"  {item.episode_id} | {item.outcome} | {item.task_kind} | {item.summary}")
+            return True
+        if argument.startswith("reflect "):
+            episode_id = argument.partition(" ")[2].strip()
+            result = session.reflect_learning_episode(episode_id)
+            print("Local reflection completed. Outputs are unverified drafts only.")
+            print("Facts created: " + str(len(result["fact_ids"])))
+            if result["skill_id"]:
+                print("Skill draft: " + result["skill_id"])
+            return True
+        if argument.startswith("facts "):
+            query = argument.partition(" ")[2].strip()
+            facts = session.learning.search_facts(query=query, limit=20)
+            for fact in facts:
+                print(f"  [{fact.confidence:.2f}] verified={fact.verified} {fact.subject} {fact.predicate} {fact.object_text}")
+            if not facts:
+                print("No matching SLE facts.")
+            return True
+        if argument.startswith("skills"):
+            _, _, status = argument.partition(" ")
+            skills = session.learning.list_skills(status=status.strip() or None, limit=30)
+            for skill in skills:
+                print(f"  {skill.skill_id} | {skill.status} | {skill.name} v{skill.version} | confidence={skill.confidence:.2f}")
+            if not skills:
+                print("No matching SLE skills.")
+            return True
+        if argument == "erase":
+            confirmation = input("Type ERASE SKYFALL LEARNING to delete all SLE episodes, facts and skills > ").strip()
+            session.learning.erase_all(confirmation=confirmation)
+            print("SLE data erased and learning disabled.")
+            return True
+        print("Usage: :learn [status|on|off|episodes|reflect <episode-id>|facts <query>|skills [status]|erase]")
+        return True
+    except Exception as exc:
+        print(f"SLE command not completed: {type(exc).__name__}: {exc}")
+        return True
 
 
 def main() -> int:
@@ -441,6 +506,8 @@ def main() -> int:
                         print(f"Hybrid task not started or safely stopped: {type(exc).__name__}: {exc}")
                     except Exception as exc:
                         print(f"Hybrid task failed safely ({type(exc).__name__}).")
+                    continue
+                if _handle_sle_command(session, objective):
                     continue
                 if _handle_memory_command(memory, objective):
                     continue
