@@ -297,8 +297,6 @@ class LearningStore:
             raise LearningError("Fact confidence/verification is invalid.")
         if verified and confirmation != "VERIFY SKYFALL FACT":
             raise LearningError("Explicit typed verification confirmation is required.")
-        if verified and confirmation != "VERIFY SKYFALL FACT":
-            raise LearningError("Explicit typed verification confirmation is required.")
         values = (
             _bounded_text(subject, "subject", 160),
             _bounded_text(predicate, "predicate", 120),
