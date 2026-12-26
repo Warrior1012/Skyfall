@@ -45,8 +45,10 @@ def test_local_reflection_creates_unverified_fact_and_skill_draft(tmp_path):
     assert len(result["fact_ids"]) == 1
     fact = store.search_facts(query="presentation")[0]
     assert fact.verified is False
+    assert episode_id in fact.provenance
     skill = store.list_skills(status="draft")[0]
     assert skill.status == "draft"
+    assert episode_id in skill.provenance
     assert skill.specification["execution_authority"] == "none"
     assert calls and calls[0][1] == 384
 
