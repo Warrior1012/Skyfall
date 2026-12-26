@@ -194,11 +194,11 @@ def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_pa
     )
     verified_id = session.learning.add_fact(
         subject="presentation", predicate="uses", object_text="verified paper layout",
-        confidence=0.9, provenance=f"local_reflection:{episode_id}",
+        confidence=0.9, provenance="user_manual",
     )
     unverified_id = session.learning.add_fact(
         subject="presentation", predicate="avoids", object_text="unverified dark layout",
-        confidence=1.0, provenance=f"local_reflection:{episode_id}",
+        confidence=1.0, provenance="user_manual",
     )
     session.learning.verify_fact(
         verified_id, confirmation=f"VERIFY SKYFALL FACT {verified_id}"
