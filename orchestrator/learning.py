@@ -231,6 +231,29 @@ class LearningStore:
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             return bool(row and row["value"] == "1")
 
+    def get_stats(self) -> dict[str, int | bool]:
+        """Return aggregate local-memory counts without exposing stored content."""
+        with self._connection() as con:
+            enabled_row = con.execute(
+                "SELECT value FROM sle_settings WHERE key='enabled'"
+            ).fetchone()
+            counts = {}
+            for table, key in (
+                ("sle_episodes", "episodes"),
+                ("sle_facts", "facts"),
+                ("sle_skills", "skills"),
+            ):
+                counts[key] = int(con.execute(
+                    f"SELECT COUNT(*) FROM {table}"
+                ).fetchone()[0])
+        return {
+            "enabled": bool(enabled_row and enabled_row["value"] == "1"),
+            **counts,
+            "episode_limit": _MAX_EPISODES,
+            "fact_limit": _MAX_FACTS,
+            "skill_limit": _MAX_SKILLS,
+        }
+
     def set_enabled(self, enabled: bool, *, confirmation: str) -> None:
         if type(enabled) is not bool:
             raise LearningError("enabled must be a boolean.")
