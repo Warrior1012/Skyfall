@@ -872,7 +872,7 @@ def test_sle_v5_to_v6_migration_revokes_approvals_without_content_digest(tmp_pat
         provenance="user_manual",
     )
     store.approve_skill_for_recall(
-        skill_id,
+        skill_id, expected_specification=store.get_skill(skill_id).specification,
         confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
     )
     approved = store.get_skill(skill_id)
