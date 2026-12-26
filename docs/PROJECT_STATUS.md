@@ -117,18 +117,18 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Skill validation | **PARTIAL** | Trusted validator callback, content-bound evidence digest and explicit promotion gate exist; no isolated application-level regression harness or rollback runner yet. |
 | Consent / privacy / forgetting | **IMPLEMENTED** | Default-off collection, individual episode/fact/skill forget controls and confirmed erase-all; no raw screen/audio/transcript storage. |
 | Retrieval quality | **PARTIAL** | Bounded token/alias matching plus SQLite LIKE; verified facts and registered skill outcomes are passed to planner as untrusted JSON context. No FTS5 or embeddings. These should be benchmark-driven, not added speculatively. |
-| Migration compatibility | **PARTIAL** | SLE schema v1→v4 migration and idempotence tests exist; upgrade testing against a representative populated pre-SLE V4 database remains required. |
+| Migration compatibility | **PARTIAL** | SLE schema v1→v4 migration and idempotence tests exist; legacy verified flags without explicit user metadata are downgraded on upgrade; upgrade testing against a representative populated pre-SLE V4 database remains required. |
 | Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
 
 ### SLE-02–SLE-04 implementation record — 2026-12-26
 
-- Added schema v3 feedback storage and schema v4 separate fact-verification metadata; original fact source provenance is retained.
+- Added schema v3 feedback storage and schema v4 separate fact-verification metadata; original fact source provenance is retained, and legacy verification flags are downgraded unless the explicit metadata exists.
 - Added selective episode/fact/skill forgetting, explicit fact verification, read-only skill inspection and skill retirement controls. Selective forgetting remains available when learning is paused.
 - Added CLI controls for feedback, fact-ID review/verification, read-only skill specification inspection, selective deletion and retirement.
 - Restricted skill drafts to a small descriptive schema; execution authority is forced to `none` and PolicyGate remains mandatory.
 - Skill-validation commit now rechecks consent and the exact draft content; evidence digest binds skill ID, canonical specification and supplied evidence.
-- Added caps for episodes/facts/skills, source-episode provenance for reflection output, all-result validation before reflection persistence, per-skill terminal outcome collection through the frozen registry, and bounded verified-memory injection into local planner proposals.
+- Added caps for episodes/facts/skills, source-episode provenance for reflection output, atomic all-or-nothing reflection persistence, dependent-memory cascade deletion, per-skill terminal outcome collection through the frozen registry, and bounded verified-memory injection into local planner proposals.
 - No learned skill is executed, auto-registered or allowed to bypass V4 planning, observation freshness, approvals or PolicyGate.
 - Added bounded planner recall using relevant registered-skill episodes and user-verified facts only; recall is separately schema-validated, marked untrusted, never alters the objective/registry/policy, and is dropped fail-open if invalid.
 - Added local reflection and planner recall tests including duplicate-key/malformed context, prompt-injection-like content and off-state behavior.
