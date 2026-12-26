@@ -266,7 +266,6 @@ def test_sle_schema_v2_to_v6_upgrade_preserves_data_and_is_idempotent(tmp_path):
         con.execute("ALTER TABLE sle_skills DROP COLUMN approved_at")
         con.execute("ALTER TABLE sle_skills DROP COLUMN approved_by")
         con.execute("ALTER TABLE sle_skills DROP COLUMN approved_spec_digest")
-        con.execute("ALTER TABLE sle_skills DROP COLUMN approved_spec_digest")
         con.execute("DELETE FROM sle_schema_migrations WHERE version>=3")
     second = LearningStore(state)
     assert second.enabled is True
@@ -304,7 +303,6 @@ def test_sle_schema_v2_to_v6_upgrade_preserves_data_and_is_idempotent(tmp_path):
     assert legacy_skill.approved_at is None
     assert legacy_skill.approved_by is None
     assert legacy_skill.registry_digest is None
-    assert legacy_skill.approved_spec_digest is None
     assert legacy_skill.approved_spec_digest is None
 
 
