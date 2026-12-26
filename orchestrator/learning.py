@@ -257,6 +257,45 @@ class LearningStore:
         failure_reason: str | None = None, tags: Iterable[str] = (),
         provenance: str = "task_outcome",
     ) -> str:
+        """Record a generic/manual episode; reserved trusted sources are blocked."""
+        return self._record_episode_internal(
+            task_kind=task_kind, app_id=app_id, outcome=outcome, summary=summary,
+            failure_reason=failure_reason, tags=tags, provenance=provenance,
+            trusted_registry_outcome=False,
+        )
+
+    def record_registered_skill_outcome(
+        self, *, registry: Any, skill_name: str, outcome: str,
+        failure_reason: str | None = None,
+    ) -> str:
+        """Record a planner-eligible outcome only for an entry in the frozen registry."""
+        from .registry import RegistryError, SkillRegistry
+
+        if not isinstance(registry, SkillRegistry) or not registry.frozen:
+            raise LearningError("A frozen trusted SkillRegistry is required for skill outcomes.")
+        if outcome not in {"success", "failure"}:
+            raise LearningError("Registered skill outcomes must be terminal success/failure.")
+        if not isinstance(skill_name, str) or not 1 <= len(skill_name) <= 64:
+            raise LearningError("skill_name is invalid.")
+        try:
+            spec = registry.get(skill_name)
+        except RegistryError:
+            raise LearningError("Skill is not present in the frozen registry.") from None
+        if spec.name != skill_name:
+            raise LearningError("Skill registry resolution mismatch.")
+        return self._record_episode_internal(
+            task_kind=spec.name, app_id="skyfall.v4", outcome=outcome,
+            summary=f"Registered skill {spec.name} {outcome} in a V4 workflow.",
+            failure_reason=failure_reason,
+            tags=("v4", "skill", outcome), provenance="v4_skill_outcome",
+            trusted_registry_outcome=True,
+        )
+
+    def _record_episode_internal(
+        self, *, task_kind: str, app_id: str, outcome: str, summary: str,
+        failure_reason: str | None, tags: Iterable[str], provenance: str,
+        trusted_registry_outcome: bool,
+    ) -> str:
         if outcome not in {"success", "failure", "partial", "unknown"}:
             raise LearningError("Unsupported episode outcome.")
         kind = _safe_id(task_kind, "task_kind")
@@ -264,6 +303,10 @@ class LearningStore:
         summary_text = _bounded_text(summary, "summary", _MAX_SUMMARY)
         reason = _bounded_text(failure_reason, "failure_reason", _MAX_REASON, optional=True)
         source = _safe_id(provenance, "provenance")
+        if source == "v4_skill_outcome" and not trusted_registry_outcome:
+            raise LearningError("Trusted skill-outcome provenance is reserved for the frozen registry collector.")
+        if trusted_registry_outcome and source != "v4_skill_outcome":
+            raise LearningError("Internal skill-outcome provenance mismatch.")
         clean_tags = tuple(_safe_id(tag, "tag") for tag in islice(iter(tags), _MAX_TAGS))
         if len(clean_tags) != len(set(clean_tags)):
             clean_tags = tuple(dict.fromkeys(clean_tags))
