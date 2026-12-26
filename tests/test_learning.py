@@ -91,7 +91,11 @@ def test_skill_draft_is_not_active_until_explicit_promotion(tmp_path):
         evidence="local deterministic regression suite passed",
     )
     assert len(evidence) == 64
-    store.promote_skill(skill_id, confirmation="PROMOTE SKYFALL SKILL")
+    with pytest.raises(LearningError):
+        store.promote_skill(skill_id, confirmation="PROMOTE SKYFALL SKILL")
+    store.promote_skill(
+        skill_id, confirmation=f"PROMOTE SKYFALL SKILL {skill_id}"
+    )
     assert store.list_skills(status="active")[0].skill_id == skill_id
 
 
@@ -132,6 +136,7 @@ def test_episode_feedback_is_replaceable_and_individual_forgetting_works_while_d
     ) is False
     store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     assert store.get_episode(episode_id) is None
+    assert store.get_episode_feedback(episode_id) is None
 
 
 def test_fact_can_be_verified_and_forgotten_with_separate_confirmations(tmp_path):
@@ -313,3 +318,23 @@ def test_fact_and_skill_storage_limits_fail_closed(tmp_path, monkeypatch):
             specification={"preconditions": ["ready"], "steps": ["click menu"]},
             confidence=0.3, provenance="local_reflection",
         )
+
+
+def test_episode_retention_prunes_oldest_records_and_feedback(tmp_path, monkeypatch):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    monkeypatch.setattr("orchestrator.learning._MAX_EPISODES", 2)
+    episode_ids = []
+    for index in range(3):
+        episode_id = store.record_episode(
+            task_kind="v4_plan", app_id="skyfall.v4", outcome="success",
+            summary=f"Bounded retention test record {index}.",
+        )
+        store.record_feedback(episode_id, rating=1)
+        episode_ids.append(episode_id)
+
+    assert store.get_episode(episode_ids[0]) is None
+    assert store.get_episode_feedback(episode_ids[0]) is None
+    assert store.get_episode(episode_ids[1]) is not None
+    assert store.get_episode(episode_ids[2]) is not None
+    assert len(store.search_episodes(limit=10)) == 2
