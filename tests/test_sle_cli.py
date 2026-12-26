@@ -263,3 +263,30 @@ def test_sle_cli_paused_skill_approval_does_not_prompt(tmp_path, monkeypatch, ca
     assert _handle_sle_command(session, f":learn approve {skill_id}") is True
     assert "SLE is paused" in capsys.readouterr().out
     assert session.learning.get_skill(skill_id).status == "draft"
+
+
+def test_sle_cli_rejects_fact_changed_after_preview(tmp_path, monkeypatch, capsys):
+    import sqlite3
+
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    fact_id = session.learning.add_fact(
+        subject="presentation", predicate="uses", object_text="paper layout",
+        confidence=0.7, provenance="user_manual",
+    )
+
+    def edit_after_preview(_prompt):
+        with sqlite3.connect(session.learning.path) as con:
+            con.execute(
+                "UPDATE sle_facts SET object_text='changed after preview' WHERE fact_id=?",
+                (fact_id,),
+            )
+        return f"VERIFY SKYFALL FACT {fact_id}"
+
+    monkeypatch.setattr("builtins.input", edit_after_preview)
+    assert _handle_sle_command(session, f":learn verify {fact_id}") is True
+    output = capsys.readouterr().out
+    assert "changed after display" in output
+    fact = session.learning.get_fact(fact_id)
+    assert fact.verified is False
+    assert fact.object_text == "changed after preview"
