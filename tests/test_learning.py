@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from orchestrator.learning import LearningError, LearningStore
@@ -197,11 +199,22 @@ def test_skill_validation_rechecks_consent_before_commit(tmp_path):
     assert store.list_skills(status="draft")[0].skill_id == skill_id
 
 
-def test_sle_schema_v3_migration_is_idempotent(tmp_path):
+def test_sle_schema_v2_to_v3_upgrade_preserves_data_and_is_idempotent(tmp_path):
     state, first = make_store(tmp_path)
-    assert first.enabled is False
+    first.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    episode_id = first.record_episode(
+        task_kind="document_export", app_id="notepad", outcome="success",
+        summary="Existing SLE record before the feedback migration.",
+    )
+    # Simulate a v2 database before the new feedback table was introduced.
+    with sqlite3.connect(state.path) as con:
+        con.execute("DROP TABLE sle_feedback")
+        con.execute("DELETE FROM sle_schema_migrations WHERE version=3")
     second = LearningStore(state)
-    with second._connection() as con:
+    assert second.enabled is True
+    assert second.get_episode(episode_id) is not None
+    third = LearningStore(state)
+    with third._connection() as con:
         version = con.execute(
             "SELECT MAX(version) FROM sle_schema_migrations"
         ).fetchone()[0]
@@ -212,3 +225,40 @@ def test_sle_schema_v3_migration_is_idempotent(tmp_path):
         }
     assert version == 3
     assert "sle_feedback" in tables
+    assert third.get_episode(episode_id) is not None
+
+
+def test_sle_migration_leaves_existing_v4_tables_and_rows_untouched(tmp_path):
+    state = StateStore(tmp_path / "existing-v4.db")
+    with sqlite3.connect(state.path) as con:
+        con.execute(
+            """INSERT INTO v4_plans
+               (plan_id,plan_version,objective,plan_digest,registry_digest,status,
+                privacy_mode,save_history,created_at,updated_at)
+               VALUES('preserved-plan',1,'[redacted]','a','b','validated',
+                      'PRIVATE',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"""
+        )
+        version_before = con.execute(
+            "SELECT MAX(version) FROM v4_schema_migrations"
+        ).fetchone()[0]
+        v4_tables_before = {
+            row[0] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'v4_%'"
+            )
+        }
+    LearningStore(state)
+    with sqlite3.connect(state.path) as con:
+        plan = con.execute(
+            "SELECT plan_id FROM v4_plans WHERE plan_id='preserved-plan'"
+        ).fetchone()
+        version_after = con.execute(
+            "SELECT MAX(version) FROM v4_schema_migrations"
+        ).fetchone()[0]
+        v4_tables_after = {
+            row[0] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'v4_%'"
+            )
+        }
+    assert plan is not None
+    assert version_after == version_before
+    assert v4_tables_after == v4_tables_before
