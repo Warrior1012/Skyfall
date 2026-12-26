@@ -171,7 +171,7 @@ def test_fact_can_be_verified_and_forgotten_with_separate_confirmations(tmp_path
     store.verify_fact(fact_id, confirmation=f"VERIFY SKYFALL FACT {fact_id}")
     assert store.search_facts(query="notepad")[0].verified is True
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
-    assert store.search_facts(query="notepad")[0].provenance == "local_reflection"
+    assert store.search_facts(query="notepad")[0].provenance == "user_manual"
     with pytest.raises(LearningError):
         store.verify_fact(fact_id, confirmation=f"VERIFY SKYFALL FACT {fact_id}")
     with pytest.raises(LearningError):
@@ -431,6 +431,22 @@ def test_recall_context_uses_only_verified_facts_and_registered_skill_outcomes(t
 
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     assert store.build_recall_context("Create a PowerPoint presentation") is None
+
+
+def test_generic_fact_and_skill_writers_cannot_claim_reflection_provenance(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    with pytest.raises(LearningError, match="reserved"):
+        store.add_fact(
+            subject="presentation", predicate="uses", object_text="spoofed reflection fact",
+            confidence=0.5, provenance="local_reflection:source-episode",
+        )
+    with pytest.raises(LearningError, match="reserved"):
+        store.create_skill_draft(
+            name="spoofed_reflection_skill",
+            specification={"preconditions": ["ready"], "steps": ["use a menu"]},
+            confidence=0.5, provenance="local_reflection:source-episode",
+        )
 
 
 def test_generic_episode_cannot_claim_recall_eligible_skill_provenance(tmp_path):
