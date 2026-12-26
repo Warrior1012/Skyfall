@@ -813,16 +813,21 @@ class LearningStore:
         pattern = "%" + text.replace("%", "\\%").replace("_", "\\_") + "%"
         with self._connection() as con:
             rows = con.execute(
-                """SELECT * FROM sle_facts
+                """SELECT *,
+                          CASE WHEN verified=1 AND verified_at IS NOT NULL
+                                    AND verified_by='user' THEN 1 ELSE 0 END
+                              AS trusted_verified
+                   FROM sle_facts
                    WHERE subject LIKE ? ESCAPE '\\' OR predicate LIKE ? ESCAPE '\\'
                       OR object_text LIKE ? ESCAPE '\\'
-                   ORDER BY verified DESC, confidence DESC, updated_at DESC LIMIT ?""",
+                   ORDER BY trusted_verified DESC, confidence DESC, updated_at DESC LIMIT ?""",
                 (pattern, pattern, pattern, limit),
             ).fetchall()
         return tuple(SemanticFact(
             row["fact_id"], row["subject"], row["predicate"], row["object_text"],
-            row["confidence"], row["provenance"], bool(row["verified"]), row["created_at"],
-            row["verified_at"], row["verified_by"],
+            row["confidence"], row["provenance"], bool(row["trusted_verified"]), row["created_at"],
+            row["verified_at"] if row["trusted_verified"] else None,
+            row["verified_by"] if row["trusted_verified"] else None,
         ) for row in rows)
 
     def build_recall_context(self, query: str) -> str | None:
@@ -893,7 +898,8 @@ class LearningStore:
             fact_rows = con.execute(
                 """SELECT subject,predicate,object_text,confidence
                    FROM sle_facts
-                   WHERE verified=1 AND (""" + fact_terms + """)
+                   WHERE verified=1 AND verified_at IS NOT NULL
+                     AND verified_by='user' AND (""" + fact_terms + """)
                    ORDER BY confidence DESC,updated_at DESC LIMIT 5""",
                 fact_params,
             ).fetchall()
