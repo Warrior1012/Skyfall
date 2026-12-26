@@ -108,7 +108,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 
 | SLE area | Status | Evidence / boundary |
 |---|---|---|
-| Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; bounded generic plan and frozen-registry skill outcomes. Paused/interrupted outcomes are skipped. |
+| Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; bounded generic plan and frozen-registry skill outcomes; planner-eligible provenance is reserved to the frozen-registry write path. Paused/interrupted outcomes are skipped. |
 | Episodic memory | **IMPLEMENTED** | Local SQLite plan and frozen-registry per-skill outcomes, provenance, bounded recall into future proposals, 10,000-episode, 20,000-fact and 5,000-skill storage caps. |
 | Semantic memory | **IMPLEMENTED** | Reflection/user-authored confidence/provenance facts, explicit verification, selective deletion and verified-fact proposal recall. |
 | Procedural memory | **PARTIAL** | Versioned descriptive drafts and lifecycle metadata exist; read-only skill specification inspection is available; skills are not executable or registered. |
@@ -128,7 +128,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 - Added CLI controls for feedback, manual unverified fact entry, fact-ID review/verification, read-only skill specification inspection, selective deletion and retirement.
 - Restricted skill drafts to a small descriptive schema; execution authority is forced to `none` and PolicyGate remains mandatory.
 - Skill-validation commit now rechecks consent and the exact draft content; evidence digest binds skill ID, canonical specification and supplied evidence.
-- Added caps for episodes/facts/skills, source-episode provenance for reflection output, atomic all-or-nothing reflection persistence, dependent-memory cascade deletion, per-skill terminal outcome collection through the frozen registry, and bounded verified-memory injection into local planner proposals with transactionally consistent consent checks.
+- Added caps for episodes/facts/skills, source-episode provenance for reflection output, atomic all-or-nothing reflection persistence, dependent-memory cascade deletion, reserved planner-eligible provenance written only after frozen-registry resolution, per-skill terminal outcome collection, and bounded verified-memory injection into local planner proposals with transactionally consistent consent checks.
 - No learned skill is executed, auto-registered or allowed to bypass V4 planning, observation freshness, approvals or PolicyGate.
 - Added bounded planner recall using relevant registered-skill episodes and user-verified facts only; recall is separately schema-validated, marked untrusted, never alters the objective/registry/policy, and is dropped fail-open if invalid.
 - Added local reflection and planner recall tests including duplicate-key/malformed context, prompt-injection-like content and off-state behavior.
