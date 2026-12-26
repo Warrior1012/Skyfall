@@ -135,19 +135,21 @@ class LocalReflectionEngine:
                 0.5, max((item["confidence"] for item in validated_facts), default=0.25)
             )
 
-        if not self.store.enabled:
-            raise ReflectionError("SLE was disabled before reflection results could be saved.")
-        fact_ids = []
-        for item in validated_facts:
-            fact_ids.append(self.store.add_fact(
-                subject=item["subject"], predicate=item["predicate"],
-                object_text=item["object_text"], confidence=item["confidence"],
-                provenance=f"local_reflection:{episode_id}",
-            ))
-        skill_id = None
-        if skill_payload is not None:
-            skill_id = self.store.create_skill_draft(
-                name=skill_payload["name"], specification=skill_payload["specification"],
-                confidence=skill_confidence, provenance=f"local_reflection:{episode_id}",
+        try:
+            fact_ids, skill_id = self.store.persist_reflection_drafts(
+                episode_id=episode_id,
+                facts=validated_facts,
+                skill=(
+                    {
+                        "name": skill_payload["name"],
+                        "specification": skill_payload["specification"],
+                        "confidence": skill_confidence,
+                    }
+                    if skill_payload is not None else None
+                ),
             )
-        return {"fact_ids": tuple(fact_ids), "skill_id": skill_id, "status": "drafts_created"}
+        except Exception as exc:
+            raise ReflectionError(
+                f"Reflection results were not committed ({type(exc).__name__})."
+            ) from None
+        return {"fact_ids": fact_ids, "skill_id": skill_id, "status": "drafts_created"}
