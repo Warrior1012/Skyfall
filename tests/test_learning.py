@@ -367,3 +367,50 @@ def test_episode_retention_prunes_oldest_records_and_feedback(tmp_path, monkeypa
     assert store.get_episode(episode_ids[1]) is not None
     assert store.get_episode(episode_ids[2]) is not None
     assert len(store.search_episodes(limit=10)) == 2
+
+
+def test_recall_context_uses_only_verified_facts_and_registered_skill_outcomes(tmp_path):
+    _, store = make_store(tmp_path)
+    assert store.build_recall_context("PowerPoint presentation") is None
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    episode_id = store.record_episode(
+        task_kind="presentation_create", app_id="skyfall.v4", outcome="success",
+        summary="Registered skill presentation_create success in a V4 workflow.",
+        provenance="v4_skill_outcome",
+    )
+    store.record_feedback(episode_id, rating=1)
+    store.record_episode(
+        task_kind="presentation_create", app_id="skyfall.v4", outcome="failure",
+        summary="A manually entered unrelated episode.",
+        provenance="manual_note",
+    )
+    unverified_id = store.add_fact(
+        subject="presentation", predicate="uses", object_text="unverified theme preference",
+        confidence=0.99, provenance=f"local_reflection:{episode_id}",
+    )
+
+    before_verify = store.build_recall_context("Create a PowerPoint presentation")
+    assert before_verify is not None
+    assert "presentation_create" in before_verify
+    assert '"user_rating":1' in before_verify
+    assert "unverified theme preference" not in before_verify
+    assert "manually entered unrelated episode" not in before_verify
+    assert len(before_verify.encode("utf-8")) <= 3000
+
+    store.verify_fact(
+        unverified_id, confirmation=f"VERIFY SKYFALL FACT {unverified_id}"
+    )
+    after_verify = store.build_recall_context("Create a PowerPoint presentation")
+    assert after_verify is not None
+    assert "unverified theme preference" in after_verify
+
+    store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+    assert store.build_recall_context("Create a PowerPoint presentation") is None
+
+
+def test_recall_context_rejects_credential_like_queries(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    assert store.build_recall_context(
+        "Use api_key=supersecretvalue12345 for a PowerPoint"
+    ) is None
