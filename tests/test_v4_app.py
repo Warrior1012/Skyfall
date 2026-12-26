@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from config import AppConfig
 from orchestrator.app import TaskProposal, build_skill_system, build_v4_session
+from orchestrator.action_contract import ExecutionMode
 from orchestrator.bounded_loop import LoopMetrics, LoopResult
 from orchestrator.contracts import RiskLevel
 from safety import SafetyGate
@@ -183,9 +184,17 @@ def test_sle_records_only_host_confirmed_hybrid_completion_metadata(tmp_path):
         status="completed", steps=2, pending_proposal_id=None, error_code=None,
         reason="host verifier confirmed completion", results=(), metrics=metrics,
     )
-    assert session.record_hybrid_learning_outcome(completed) is False
+    assert session.record_hybrid_learning_outcome(
+        completed, execution_mode=ExecutionMode.LIVE
+    ) is False
     session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
-    assert session.record_hybrid_learning_outcome(completed) is True
+    # A typed completion prompt alone cannot create a learning event in DRY_RUN.
+    assert session.record_hybrid_learning_outcome(
+        completed, execution_mode=ExecutionMode.DRY_RUN
+    ) is False
+    assert session.record_hybrid_learning_outcome(
+        completed, execution_mode=ExecutionMode.LIVE
+    ) is True
     episodes = session.search_learning(task_kind="hybrid_task")
     assert len(episodes) == 1
     assert episodes[0].app_id == "skyfall.hybrid"
@@ -202,7 +211,9 @@ def test_sle_records_only_host_confirmed_hybrid_completion_metadata(tmp_path):
             status=status, steps=2, pending_proposal_id=None, error_code="E_TEST",
             reason="not a verified completion", results=(), metrics=metrics,
         )
-        assert session.record_hybrid_learning_outcome(result) is False
+        assert session.record_hybrid_learning_outcome(
+            result, execution_mode=ExecutionMode.LIVE
+        ) is False
     assert len(session.search_learning(task_kind="hybrid_task")) == 1
     session.close()
 

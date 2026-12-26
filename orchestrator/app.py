@@ -112,20 +112,23 @@ class V4Session:
         engine = LocalReflectionEngine(self.learning, self.planner.generate_bounded_text)
         return engine.reflect_episode(episode_id)
 
-    def record_hybrid_learning_outcome(self, result: object) -> bool:
-        """Record only a host-confirmed successful hybrid UIA task, as metadata."""
+    def record_hybrid_learning_outcome(self, result: object, *, execution_mode) -> bool:
+        """Record only a host-confirmed successful LIVE hybrid UIA task, as metadata."""
+        from .action_contract import ExecutionMode
         from .bounded_loop import LoopResult
 
+        if execution_mode is not ExecutionMode.LIVE:
+            return False
         if not isinstance(result, LoopResult) or result.status != "completed":
             return False
-        metrics = result.metrics
-        counters = (result.steps, metrics.dispatched, metrics.replans)
-        if any(type(value) is not int for value in counters):
-            return False
-        steps, dispatches, replans = counters
-        if not (0 <= steps <= 20 and 0 <= dispatches <= 20 and 0 <= replans <= 3):
-            return False
         try:
+            metrics = result.metrics
+            counters = (result.steps, metrics.dispatched, metrics.replans)
+            if any(type(value) is not int for value in counters):
+                return False
+            steps, dispatches, replans = counters
+            if not (0 <= steps <= 20 and 0 <= dispatches <= 20 and 0 <= replans <= 3):
+                return False
             if not self.learning.enabled:
                 return False
             self.learning.record_episode(

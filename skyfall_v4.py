@@ -270,7 +270,7 @@ def _run_hybrid_task(session, objective: str) -> None:
             return
     try:
         result = runtime.loop.run()
-        if session.record_hybrid_learning_outcome(result):
+        if session.record_hybrid_learning_outcome(result, execution_mode=mode):
             print("Host-confirmed completion stored in local SLE metadata.")
         print(f"\\nHybrid task status: {result.status}")
         print(f"Steps: {result.steps}; dispatches: {result.metrics.dispatched}; replans: {result.metrics.replans}")
