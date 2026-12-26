@@ -449,9 +449,27 @@ def _handle_sle_command(session, line: str) -> bool:
                 print("SLE is paused. Enable learning before verifying a fact.")
                 return True
             fact_id = argument.partition(" ")[2].strip()
-            confirmation = input(f"Type VERIFY SKYFALL FACT {fact_id} to mark this fact as user-verified > ").strip()
-            session.learning.verify_fact(fact_id, confirmation=confirmation)
+            fact = session.learning.get_fact(fact_id)
+            if fact is None:
+                print("No matching SLE fact.")
+                return True
+            print("Exact fact content to be verified:")
+            print(json.dumps({
+                "fact_id": fact.fact_id,
+                "subject": fact.subject,
+                "predicate": fact.predicate,
+                "object_text": fact.object_text,
+                "confidence": fact.confidence,
+                "provenance": fact.provenance,
+            }, ensure_ascii=False, indent=2))
+            confirmation_phrase = f"VERIFY SKYFALL FACT {fact_id}"
+            print(f"After reviewing the displayed fact. Type exactly: {confirmation_phrase}")
+            confirmation = input("> ").strip()
+            digest = session.learning.verify_fact(
+                fact_id, expected_fact=fact, confirmation=confirmation
+            )
             print("Fact marked as user-verified.")
+            print(f"Verified fact content SHA-256: {digest}")
             return True
         if argument.startswith("forget "):
             _, _, details = argument.partition(" ")
