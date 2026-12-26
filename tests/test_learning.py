@@ -827,7 +827,7 @@ def test_approved_procedure_recall_is_invalidated_if_specification_changes(tmp_p
         provenance="user_manual",
     )
     store.approve_skill_for_recall(
-        skill_id,
+        skill_id, expected_specification=store.get_skill(skill_id).specification,
         confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
     )
     approved = store.get_skill(skill_id)
