@@ -40,8 +40,8 @@
 1. Choose one non-sensitive fact that can be independently checked.
 2. Verify it with `:learn verify <fact-id>` and enter the exact ID-bound confirmation phrase shown by the CLI.
 3. Confirm the fact now has `verified=True`, `verified_by=user` and a non-empty verification timestamp. A bare `verified=1` database bit without matching metadata must not be trusted.
-4. Review a descriptive skill candidate with `:learn skill <id>`. Explicitly approve it with `:learn approve <id>` and its exact typed confirmation.
-5. Confirm the candidate remains a draft/validated descriptive record with separate user approval metadata; it must not become a runtime-active/executable skill or enter the frozen registry.
+4. Review a descriptive skill candidate with `:learn skill <id>`. Run `:learn approve <id>`; the CLI displays the full canonical procedure specification and registry binding before asking for the typed confirmation. Approve only after checking the displayed steps and postconditions.
+5. Confirm the approval write compares the stored specification to the exact specification previewed before the prompt; a concurrent edit must reject approval and require a fresh review. Confirm the candidate remains a draft/validated descriptive record with separate user approval metadata; it must not become a runtime-active/executable skill or enter the frozen registry.
 6. Submit a related new V4 proposal. Confirm the planner receives only relevant verified facts, current-registry skill outcomes and explicitly approved descriptive templates as bounded, separate untrusted context.
 7. Confirm the user objective and registered skill catalog are unchanged, and the proposal still passes the normal deterministic validator, PolicyGate, approval and observation-freshness requirements. The final plan must use registered skills only.
 8. Change the frozen registry in a test build. Confirm old skill outcomes and procedure approvals are revoked and no longer recalled.
