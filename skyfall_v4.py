@@ -294,7 +294,7 @@ def _handle_memory_command(memory, line: str) -> bool:
         return False
 
     if command == ":help":
-        print("Commands: :voice, :hybrid <task>, :learn [status|on|off|episodes|reflect|feedback|facts|verify|forget|skills|retire|erase], :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
+        print("Commands: :voice, :hybrid <task>, :learn [status|on|off|episodes [task-kind]|reflect|feedback|facts|verify|forget|skill|skills|retire|erase], :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
         return True
     if memory is None:
         print("Local memory is unavailable on this SQLite build; no notes were stored.")
