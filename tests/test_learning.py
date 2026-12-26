@@ -72,7 +72,7 @@ def test_fact_search_orders_verified_and_high_confidence(tmp_path):
         if fact.object_text == "UTF-8 text"
     )
     store.verify_fact(
-        second_fact.fact_id,
+        second_fact.fact_id, expected_fact=second_fact,
         confirmation=f"VERIFY SKYFALL FACT {second_fact.fact_id}",
     )
     facts = store.search_facts(query="notepad")
@@ -166,14 +166,23 @@ def test_fact_can_be_verified_and_forgotten_with_separate_confirmations(tmp_path
         subject="notepad", predicate="supports", object_text="plain text",
         confidence=0.5, provenance="user_manual",
     )
+    fact_preview = store.get_fact(fact_id)
     with pytest.raises(LearningError):
-        store.verify_fact(fact_id, confirmation="yes")
-    store.verify_fact(fact_id, confirmation=f"VERIFY SKYFALL FACT {fact_id}")
+        store.verify_fact(
+            fact_id, expected_fact=fact_preview, confirmation="yes",
+        )
+    store.verify_fact(
+        fact_id, expected_fact=fact_preview,
+        confirmation=f"VERIFY SKYFALL FACT {fact_id}",
+    )
     assert store.search_facts(query="notepad")[0].verified is True
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     assert store.search_facts(query="notepad")[0].provenance == "user_manual"
     with pytest.raises(LearningError):
-        store.verify_fact(fact_id, confirmation=f"VERIFY SKYFALL FACT {fact_id}")
+        store.verify_fact(
+            fact_id, expected_fact=fact_preview,
+            confirmation=f"VERIFY SKYFALL FACT {fact_id}",
+        )
     with pytest.raises(LearningError):
         store.forget_fact(fact_id, confirmation="yes")
     assert store.forget_fact(
@@ -608,8 +617,10 @@ def test_recall_context_uses_only_verified_facts_and_registered_skill_outcomes(t
     assert "manually entered unrelated episode" not in before_verify
     assert len(before_verify.encode("utf-8")) <= 3000
 
+    unverified_preview = store.get_fact(unverified_id)
     store.verify_fact(
-        unverified_id, confirmation=f"VERIFY SKYFALL FACT {unverified_id}"
+        unverified_id, expected_fact=unverified_preview,
+        confirmation=f"VERIFY SKYFALL FACT {unverified_id}",
     )
     after_verify = store.build_recall_context("Create a PowerPoint presentation")
     assert after_verify is not None
