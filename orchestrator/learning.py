@@ -13,7 +13,6 @@ import json
 import re
 import sqlite3
 from contextlib import contextmanager
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
 from itertools import islice
@@ -118,18 +117,6 @@ class LearningStore:
         con.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
         con.execute("PRAGMA synchronous=FULL")
         return con
-
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        con = self._connect()
-        try:
-            yield con
-            con.commit()
-        except Exception:
-            con.rollback()
-            raise
-        finally:
-            con.close()
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:
