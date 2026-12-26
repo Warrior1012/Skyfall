@@ -264,3 +264,20 @@ def test_sle_does_not_learn_exceptional_or_ambiguous_execution_exit(tmp_path, mo
     assert session.search_learning(task_kind="v4_plan") == ()
     assert session.search_learning(task_kind="presentation_create") == ()
     session.close()
+
+
+def test_v4_session_rejects_learning_store_on_a_separate_database(tmp_path):
+    from orchestrator.app import V4AppError
+    from orchestrator.learning import LearningStore
+    import pytest
+
+    objective = "Create a PowerPoint presentation"
+    wrong_store = LearningStore(tmp_path / "separate-learning.db")
+    with pytest.raises(V4AppError, match="authoritative V4 StateStore database"):
+        build_v4_session(
+            config=AppConfig(privacy_mode="PRIVATE", ollama_model="fake-local-model"),
+            database_path=tmp_path / "authoritative-v4.db",
+            workspace_root=tmp_path / "workspaces",
+            ollama_generate=lambda *_args, **_kwargs: _deck_response(objective),
+            learning_store=wrong_store,
+        )
