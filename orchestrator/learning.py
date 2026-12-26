@@ -331,20 +331,55 @@ class LearningStore:
             )
         return skill_id
 
-    def promote_skill(self, skill_id: str, *, regression_passed: bool,
-                      confirmation: str) -> None:
-        if type(regression_passed) is not bool or not regression_passed:
-            raise LearningError("A passing regression result is required.")
-        if confirmation != "PROMOTE SKYFALL SKILL":
-            raise LearningError("Explicit typed promotion confirmation is required.")
-        with self._connect() as con:
+    def validate_skill(self, skill_id: str, *, validator, evidence: str) -> str:
+        if not callable(validator):
+            raise LearningError("A trusted regression validator callback is required.")
+        evidence_text = _bounded_text(evidence, "validation evidence", 500)
+        with self._connection() as con:
+            row = con.execute(
+                "SELECT specification_json,status FROM sle_skills WHERE skill_id=?",
+                (skill_id,),
+            ).fetchone()
+            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            if row is None or row["status"] != "draft":
+                raise LearningError("Only a draft skill can be validated.")
+            specification = json.loads(row["specification_json"])
+        try:
+            passed = validator(specification)
+        except Exception as exc:
+            raise LearningError(f"Skill regression validation failed ({type(exc).__name__}).") from None
+        if passed is not True:
+            raise LearningError("Skill regression validator did not return exactly True.")
+        evidence_digest = hashlib.sha256(evidence_text.encode("utf-8")).hexdigest()
+        with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
             changed = con.execute(
-                "UPDATE sle_skills SET status='active' WHERE skill_id=? AND status IN ('draft','validated')",
+                """UPDATE sle_skills SET status='validated',validation_evidence=?,validated_at=?
+                   WHERE skill_id=? AND status='draft'""",
+                (evidence_digest, _now(), skill_id),
+            ).rowcount
+            if changed != 1:
+                raise LearningError("Skill changed during validation; retry from a fresh draft.")
+        return evidence_digest
+
+    def promote_skill(self, skill_id: str, *, confirmation: str) -> None:
+        if confirmation != "PROMOTE SKYFALL SKILL":
+            raise LearningError("Explicit typed promotion confirmation is required.")
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            changed = con.execute(
+                """UPDATE sle_skills SET status='active'
+                   WHERE skill_id=? AND status='validated'
+                     AND validation_evidence IS NOT NULL AND validated_at IS NOT NULL""",
                 (skill_id,),
             ).rowcount
             if changed != 1:
-                raise LearningError("Only an existing draft/validated skill can be promoted.")
+                raise LearningError("Only a regression-validated skill can be promoted.")
 
     def search_facts(self, *, query: str, limit: int = 10) -> tuple[SemanticFact, ...]:
         text = _bounded_text(query, "query", 200)
