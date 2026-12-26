@@ -116,6 +116,38 @@ def _safe_id(value: Any, name: str) -> str:
     return value
 
 
+_FORBIDDEN_PROCEDURE_PREFIX = re.compile(
+    r"(?i)^\s*(?:"
+    r"powershell(?:\.exe)?|pwsh(?:\.exe)?|cmd(?:\.exe)?|"
+    r"bash|sh|zsh|python(?:\d+(?:\.\d+)*)?(?:\.exe)?|node(?:\.exe)?|"
+    r"npm|npx|pip(?:\d+(?:\.\d+)*)?|curl|wget|"
+    r"invoke-webrequest|invoke-expression|start-process|rundll32|reg(?:\.exe)?|"
+    r"wmic|diskpart|format|sudo|chmod|chown|rm|rmdir|del|erase|"
+    r"select\s+.+\s+from|insert\s+into|update\s+\w+\s+set|delete\s+from|drop\s+table"
+    r")(?:\s|$)"
+)
+_FORBIDDEN_PROCEDURE_CONTENT = re.compile(
+    r"(?i)(?:"
+    r"\x60{1,3}|https?://|javascript:|"
+    r"\$\s*[({]|"
+    r"\b(?:powershell|pwsh|cmd\.exe|bash|zsh|curl|wget|invoke-webrequest|"
+    r"invoke-expression|start-process|rundll32|wmic|diskpart|sudo|chmod|chown)\b|"
+    r"\b(?:import|from)\s+[A-Za-z_][A-Za-z0-9_.]*|"
+    r"\b(?:def|class|function|const|let|var)\s+[A-Za-z_][A-Za-z0-9_]*|"
+    r"(?<![A-Za-z0-9_])-?\d{1,5}\s*,\s*-?\d{1,5}(?![A-Za-z0-9_])|"
+    r"^[ \t]*#!|"
+    r"\.(?:ps1|bat|cmd|sh|bash|py|js|vbs|reg)(?:\b|$)"
+    r")"
+)
+
+
+def _bounded_procedure_text(value: Any, name: str, limit: int = 240) -> str:
+    text = _bounded_text(value, name, limit)
+    if _FORBIDDEN_PROCEDURE_PREFIX.search(text) or _FORBIDDEN_PROCEDURE_CONTENT.search(text):
+        raise LearningError(f"{name} must be descriptive text, not code, commands, URLs, or raw coordinates.")
+    return text
+
+
 class LearningStore:
     """SLE tables sharing the V4 StateStore SQLite file; no parallel database."""
 
@@ -624,7 +656,7 @@ class LearningStore:
             if not isinstance(values, list) or (field in {"preconditions", "steps"} and not 1 <= len(values) <= 8) or len(values) > 8:
                 raise LearningError(f"Skill {field} must be a bounded list.")
             normalized[field] = [
-                _bounded_text(value, f"skill {field}", 240) for value in values
+                _bounded_procedure_text(value, f"skill {field}", 240) for value in values
             ]
         if "app_scope" in normalized:
             normalized["app_scope"] = _bounded_text(normalized["app_scope"], "skill app_scope", 96)
