@@ -259,6 +259,7 @@ def test_sle_schema_v2_to_v5_upgrade_preserves_data_and_is_idempotent(tmp_path):
         )
         # Simulate a v2 database before feedback, verification and approval metadata.
         con.execute("DROP TABLE sle_feedback")
+        con.execute("DROP INDEX idx_sle_skills_recall")
         con.execute("ALTER TABLE sle_facts DROP COLUMN verified_at")
         con.execute("ALTER TABLE sle_facts DROP COLUMN verified_by")
         con.execute("ALTER TABLE sle_skills DROP COLUMN registry_digest")
