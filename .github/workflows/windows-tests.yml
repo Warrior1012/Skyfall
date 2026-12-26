@@ -2,7 +2,7 @@ name: Windows test suite
 
 on:
   push:
-    branches: [main, "v3-*", "v4-*", "integration/v4-release", "integration/v4-packaging", "agent/m30-provider-adapters"]
+    branches: [main, "v3-*", "v4-*", "integration/v4-release", "integration/v4-packaging"]
   pull_request:
     branches: [main, "v3-*", "v4-*", "integration/v4-release"]
 
@@ -55,11 +55,6 @@ jobs:
           tests/test_semantic_grounding_api.py
           tests/test_m25_postconditions.py
           tests/test_hybrid_windows_host.py
-      - name: Run focused M30 provider and audio adapter regressions
-        run: >-
-          python -m pytest -q
-          tests/test_m30_provider_local.py
-          tests/test_m30_provider_audio.py
       - name: Run complete repository suite (skip reasons are printed)
         run: python -m pytest -q -rs
       - name: Validate PowerShell packaging scripts when present
