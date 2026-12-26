@@ -79,6 +79,8 @@ def test_guided_session_proposes_locally_then_requires_typed_approval_to_execute
     assert "cloud_chat" not in calls[0][0]
     assert session.state_store.get_plan(proposal.plan_id) is None
 
+    assert session.learning.enabled is False
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     approval_channels = []
 
     def typed_approval(decision):
@@ -90,6 +92,10 @@ def test_guided_session_proposes_locally_then_requires_typed_approval_to_execute
 
     result = session.execute(proposal, approval_handler=typed_approval)
     assert result.status == "completed"
+    episodes = session.search_learning(task_kind="v4_plan")
+    assert len(episodes) == 1
+    assert episodes[0].outcome == "success"
+    assert "completed_nodes=1" in episodes[0].summary
     assert approval_channels == ["typed"]
     assert session.state_store.get_plan(proposal.plan_id)["status"] == "completed"
     artifacts = session.state_store.list_artifacts(proposal.plan_id)
