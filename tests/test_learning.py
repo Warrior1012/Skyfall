@@ -231,7 +231,7 @@ def test_skill_validation_rechecks_consent_before_commit(tmp_path):
     assert store.list_skills(status="draft")[0].skill_id == skill_id
 
 
-def test_sle_schema_v2_to_v5_upgrade_preserves_data_and_is_idempotent(tmp_path):
+def test_sle_schema_v2_to_v6_upgrade_preserves_data_and_is_idempotent(tmp_path):
     state, first = make_store(tmp_path)
     first.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     episode_id = first.record_episode(
@@ -265,6 +265,7 @@ def test_sle_schema_v2_to_v5_upgrade_preserves_data_and_is_idempotent(tmp_path):
         con.execute("ALTER TABLE sle_skills DROP COLUMN registry_digest")
         con.execute("ALTER TABLE sle_skills DROP COLUMN approved_at")
         con.execute("ALTER TABLE sle_skills DROP COLUMN approved_by")
+        con.execute("ALTER TABLE sle_skills DROP COLUMN approved_spec_digest")
         con.execute("DELETE FROM sle_schema_migrations WHERE version>=3")
     second = LearningStore(state)
     assert second.enabled is True
@@ -282,14 +283,14 @@ def test_sle_schema_v2_to_v5_upgrade_preserves_data_and_is_idempotent(tmp_path):
         columns = {
             row["name"] for row in con.execute("PRAGMA table_info(sle_facts)")
         }
-    assert version == 5
+    assert version == 6
     assert "sle_feedback" in tables
     assert {"verified_at", "verified_by"}.issubset(columns)
     with third._connection() as con:
         skill_columns = {
             row["name"] for row in con.execute("PRAGMA table_info(sle_skills)")
         }
-    assert {"registry_digest", "approved_at", "approved_by"}.issubset(skill_columns)
+    assert {"registry_digest", "approved_at", "approved_by", "approved_spec_digest"}.issubset(skill_columns)
     assert third.get_episode(episode_id) is not None
     legacy_fact = next(
         fact for fact in third.search_facts(query="legacy verification flag")
@@ -302,6 +303,7 @@ def test_sle_schema_v2_to_v5_upgrade_preserves_data_and_is_idempotent(tmp_path):
     assert legacy_skill.approved_at is None
     assert legacy_skill.approved_by is None
     assert legacy_skill.registry_digest is None
+    assert legacy_skill.approved_spec_digest is None
 
 
 def test_sle_migration_leaves_existing_v4_tables_and_rows_untouched(tmp_path):
@@ -730,3 +732,50 @@ def test_approved_skill_recall_requires_explicit_user_approval(tmp_path):
     assert context is not None
     assert "approved_skill_templates" in context
     assert "presentation_workflow" in context
+
+
+def test_approved_procedure_recall_is_invalidated_if_specification_changes(tmp_path):
+    state, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    registry = SkillRegistry((
+        SkillSpec(
+            name="presentation_create", version=1,
+            description="Create a presentation artifact.",
+        ),
+    ))
+    registry.freeze()
+    store.bind_trusted_registry(registry)
+    skill_id = store.create_skill_draft(
+        name="presentation_workflow",
+        specification={
+            "app_scope": "presentation",
+            "preconditions": ["presentation request validated"],
+            "steps": ["use registered presentation skill"],
+            "postconditions": ["artifact exists"],
+        },
+        confidence=0.5,
+        provenance="user_manual",
+    )
+    store.approve_skill_for_recall(
+        skill_id,
+        confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
+    )
+    approved = store.get_skill(skill_id)
+    assert approved.approved_spec_digest is not None
+    before = store.build_recall_context("Create a PowerPoint presentation")
+    assert before is not None and "presentation_workflow" in before
+
+    with sqlite3.connect(state.path) as con:
+        con.execute(
+            """UPDATE sle_skills
+               SET specification_json=REPLACE(
+                   specification_json,
+                   'use registered presentation skill',
+                   'unreviewed replacement content'
+               )
+               WHERE skill_id=?""",
+            (skill_id,),
+        )
+
+    after = store.build_recall_context("Create a PowerPoint presentation")
+    assert after is None or "presentation_workflow" not in after
