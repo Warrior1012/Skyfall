@@ -143,6 +143,9 @@ def test_episode_feedback_is_replaceable_and_individual_forgetting_works_while_d
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     with pytest.raises(LearningError):
         store.record_feedback(episode_id, rating=1)
+    assert store.get_episode(episode_id) is not None
+    assert store.get_episode_feedback(episode_id).rating == -1
+    assert store.search_episodes(task_kind="document_export")[0].episode_id == episode_id
     assert store.forget_episode(
         episode_id, confirmation=f"FORGET SKYFALL EPISODE {episode_id}"
     ) is True
@@ -166,6 +169,9 @@ def test_fact_can_be_verified_and_forgotten_with_separate_confirmations(tmp_path
     store.verify_fact(fact_id, confirmation=f"VERIFY SKYFALL FACT {fact_id}")
     assert store.search_facts(query="notepad")[0].verified is True
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+    assert store.search_facts(query="notepad")[0].provenance == "local_reflection"
+    with pytest.raises(LearningError):
+        store.verify_fact(fact_id, confirmation=f"VERIFY SKYFALL FACT {fact_id}")
     with pytest.raises(LearningError):
         store.forget_fact(fact_id, confirmation="yes")
     assert store.forget_fact(
@@ -304,6 +310,8 @@ def test_skill_can_be_forgotten_while_learning_is_disabled(tmp_path):
         provenance="local_reflection",
     )
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+    assert store.get_skill(skill_id) is not None
+    assert store.list_skills(status="draft")[0].skill_id == skill_id
     with pytest.raises(LearningError):
         store.forget_skill(skill_id, confirmation="yes")
     assert store.forget_skill(
