@@ -909,7 +909,8 @@ class LearningStore:
             if not enabled or enabled["value"] != "1":
                 raise LearningError("SLE is disabled; skill retirement is paused.")
             changed = con.execute(
-                """UPDATE sle_skills SET status='retired'
+                """UPDATE sle_skills SET status='retired',
+                       approved_at=NULL,approved_by=NULL,approved_spec_digest=NULL
                    WHERE skill_id=? AND status IN ('draft','validated','active')""",
                 (skill_id,),
             ).rowcount
