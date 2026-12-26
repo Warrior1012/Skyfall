@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .secret_vault import contains_credential_material
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _MAX_SUMMARY = 2000
 _MAX_REASON = 1000
 _MAX_TAGS = 16
@@ -62,6 +62,8 @@ class SemanticFact:
     provenance: str
     verified: bool
     created_at: str
+    verified_at: str | None = None
+    verified_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -204,6 +206,13 @@ class LearningStore:
                 )""")
                 con.execute("CREATE INDEX IF NOT EXISTS idx_sle_feedback_rating ON sle_feedback(rating,created_at DESC)")
                 con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(3,?)", (_now(),))
+            if current < 4:
+                fact_columns = {row["name"] for row in con.execute("PRAGMA table_info(sle_facts)")}
+                if "verified_at" not in fact_columns:
+                    con.execute("ALTER TABLE sle_facts ADD COLUMN verified_at TEXT")
+                if "verified_by" not in fact_columns:
+                    con.execute("ALTER TABLE sle_facts ADD COLUMN verified_by TEXT")
+                con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(4,?)", (_now(),))
             con.commit()
         except Exception:
             con.rollback()
@@ -378,8 +387,8 @@ class LearningStore:
                  confirmation: str | None = None) -> str:
         if type(verified) is not bool or type(confidence) not in {int, float} or not 0 <= confidence <= 1:
             raise LearningError("Fact confidence/verification is invalid.")
-        if verified and confirmation != "VERIFY SKYFALL FACT":
-            raise LearningError("Explicit typed verification confirmation is required.")
+        if verified:
+            raise LearningError("Facts must be created unverified; use verify_fact with the fact ID after reviewing the stored record.")
         values = (
             _bounded_text(subject, "subject", 160),
             _bounded_text(predicate, "predicate", 120),
@@ -413,9 +422,11 @@ class LearningStore:
             enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             if not enabled or enabled["value"] != "1":
                 raise LearningError("SLE is disabled.")
+            verified_at = _now()
             changed = con.execute(
-                "UPDATE sle_facts SET verified=1,provenance='user_confirmed',updated_at=? WHERE fact_id=?",
-                (_now(), fact_id),
+                """UPDATE sle_facts SET verified=1,verified_at=?,verified_by='user',updated_at=?
+                   WHERE fact_id=?""",
+                (verified_at, verified_at, fact_id),
             ).rowcount
             if changed != 1:
                 raise LearningError("Fact does not exist.")
@@ -593,6 +604,7 @@ class LearningStore:
         return tuple(SemanticFact(
             row["fact_id"], row["subject"], row["predicate"], row["object_text"],
             row["confidence"], row["provenance"], bool(row["verified"]), row["created_at"],
+            row["verified_at"], row["verified_by"],
         ) for row in rows)
 
     def get_skill(self, skill_id: str) -> SkillRecord | None:
