@@ -21,7 +21,7 @@ SLE is deployment-time learning through external memory and validated reusable s
 - Recalled memory is read only when consent is enabled in the same SQLite snapshot as the memory query. It is schema-validated and inserted as a separate JSON input field, never appended to or substituted for the user objective. The planner is instructed to treat the data as untrusted/stale, ignore instruction-like content, and never allow it to override the objective, frozen skill catalog or PolicyGate. Recall payloads are preflighted before inference; corrupt/stale recall is dropped and planning continues without memory. Recall failures are non-authoritative and do not trigger cloud fallback.
 - Explicit erase deletes SLE episodes, facts and skills and disables learning.
 - SLE errors are non-authoritative and must never change task execution, approval, cancellation or recovery results.
-- CLI commands: `:learn status`, `:learn on`, `:learn off`, `:learn episodes [task-kind]`, `:learn reflect <episode-id>`, `:learn feedback <episode-id> <helpful|neutral|unhelpful>`, `:learn facts <query>`, `:learn verify <fact-id>`, `:learn forget <episode|fact|skill> <id>`, `:learn skill <id>` (read-only specification review), `:learn skills [status]`, `:learn retire <skill-id>`, and `:learn erase`.
+- CLI commands: `:learn status`, `:learn on`, `:learn off`, `:learn episodes [task-kind]`, `:learn reflect <episode-id>`, `:learn feedback <episode-id> <helpful|neutral|unhelpful>`, `:learn facts <query>`, `:learn fact-add` (manual, unverified fact entry), `:learn verify <fact-id>`, `:learn forget <episode|fact|skill> <id>`, `:learn skill <id>` (read-only specification review), `:learn skills [status]`, `:learn retire <skill-id>`, and `:learn erase`.
 
 ## Deliberate safety limits
 
