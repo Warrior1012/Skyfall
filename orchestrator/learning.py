@@ -383,9 +383,11 @@ class LearningStore:
         ) for row in rows)
 
     def add_fact(self, *, subject: str, predicate: str, object_text: str,
-                 confidence: float, provenance: str) -> str:
+                 confidence: float, provenance: str, verified: bool = False) -> str:
         if type(confidence) not in {int, float} or not 0 <= confidence <= 1:
             raise LearningError("Fact confidence is invalid.")
+        if type(verified) is not bool or verified:
+            raise LearningError("Facts must be created unverified; review the stored fact and use verify_fact with its ID.")
         values = (
             _bounded_text(subject, "subject", 160),
             _bounded_text(predicate, "predicate", 120),
