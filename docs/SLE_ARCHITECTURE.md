@@ -1,10 +1,10 @@
 # Skyfall Learning Engine (SLE)
 
-**Status:** SLE-06 foundation plus SLE-07 hybrid-result integration is on `agent/sle-foundation` for review. It includes opt-in outcome collection, episodic/semantic/procedural memory, per-skill outcome history, explicit feedback, local reflection, verified-memory recall and user-approved advisory procedure recall in future proposals, selective forgetting, fact/skill review and bounded retention. Final-head CI and physical Windows acceptance are still required.
+**Status:** SLE-07 implementation is on `agent/sle-foundation` for review. Hosted Windows/Python 3.11 CI on PR #35 head `88a5520afaccff3c227543c717a2652fe8f01cd3` passed 1,199 tests with 19 skipped; focused M21/M26/M27/M22, release archive and install/upgrade/uninstall checks also passed. Physical Windows 11 laptop acceptance remains open. It includes opt-in outcome collection, episodic/semantic/procedural memory, per-skill outcome history, explicit feedback, local reflection, verified-memory recall and user-approved advisory procedure recall in future proposals, selective forgetting, fact/skill review and bounded retention. Final-head hosted CI passed; physical Windows acceptance and real Ollama latency/VRAM measurements remain required for production acceptance.
 
 ## What SLE is
 
-SLE is deployment-time learning through external memory and descriptive reusable-skill candidates. The initial milestone does not execute learned skills or register them as runtime capabilities. It does not fine-tune model weights, rewrite Skyfall source code, or bypass V4 policy. It uses the existing V4 `StateStore` SQLite file and adds isolated `sle_*` tables (currently SLE schema version 8). V4Session rejects an injected LearningStore whose path differs from the authoritative StateStore database.
+SLE is deployment-time learning through external memory and descriptive reusable-skill candidates. The initial milestone does not execute learned skills or register them as runtime capabilities. It does not fine-tune model weights, rewrite Skyfall source code, or bypass V4 policy. It uses the existing V4 `StateStore` SQLite file and adds isolated `sle_*` tables (currently SLE schema version 8). The migration-preservation test snapshots V4 plans, nodes, approvals, artifacts and approval receipts and confirms the rows are unchanged after SLE initialization. V4Session rejects an injected LearningStore whose path differs from the authoritative StateStore database.
 
 ## Implemented
 
