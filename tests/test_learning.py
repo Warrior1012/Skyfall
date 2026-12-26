@@ -349,7 +349,7 @@ def test_skill_validation_rechecks_consent_before_commit(tmp_path):
     assert store.list_skills(status="draft")[0].skill_id == skill_id
 
 
-def test_sle_schema_v2_to_v7_upgrade_preserves_data_and_is_idempotent(tmp_path):
+def test_sle_schema_v2_to_v8_upgrade_preserves_data_and_is_idempotent(tmp_path):
     state, first = make_store(tmp_path)
     first.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     episode_id = first.record_episode(
@@ -380,6 +380,7 @@ def test_sle_schema_v2_to_v7_upgrade_preserves_data_and_is_idempotent(tmp_path):
         con.execute("DROP INDEX idx_sle_skills_recall")
         con.execute("ALTER TABLE sle_facts DROP COLUMN verified_at")
         con.execute("ALTER TABLE sle_facts DROP COLUMN verified_by")
+        con.execute("ALTER TABLE sle_facts DROP COLUMN verified_content_digest")
         con.execute("ALTER TABLE sle_skills DROP COLUMN registry_digest")
         con.execute("ALTER TABLE sle_skills DROP COLUMN approved_at")
         con.execute("ALTER TABLE sle_skills DROP COLUMN approved_by")
@@ -401,9 +402,9 @@ def test_sle_schema_v2_to_v7_upgrade_preserves_data_and_is_idempotent(tmp_path):
         columns = {
             row["name"] for row in con.execute("PRAGMA table_info(sle_facts)")
         }
-    assert version == 7
+    assert version == 8
     assert "sle_feedback" in tables
-    assert {"verified_at", "verified_by"}.issubset(columns)
+    assert {"verified_at", "verified_by", "verified_content_digest"}.issubset(columns)
     with third._connection() as con:
         skill_columns = {
             row["name"] for row in con.execute("PRAGMA table_info(sle_skills)")
@@ -416,6 +417,7 @@ def test_sle_schema_v2_to_v7_upgrade_preserves_data_and_is_idempotent(tmp_path):
     assert legacy_fact.verified is False
     assert legacy_fact.verified_at is None
     assert legacy_fact.verified_by is None
+    assert legacy_fact.verified_content_digest is None
     legacy_skill = third.get_skill(legacy_skill_id)
     assert legacy_skill.status == "validated"
     assert legacy_skill.approved_at is None
@@ -996,3 +998,77 @@ def test_sle_v5_to_v7_migration_revokes_approvals_without_content_digest(tmp_pat
     assert candidate.approved_at is None
     assert candidate.approved_by is None
     assert candidate.approved_spec_digest is None
+
+
+def test_verified_fact_is_invalidated_if_reviewed_content_changes(tmp_path):
+    state, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    fact_id = store.add_fact(
+        subject="presentation", predicate="uses", object_text="verified paper layout",
+        confidence=0.9, provenance="user_manual",
+    )
+    preview = store.get_fact(fact_id)
+    digest = store.verify_fact(
+        fact_id, expected_fact=preview,
+        confirmation=f"VERIFY SKYFALL FACT {fact_id}",
+    )
+    assert len(digest) == 64
+    assert store.get_fact(fact_id).verified is True
+    before = store.build_recall_context("Create a PowerPoint presentation")
+    assert before is not None and "verified paper layout" in before
+
+    with sqlite3.connect(state.path) as con:
+        con.execute(
+            "UPDATE sle_facts SET object_text='tampered layout' WHERE fact_id=?",
+            (fact_id,),
+        )
+    reviewed = store.get_fact(fact_id)
+    assert reviewed.verified is False
+    assert reviewed.verified_content_digest is None
+    after = store.build_recall_context("Create a PowerPoint presentation")
+    assert after is None or "tampered layout" not in after
+
+
+def test_fact_verification_rejects_edit_between_preview_and_confirmation(tmp_path):
+    state, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    fact_id = store.add_fact(
+        subject="presentation", predicate="uses", object_text="paper layout",
+        confidence=0.7, provenance="user_manual",
+    )
+    preview = store.get_fact(fact_id)
+    with sqlite3.connect(state.path) as con:
+        con.execute(
+            "UPDATE sle_facts SET object_text='changed after preview' WHERE fact_id=?",
+            (fact_id,),
+        )
+    with pytest.raises(LearningError, match="changed after display"):
+        store.verify_fact(
+            fact_id, expected_fact=preview,
+            confirmation=f"VERIFY SKYFALL FACT {fact_id}",
+        )
+    assert store.get_fact(fact_id).verified is False
+
+
+def test_sle_v7_to_v8_migration_revokes_fact_verification_without_content_digest(tmp_path):
+    state, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    fact_id = store.add_fact(
+        subject="presentation", predicate="uses", object_text="reviewed paper layout",
+        confidence=0.9, provenance="user_manual",
+    )
+    preview = store.get_fact(fact_id)
+    store.verify_fact(
+        fact_id, expected_fact=preview,
+        confirmation=f"VERIFY SKYFALL FACT {fact_id}",
+    )
+    assert store.get_fact(fact_id).verified is True
+    with sqlite3.connect(state.path) as con:
+        con.execute("ALTER TABLE sle_facts DROP COLUMN verified_content_digest")
+        con.execute("DELETE FROM sle_schema_migrations WHERE version=8")
+    upgraded = LearningStore(state)
+    fact = upgraded.get_fact(fact_id)
+    assert fact.verified is False
+    assert fact.verified_at is None
+    assert fact.verified_by is None
+    assert fact.verified_content_digest is None
