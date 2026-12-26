@@ -8,7 +8,7 @@ SLE is deployment-time learning through external memory and validated reusable s
 
 ## Implemented
 
-- Learning is disabled by default and requires typed confirmation `ENABLE SKYFALL LEARNING`. This consent is independent of PRIVATE/cloud privacy mode.
+- Learning is disabled by default and requires typed confirmation `ENABLE SKYFALL LEARNING`. This consent is independent of PRIVATE/cloud privacy mode. `:learn off` pauses new collection, feedback, fact verification, reflection and skill lifecycle writes; read-only recall/review and individually confirmed deletion remain available.
 - V4 task execution records a bounded generic plan outcome plus one episode per successfully completed registered skill and the definitely failed registered skill (when Executor returns a terminal failure). Skill IDs are resolved through the frozen registry. Paused/interrupted/unknown outcomes are not learned. It stores only fixed task/skill identifiers, outcomes and bounded error codes; it does not store user objectives, node parameters, artifacts or screen/audio content.
 - Episodic memory stores structured task summaries, outcomes, tags and provenance.
 - Semantic facts store bounded text, confidence and source provenance (including source episode for reflection-created facts). Facts are always created unverified; user verification is stored separately with `verified_at`/`verified_by`, so it does not overwrite source provenance. Users can explicitly verify or individually forget a fact; fact listings include IDs needed for those controls.
