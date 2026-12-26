@@ -409,6 +409,44 @@ def _handle_sle_command(session, line: str) -> bool:
             if not facts:
                 print("No matching SLE facts.")
             return True
+        if argument.startswith("feedback "):
+            _, _, details = argument.partition(" ")
+            episode_id, _, rating_text = details.partition(" ")
+            rating_map = {"unhelpful": -1, "neutral": 0, "helpful": 1}
+            rating = rating_map.get(rating_text.strip().casefold())
+            if not episode_id or rating is None:
+                print("Usage: :learn feedback <episode-id> <helpful|neutral|unhelpful>")
+                return True
+            feedback = session.learning.record_feedback(episode_id, rating=rating)
+            print(f"Saved {rating_text.strip().casefold()} feedback for episode {feedback.episode_id}.")
+            return True
+        if argument.startswith("verify "):
+            fact_id = argument.partition(" ")[2].strip()
+            confirmation = input("Type VERIFY SKYFALL FACT to mark this fact as user-verified > ").strip()
+            session.learning.verify_fact(fact_id, confirmation=confirmation)
+            print("Fact marked as user-verified.")
+            return True
+        if argument.startswith("forget "):
+            _, _, details = argument.partition(" ")
+            kind, _, item_id = details.partition(" ")
+            item_id = item_id.strip()
+            if kind == "episode" and item_id:
+                confirmation = input(f"Type FORGET SKYFALL EPISODE {item_id} to delete it > ").strip()
+                removed = session.learning.forget_episode(item_id, confirmation=confirmation)
+            elif kind == "fact" and item_id:
+                confirmation = input(f"Type FORGET SKYFALL FACT {item_id} to delete it > ").strip()
+                removed = session.learning.forget_fact(item_id, confirmation=confirmation)
+            else:
+                print("Usage: :learn forget <episode|fact> <id>")
+                return True
+            print("SLE record deleted." if removed else "No matching SLE record.")
+            return True
+        if argument.startswith("retire "):
+            skill_id = argument.partition(" ")[2].strip()
+            confirmation = input(f"Type RETIRE SKYFALL SKILL {skill_id} to retire it > ").strip()
+            session.learning.retire_skill(skill_id, confirmation=confirmation)
+            print("Skill retired. It remains non-executable metadata.")
+            return True
         if argument.startswith("skills"):
             _, _, status = argument.partition(" ")
             skills = session.learning.list_skills(status=status.strip() or None, limit=30)
@@ -422,7 +460,7 @@ def _handle_sle_command(session, line: str) -> bool:
             session.learning.erase_all(confirmation=confirmation)
             print("SLE data erased and learning disabled.")
             return True
-        print("Usage: :learn [status|on|off|episodes|reflect <episode-id>|facts <query>|skills [status]|erase]")
+        print("Usage: :learn [status|on|off|episodes|reflect <episode-id>|facts <query>|feedback <episode-id> <helpful|neutral|unhelpful>|verify <fact-id>|forget <episode|fact> <id>|skills [status]|retire <skill-id>|erase]")
         return True
     except Exception as exc:
         print(f"SLE command not completed: {type(exc).__name__}: {exc}")
