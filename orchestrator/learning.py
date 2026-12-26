@@ -351,6 +351,12 @@ class LearningStore:
             removed = con.execute(
                 "DELETE FROM sle_episodes WHERE episode_id=?", (episode_id,)
             ).rowcount
+            if removed == 1:
+                # Reflection outputs are causally linked to their source episode.
+                # Forgetting the source removes its derived memories too.
+                source = f"local_reflection:{episode_id}"
+                con.execute("DELETE FROM sle_facts WHERE provenance=?", (source,))
+                con.execute("DELETE FROM sle_skills WHERE provenance=?", (source,))
         return removed == 1
 
     def search_episodes(self, *, task_kind: str | None = None, app_id: str | None = None,
