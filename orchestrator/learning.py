@@ -923,7 +923,7 @@ class LearningStore:
                 if not isinstance(values, list) or not minimum <= len(values) <= 8:
                     raise LearningError(f"Skill {field} must contain at most eight bounded items.")
                 for value in values:
-                    _bounded_text(value, f"skill {field}", 240)
+                    _bounded_procedure_text(value, f"skill {field}", 240)
             if specification.get("app_scope") is not None:
                 _bounded_text(specification["app_scope"], "skill app_scope", 96)
             canonical_specification = json.dumps(
