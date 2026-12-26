@@ -91,6 +91,11 @@ class V4Session:
         self.recovery = recovery
         self.workspace_root = Path(workspace_root).expanduser().absolute()
         self.gpu_manager = gpu_manager
+        if learning_store is not None and not isinstance(learning_store, LearningStore):
+            raise V4AppError("learning_store must be a LearningStore.")
+        expected_learning_path = Path(state_store.path).expanduser().absolute()
+        if learning_store is not None and learning_store.path != expected_learning_path:
+            raise V4AppError("LearningStore must share the authoritative V4 StateStore database.")
         self.learning = learning_store or LearningStore(state_store)
         self.learning.bind_trusted_registry(self.registry)
 
@@ -254,6 +259,7 @@ def build_v4_session(
     gpu_manager: GpuLeaseManager | None = None,
     readiness_probe: Callable[..., bool] | None = None,
     unloader: Callable[[str], object] | None = None,
+    learning_store: LearningStore | None = None,
 ) -> V4Session:
     """Build the default session with local Ollama and no cloud provider path.
 
@@ -316,6 +322,7 @@ def build_v4_session(
         planner=planner, recovery=recovery,
         workspace_root=workspace_root or (DATA_DIR / "v4_workspaces"),
         gpu_manager=shared_gpu_manager,
+        learning_store=learning_store,
     )
 
 
