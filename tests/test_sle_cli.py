@@ -110,3 +110,18 @@ def test_sle_cli_fact_search_prints_fact_id_for_review(tmp_path, capsys):
     )
     assert _handle_sle_command(session, ":learn facts notepad") is True
     assert fact_id in capsys.readouterr().out
+
+
+def test_sle_cli_can_read_skill_episodes_after_learning_is_paused(tmp_path, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    session.learning.record_episode(
+        task_kind="presentation_create", app_id="skyfall.v4", outcome="success",
+        summary="Registered presentation skill completed in a test workflow.",
+        provenance="v4_skill_outcome",
+    )
+    session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+    assert _handle_sle_command(session, ":learn episodes presentation_create") is True
+    output = capsys.readouterr().out
+    assert "presentation_create" in output
+    assert "completed in a test workflow" in output
