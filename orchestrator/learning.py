@@ -841,15 +841,30 @@ class LearningStore:
                 specification = json.loads(row["specification_json"])
             except (json.JSONDecodeError, TypeError):
                 raise LearningError("Skill candidate specification is corrupt.") from None
+            allowed_fields = {
+                "app_scope", "preconditions", "steps", "postconditions",
+                "execution_authority", "requires_policy_gate",
+            }
             if (
                 not isinstance(specification, dict)
+                or set(specification) - allowed_fields
+                or not {"preconditions", "steps"}.issubset(specification)
                 or specification.get("execution_authority") != "none"
                 or specification.get("requires_policy_gate") is not True
-                or not isinstance(specification.get("steps"), list)
+                or contains_credential_material(specification)
             ):
-                raise LearningError("Only descriptive, PolicyGate-bound candidates can be approved.")
+                raise LearningError("Only bounded descriptive, PolicyGate-bound candidates can be approved.")
+            for field in ("preconditions", "steps", "postconditions"):
+                values = specification.get(field, [])
+                minimum = 1 if field == "steps" else 0
+                if not isinstance(values, list) or not minimum <= len(values) <= 8:
+                    raise LearningError(f"Skill {field} must contain at most eight bounded items.")
+                for value in values:
+                    _bounded_text(value, f"skill {field}", 240)
+            if specification.get("app_scope") is not None:
+                _bounded_text(specification["app_scope"], "skill app_scope", 96)
             changed = con.execute(
-                """UPDATE sle_skills SET status='active',approved_at=?,approved_by='user'
+                """UPDATE sle_skills SET approved_at=?,approved_by='user'
                    WHERE skill_id=? AND status IN ('draft','validated')
                      AND registry_digest=?""",
                 (now, skill_id, registry.digest),
@@ -1019,8 +1034,8 @@ class LearningStore:
                 approved_skill_rows = con.execute(
                     """SELECT name,version,specification_json
                        FROM sle_skills
-                       WHERE status='active' AND approved_at IS NOT NULL
-                         AND approved_by='user' AND registry_digest=?
+                       WHERE approved_at IS NOT NULL AND approved_by='user'
+                         AND status IN ('draft','validated') AND registry_digest=?
                          AND (""" + skill_terms + """)
                        ORDER BY approved_at DESC,confidence DESC LIMIT 3""",
                     (registry.digest, *skill_params),
