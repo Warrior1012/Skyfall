@@ -79,3 +79,34 @@ def test_sle_cli_can_forget_skill_with_exact_id_confirmation(tmp_path, monkeypat
     assert _handle_sle_command(session, f":learn forget skill {skill_id}") is True
     assert session.learning.list_skills() == ()
     assert "deleted" in capsys.readouterr().out
+
+
+def test_sle_cli_skill_review_shows_non_executable_specification(tmp_path, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    skill_id = session.learning.create_skill_draft(
+        name="reviewable_skill",
+        specification={
+            "preconditions": ["app is ready"],
+            "steps": ["choose the export menu"],
+            "postconditions": ["file exists"],
+        },
+        confidence=0.4,
+        provenance="local_reflection",
+    )
+    assert _handle_sle_command(session, f":learn skill {skill_id}") is True
+    output = capsys.readouterr().out
+    assert skill_id in output
+    assert "not executable" in output
+    assert "choose the export menu" in output
+
+
+def test_sle_cli_fact_search_prints_fact_id_for_review(tmp_path, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    fact_id = session.learning.add_fact(
+        subject="notepad", predicate="supports", object_text="plain text",
+        confidence=0.4, provenance="local_reflection",
+    )
+    assert _handle_sle_command(session, ":learn facts notepad") is True
+    assert fact_id in capsys.readouterr().out
