@@ -595,6 +595,25 @@ class LearningStore:
             row["confidence"], row["provenance"], bool(row["verified"]), row["created_at"],
         ) for row in rows)
 
+    def get_skill(self, skill_id: str) -> SkillRecord | None:
+        """Fetch one descriptive skill record for user review; never executable."""
+        if not isinstance(skill_id, str) or not 1 <= len(skill_id) <= 64:
+            raise LearningError("skill_id is invalid.")
+        with self._connection() as con:
+            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            row = con.execute(
+                "SELECT * FROM sle_skills WHERE skill_id=?", (skill_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return SkillRecord(
+            row["skill_id"], row["name"], row["version"], row["status"],
+            json.loads(row["specification_json"]), row["confidence"],
+            row["provenance"], row["created_at"],
+        )
+
     def list_skills(self, *, status: str | None = None, limit: int = 25) -> tuple[SkillRecord, ...]:
         if status is not None and status not in {"draft", "validated", "active", "retired"}:
             raise LearningError("Unsupported skill status.")
