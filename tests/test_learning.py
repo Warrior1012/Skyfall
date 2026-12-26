@@ -65,7 +65,7 @@ def test_fact_search_orders_verified_and_high_confidence(tmp_path):
     )
     store.add_fact(
         subject="notepad", predicate="supports", object_text="UTF-8 text",
-        confidence=0.9, provenance="local_reflection",
+        confidence=0.9, provenance="user_manual",
     )
     second_fact = next(
         fact for fact in store.search_facts(query="notepad")
@@ -78,7 +78,7 @@ def test_fact_search_orders_verified_and_high_confidence(tmp_path):
     facts = store.search_facts(query="notepad")
     assert len(facts) == 2
     assert facts[0].verified is True
-    assert facts[0].provenance == "local_reflection"
+    assert facts[0].provenance == "user_manual"
     assert facts[0].verified_by == "user"
     assert facts[0].verified_at is not None
     with pytest.raises(LearningError):
@@ -164,7 +164,7 @@ def test_fact_can_be_verified_and_forgotten_with_separate_confirmations(tmp_path
     store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     fact_id = store.add_fact(
         subject="notepad", predicate="supports", object_text="plain text",
-        confidence=0.5, provenance="local_reflection",
+        confidence=0.5, provenance="user_manual",
     )
     with pytest.raises(LearningError):
         store.verify_fact(fact_id, confirmation="yes")
@@ -193,7 +193,7 @@ def test_skill_spec_rejects_unknown_execution_fields(tmp_path):
                 "shell_command": "do something",
             },
             confidence=0.2,
-            provenance="local_reflection",
+            provenance="user_manual",
         )
     with pytest.raises(LearningError):
         store.create_skill_draft(
@@ -204,7 +204,7 @@ def test_skill_spec_rejects_unknown_execution_fields(tmp_path):
                 "execution_authority": "execute",
             },
             confidence=0.2,
-            provenance="local_reflection",
+            provenance="user_manual",
         )
 
 
@@ -215,7 +215,7 @@ def test_skill_validation_rechecks_consent_before_commit(tmp_path):
         name="safe_skill",
         specification={"preconditions": ["ready"], "steps": ["use a menu"]},
         confidence=0.4,
-        provenance="local_reflection",
+        provenance="user_manual",
     )
 
     def disable_during_validation(_specification):
@@ -322,7 +322,7 @@ def test_skill_can_be_forgotten_while_learning_is_disabled(tmp_path):
         name="temporary_skill",
         specification={"preconditions": ["ready"], "steps": ["use a menu"]},
         confidence=0.3,
-        provenance="local_reflection",
+        provenance="user_manual",
     )
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     assert store.get_skill(skill_id) is not None
@@ -358,13 +358,13 @@ def test_fact_and_skill_storage_limits_fail_closed(tmp_path, monkeypatch):
     store.create_skill_draft(
         name="first_skill",
         specification={"preconditions": ["ready"], "steps": ["click menu"]},
-        confidence=0.3, provenance="local_reflection",
+        confidence=0.3, provenance="user_manual",
     )
     with pytest.raises(LearningError):
         store.create_skill_draft(
             name="second_skill",
             specification={"preconditions": ["ready"], "steps": ["click menu"]},
-            confidence=0.3, provenance="local_reflection",
+            confidence=0.3, provenance="user_manual",
         )
 
 
@@ -411,7 +411,7 @@ def test_recall_context_uses_only_verified_facts_and_registered_skill_outcomes(t
     )
     unverified_id = store.add_fact(
         subject="presentation", predicate="uses", object_text="unverified theme preference",
-        confidence=0.99, provenance=f"local_reflection:{episode_id}",
+        confidence=0.99, provenance="user_manual",
     )
 
     before_verify = store.build_recall_context("Create a PowerPoint presentation")
@@ -489,16 +489,19 @@ def test_forgetting_episode_also_forgets_its_reflected_facts_and_skills(tmp_path
         task_kind="presentation_create", app_id="skyfall.v4", outcome="success",
         summary="A source episode for reflection memory deletion.",
     )
-    provenance = f"local_reflection:{episode_id}"
-    fact_id = store.add_fact(
-        subject="presentation", predicate="uses", object_text="temporary slide theme",
-        confidence=0.6, provenance=provenance,
+    fact_ids, skill_id = store.persist_reflection_drafts(
+        episode_id=episode_id,
+        facts=[{
+            "subject": "presentation", "predicate": "uses",
+            "object_text": "temporary slide theme", "confidence": 0.6,
+        }],
+        skill={
+            "name": "temporary_presentation_workflow",
+            "specification": {"preconditions": ["ready"], "steps": ["use a menu"]},
+            "confidence": 0.4,
+        },
     )
-    skill_id = store.create_skill_draft(
-        name="temporary_presentation_workflow",
-        specification={"preconditions": ["ready"], "steps": ["use a menu"]},
-        confidence=0.4, provenance=provenance,
-    )
+    fact_id = fact_ids[0]
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     assert store.forget_episode(
         episode_id, confirmation=f"FORGET SKYFALL EPISODE {episode_id}"
@@ -516,16 +519,19 @@ def test_episode_retention_prunes_reflection_derived_facts_and_skills(tmp_path, 
         task_kind="presentation_create", app_id="skyfall.v4", outcome="success",
         summary="Oldest presentation outcome.",
     )
-    source = f"local_reflection:{first_episode}"
-    fact_id = store.add_fact(
-        subject="presentation", predicate="uses", object_text="oldest retained layout",
-        confidence=0.5, provenance=source,
+    fact_ids, skill_id = store.persist_reflection_drafts(
+        episode_id=first_episode,
+        facts=[{
+            "subject": "presentation", "predicate": "uses",
+            "object_text": "oldest retained layout", "confidence": 0.5,
+        }],
+        skill={
+            "name": "oldest_presentation_skill",
+            "specification": {"preconditions": ["ready"], "steps": ["select a layout"]},
+            "confidence": 0.4,
+        },
     )
-    skill_id = store.create_skill_draft(
-        name="oldest_presentation_skill",
-        specification={"preconditions": ["ready"], "steps": ["select a layout"]},
-        confidence=0.4, provenance=source,
-    )
+    fact_id = fact_ids[0]
     store.record_episode(
         task_kind="document_export", app_id="skyfall.v4", outcome="success",
         summary="Second recent outcome.",
