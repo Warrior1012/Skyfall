@@ -784,3 +784,44 @@ def test_approved_procedure_recall_is_invalidated_if_specification_changes(tmp_p
 
     after = store.build_recall_context("Create a PowerPoint presentation")
     assert after is None or "presentation_workflow" not in after
+
+
+def test_sle_v5_to_v6_migration_revokes_approvals_without_content_digest(tmp_path):
+    state, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    registry = SkillRegistry((
+        SkillSpec(
+            name="presentation_create", version=1,
+            description="Create a presentation artifact.",
+        ),
+    ))
+    registry.freeze()
+    store.bind_trusted_registry(registry)
+    skill_id = store.create_skill_draft(
+        name="presentation_workflow",
+        specification={
+            "preconditions": ["request validated"],
+            "steps": ["use registered presentation skill"],
+        },
+        confidence=0.5,
+        provenance="user_manual",
+    )
+    store.approve_skill_for_recall(
+        skill_id,
+        confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
+    )
+    approved = store.get_skill(skill_id)
+    assert approved.approved_at is not None
+    assert approved.approved_spec_digest is not None
+
+    # Simulate a v5 DB: advisory approval metadata existed but had no content hash.
+    with sqlite3.connect(state.path) as con:
+        con.execute("ALTER TABLE sle_skills DROP COLUMN approved_spec_digest")
+        con.execute("DELETE FROM sle_schema_migrations WHERE version=6")
+
+    upgraded = LearningStore(state)
+    candidate = upgraded.get_skill(skill_id)
+    assert candidate.status == "draft"
+    assert candidate.approved_at is None
+    assert candidate.approved_by is None
+    assert candidate.approved_spec_digest is None
