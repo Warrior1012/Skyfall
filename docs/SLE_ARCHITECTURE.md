@@ -1,6 +1,6 @@
 # Skyfall Learning Engine (SLE)
 
-**Status:** SLE-01 software implementation is in progress on `agent/sle-foundation`. It includes opt-in outcome collection, local reflection drafts, SQLite memory, CLI controls and skill draft lifecycle. CI is pending; physical Windows acceptance is not claimed.
+**Status:** SLE-02 implementation is on `agent/sle-foundation` for review. It includes opt-in outcome collection, local reflection drafts, episodic/semantic/procedural memory, explicit feedback, selective forgetting, fact review and bounded retention. Final-head CI and physical Windows acceptance are still required.
 
 ## What SLE is
 
@@ -11,13 +11,15 @@ SLE is deployment-time learning through external memory and validated reusable s
 - Learning is disabled by default and requires typed confirmation `ENABLE SKYFALL LEARNING`. This consent is independent of PRIVATE/cloud privacy mode.
 - V4 task execution records a bounded generic outcome only when SLE is enabled: outcome, completed-node count, fixed task/app identifiers and error code/type. It does not store user objectives, node parameters, artifacts or screen/audio content.
 - Episodic memory stores structured task summaries, outcomes, tags and provenance.
-- Semantic facts store bounded text, confidence, provenance and explicit verification state.
-- Procedural skills are versioned descriptive records with draft, validated, active and retired states. They are not executable code and are not dynamically registered.
-- Skill validation requires a trusted validator callback and stores a SHA-256 digest of supplied evidence. Promotion requires a separate typed confirmation.
+- Semantic facts store bounded text, confidence, provenance and explicit verification state. Users can explicitly verify or individually forget a fact.
+- Procedural skills are versioned descriptive records with draft, validated, active and retired states. The schema allowlists descriptive fields, rejects unknown execution fields, and forces `execution_authority=none` plus `requires_policy_gate=true`. They are not executable code and are not dynamically registered.
+- Skill validation requires a trusted validator callback. Its SHA-256 digest binds the skill ID, canonical specification and supplied evidence; consent and draft contents are rechecked at commit. Promotion requires a separate typed confirmation. This callback contract is not a sandboxed app-level regression harness.
+- Episode feedback stores only the user's latest scalar rating (-1/0/+1) per episode. Reflection receives that signal as weak feedback, never as verification.
+- Episodic memory is capped at 10,000 records; oldest episodes and their feedback are pruned on new writes. Individual episodes/facts can also be forgotten with exact typed confirmation, including while learning is paused.
 - Local reflection uses the existing bounded Ollama text-generation path and model/VRAM lifecycle. It is on-demand, not automatic. Strict JSON schema and duplicate-key checks reject malformed model output. Reflection can create unverified fact and skill drafts only.
 - Explicit erase deletes SLE episodes, facts and skills and disables learning.
 - SLE errors are non-authoritative and must never change task execution, approval, cancellation or recovery results.
-- CLI commands: `:learn status`, `:learn on`, `:learn off`, `:learn episodes`, `:learn reflect <episode-id>`, `:learn facts <query>`, `:learn skills [status]`, `:learn erase`.
+- CLI commands: `:learn status`, `:learn on`, `:learn off`, `:learn episodes`, `:learn reflect <episode-id>`, `:learn feedback <episode-id> <helpful|neutral|unhelpful>`, `:learn facts <query>`, `:learn verify <fact-id>`, `:learn forget <episode|fact> <id>`, `:learn skills [status]`, `:learn retire <skill-id>`, and `:learn erase`.
 
 ## Deliberate safety limits
 
@@ -29,20 +31,19 @@ SLE is deployment-time learning through external memory and validated reusable s
 
 ## Retrieval and models
 
-Current retrieval uses bounded SQLite filters and LIKE matching, with facts ranked by verified status and confidence. FTS5/hybrid retrieval and optional local embeddings are future quality improvements.
+Current retrieval uses bounded SQLite filters and LIKE matching, with facts ranked by verified status and confidence. This is adequate for the deliberately bounded initial store; FTS5/hybrid retrieval or local embeddings should be added only after repository benchmarks show a retrieval-quality or latency problem.
 
 No additional model is auto-downloaded. Reflection reuses the configured local Ollama model through `ConstrainedPlanner.generate_bounded_text`, so the existing local model and VRAM lease path is used. Qwen2.5 3B Instruct is a suitable candidate configuration for a 6 GB GPU, but the code does not hardcode or require it. Nomic Embed Text is not currently integrated.
 
 ## Remaining before calling SLE production-ready
 
-1. Windows/Python 3.11 CI must pass on the final head, including new SLE tests and the full repository suite.
-2. Review SLE migration coexistence with StateStore and test upgrade from an existing V4 database.
-3. Replace the generic outcome summary with carefully minimized, per-skill outcome evidence if a concrete safe contract is agreed.
-4. Add FTS5 and optional local embedding retrieval only after measuring whether LIKE retrieval is insufficient.
-5. Build a deterministic sandboxed skill regression harness with app/version constraints, provenance, rollback and real postcondition checks. The current validator callback is a contract, not that harness.
-6. Add a user-facing review workflow for fact verification and skill promotion.
-7. Perform physical Windows 11 acceptance and inspect actual local Ollama reflection latency/VRAM use.
+1. Windows/Python 3.11 CI must pass on the final head, including SLE tests and the full repository suite.
+2. Exercise migration from a representative pre-SLE V4 database and confirm existing plans, approvals and artifacts remain intact.
+3. Replace generic task outcome summaries with carefully minimized per-skill evidence only after a privacy-safe contract is agreed.
+4. Build a deterministic, isolated skill regression harness with app/version constraints, disposable workspaces, provenance, rollback and real postcondition checks. The current validator callback is not that harness.
+5. Design the registry/PolicyGate integration for later skill reuse without dynamic untrusted registration or stale-observation actions.
+6. Perform physical Windows 11 acceptance and measure local Ollama reflection latency and VRAM use. No physical laptop result is claimed.
 
 ## Acceptance boundary
 
-This is an integrated SLE software milestone, not a claim of autonomous self-improvement or production readiness. No learned skill is permitted to bypass V4 planning, PolicyGate, approval receipts, observation freshness or safety checks.
+This is an integrated SLE software milestone, not a claim of an autonomous all-screen observer, unrestricted self-improvement or production readiness. No learned skill is permitted to bypass V4 planning, PolicyGate, approval receipts, observation freshness or safety checks.
