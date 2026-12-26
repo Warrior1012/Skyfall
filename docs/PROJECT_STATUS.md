@@ -109,7 +109,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | SLE area | Status | Evidence / boundary |
 |---|---|---|
 | Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; V4 task outcome collector is generic and bounded. |
-| Episodic memory | **IMPLEMENTED** | Local SQLite episodes, provenance, bounded retrieval, 10,000-episode retention cap. |
+| Episodic memory | **IMPLEMENTED** | Local SQLite episodes, provenance, bounded retrieval, 10,000-episode, 20,000-fact and 5,000-skill storage caps. |
 | Semantic memory | **IMPLEMENTED** | Confidence/provenance facts, explicit user verification and selective deletion. |
 | Procedural memory | **PARTIAL** | Versioned descriptive drafts and lifecycle metadata exist; skills are not executable or registered. |
 | Feedback loop | **IMPLEMENTED** | User's latest -1/0/+1 rating per episode is persisted and passed to local reflection as a weak signal, not verification. |
