@@ -214,12 +214,11 @@ class V4Session:
                 proposal.validated_plan, plan_id=proposal.plan_id, workspace=workspace,
                 approval_handler=approval_handler, cancellation=cancellation,
             )
-        except Exception as exc:
+        except Exception:
+            # An exception can represent cooperative cancellation, a provider/
+            # device interruption, or an ambiguous side effect. It is not a
+            # verified skill failure, so do not convert it into learning data.
             self.executor.clear_plan_secrets(proposal.plan_id)
-            self._record_learning_outcome(
-                proposal, outcome="failure", completed_nodes=(),
-                failure_reason=type(exc).__name__,
-            )
             raise
         if result.status != "paused":
             self.executor.clear_plan_secrets(proposal.plan_id)
