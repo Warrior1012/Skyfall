@@ -28,6 +28,7 @@ from .skills.imports import import_skill_specs, register_import_skill
 from .skills.research import research_skill_specs, register_research_skill
 from .state import StateStore
 from .workspace import Workspace
+from .learning import LearningStore, LearningError
 
 
 class V4AppError(RuntimeError):
@@ -76,6 +77,7 @@ class V4Session:
         planner: ConstrainedPlanner, recovery: RecoveryManager,
         workspace_root: str | Path,
         gpu_manager: GpuLeaseManager | None = None,
+        learning_store: LearningStore | None = None,
     ):
         self.config = config
         self.database = database
@@ -88,6 +90,31 @@ class V4Session:
         self.recovery = recovery
         self.workspace_root = Path(workspace_root).expanduser().absolute()
         self.gpu_manager = gpu_manager
+        self.learning = learning_store or LearningStore(state_store)
+
+    def set_learning_enabled(self, enabled: bool, *, confirmation: str) -> None:
+        \"\"\"Explicitly enable/disable SLE collection; disabled by default.\"\"\"
+        self.learning.set_enabled(enabled, confirmation=confirmation)
+
+    def search_learning(self, *, task_kind: str | None = None, limit: int = 10):
+        \"\"\"Retrieve structured task episodes only when SLE consent is enabled.\"\"\"
+        return self.learning.search_episodes(task_kind=task_kind, limit=limit)
+
+    def _record_learning_outcome(self, proposal: TaskProposal, *, outcome: str,
+                                 completed_nodes: int, failure_reason: str | None = None) -> None:
+        if not self.learning.enabled:
+            return
+        try:
+            self.learning.record_episode(
+                task_kind=\"v4_plan\", app_id=\"skyfall.v4\", outcome=outcome,
+                summary=f\"V4 plan outcome={outcome}; completed_nodes={completed_nodes}.\",
+                failure_reason=failure_reason, tags=(\"v4\", outcome),
+                provenance=\"v4_executor_result\",
+            )
+        except LearningError:
+            # Learning is strictly non-authoritative: persistence failure must
+            # never alter task execution, approval, or cancellation outcomes.
+            return
 
     def propose(
         self, objective: str, *, cancellation: CancellationToken | None = None,
@@ -127,8 +154,12 @@ class V4Session:
                 proposal.validated_plan, plan_id=proposal.plan_id, workspace=workspace,
                 approval_handler=approval_handler, cancellation=cancellation,
             )
-        except Exception:
+        except Exception as exc:
             self.executor.clear_plan_secrets(proposal.plan_id)
+            self._record_learning_outcome(
+                proposal, outcome=\"failure\", completed_nodes=0,
+                failure_reason=type(exc).__name__,
+            )
             raise
         if result.status != "paused":
             self.executor.clear_plan_secrets(proposal.plan_id)
