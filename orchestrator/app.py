@@ -177,6 +177,13 @@ class V4Session:
             # Recall is advisory only. A database/search failure must never
             # prevent planning or cause a network/cloud fallback.
             memory_context = None
+        if memory_context is not None:
+            try:
+                # Preflight the advisory payload before starting local inference.
+                # A stale/corrupt record is dropped, not treated as a task error.
+                self.planner.build_prompt(objective, memory_context=memory_context)
+            except Exception:
+                memory_context = None
         validated = self.planner.propose(
             objective, task_id=plan_id, stop_check=token.check,
             memory_context=memory_context,
