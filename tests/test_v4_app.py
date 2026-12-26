@@ -200,8 +200,10 @@ def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_pa
         subject="presentation", predicate="avoids", object_text="unverified dark layout",
         confidence=1.0, provenance="user_manual",
     )
+    verified_preview = session.learning.get_fact(verified_id)
     session.learning.verify_fact(
-        verified_id, confirmation=f"VERIFY SKYFALL FACT {verified_id}"
+        verified_id, expected_fact=verified_preview,
+        confirmation=f"VERIFY SKYFALL FACT {verified_id}"
     )
     _, candidate_id = session.learning.persist_reflection_drafts(
         episode_id=episode_id,
