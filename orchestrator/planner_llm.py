@@ -65,7 +65,9 @@ def _validated_memory_context(raw: str | None) -> dict | None:
         }:
             raise PlannerError("A recalled skill episode has an invalid schema.")
         checked_text(item["skill"], "skill", 96)
-        if item["outcome"] not in {"success", "failure", "partial", "unknown"}:
+        if not isinstance(item["outcome"], str) or item["outcome"] not in {
+            "success", "failure", "partial", "unknown",
+        }:
             raise PlannerError("A recalled skill episode has an invalid outcome.")
         checked_text(item["summary"], "summary", 240)
         if item["error_code"] is not None:
