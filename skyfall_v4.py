@@ -294,7 +294,7 @@ def _handle_memory_command(memory, line: str) -> bool:
         return False
 
     if command == ":help":
-        print("Commands: :voice, :hybrid <task>, :learn [status|on|off|episodes [task-kind]|reflect|feedback|facts|fact-add|verify|forget|skill|skills|retire|erase], :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
+        print("Commands: :voice, :hybrid <task>, :learn [status|on|off|episodes [task-kind]|reflect|feedback|facts|fact-add|verify|forget|skill|skills|approve|retire|erase], :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
         return True
     if memory is None:
         print("Local memory is unavailable on this SQLite build; no notes were stored.")
@@ -484,6 +484,17 @@ def _handle_sle_command(session, line: str) -> bool:
             print(json.dumps(skill.specification, ensure_ascii=False, indent=2))
             print("This record is not executable and is not registered in the skill runtime.")
             return True
+        if argument.startswith("approve "):
+            if not session.learning.enabled:
+                print("SLE is paused. Enable learning before approving a skill for planner recall.")
+                return True
+            skill_id = argument.partition(" ")[2].strip()
+            confirmation = input(
+                f"Type APPROVE SKYFALL SKILL FOR RECALL {skill_id} to allow advisory planner recall > "
+            ).strip()
+            session.learning.approve_skill_for_recall(skill_id, confirmation=confirmation)
+            print("Skill approved for advisory planner recall only. It remains non-executable and is not registered.")
+            return True
         if argument.startswith("retire "):
             if not session.learning.enabled:
                 print("SLE is paused. Enable learning before retiring a skill.")
@@ -506,7 +517,7 @@ def _handle_sle_command(session, line: str) -> bool:
             session.learning.erase_all(confirmation=confirmation)
             print("SLE data erased and learning disabled.")
             return True
-        print("Usage: :learn [status|on|off|episodes [task-kind]|reflect <episode-id>|facts <query>|fact-add|feedback <episode-id> <helpful|neutral|unhelpful>|verify <fact-id>|forget <episode|fact|skill> <id>|skills [status]|retire <skill-id>|erase]")
+        print("Usage: :learn [status|on|off|episodes [task-kind]|reflect <episode-id>|facts <query>|fact-add|feedback <episode-id> <helpful|neutral|unhelpful>|verify <fact-id>|forget <episode|fact|skill> <id>|skills [status]|approve <skill-id>|retire <skill-id>|erase]")
         return True
     except Exception as exc:
         print(f"SLE command not completed: {type(exc).__name__}: {exc}")
