@@ -462,7 +462,9 @@ def test_sle_v6_to_v7_revokes_advisory_approvals_from_pre_filter_versions(tmp_pa
                WHERE skill_id=?""",
             ("a" * 64, skill_id),
         )
-        con.execute("DELETE FROM sle_schema_migrations WHERE version=7")
+        # Restore the actual v6 schema: v8 added the verified-content digest.
+        con.execute("ALTER TABLE sle_facts DROP COLUMN verified_content_digest")
+        con.execute("DELETE FROM sle_schema_migrations WHERE version>=7")
 
     # Before upgrade, recall-time validation must already ignore unsafe stored text.
     assert store.build_recall_context("Create a PowerPoint presentation") is None
