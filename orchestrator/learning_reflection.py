@@ -142,7 +142,7 @@ class LocalReflectionEngine:
             fact_ids.append(self.store.add_fact(
                 subject=item["subject"], predicate=item["predicate"],
                 object_text=item["object_text"], confidence=item["confidence"],
-                provenance=f"local_reflection:{episode_id}", verified=False,
+                provenance=f"local_reflection:{episode_id}",
             ))
         skill_id = None
         if skill_payload is not None:
