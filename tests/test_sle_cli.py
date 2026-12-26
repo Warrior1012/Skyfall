@@ -218,6 +218,9 @@ def test_sle_cli_approves_skill_candidate_for_advisory_recall_only(tmp_path, mon
     )
     assert _handle_sle_command(session, f":learn approve {skill_id}") is True
     output = capsys.readouterr().out
+    assert "Exact procedure specification to be approved:" in output
+    assert "use registered presentation skills in order" in output
+    assert "after reviewing the specification" in output
     assert "advisory planner recall only" in output
     assert "Planner recall approval: user-approved advisory hint only" in output
 
