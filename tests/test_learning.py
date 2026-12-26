@@ -482,6 +482,10 @@ def test_sle_v6_to_v7_revokes_advisory_approvals_from_pre_filter_versions(tmp_pa
 
 def test_sle_migration_leaves_existing_v4_tables_and_rows_untouched(tmp_path):
     state = StateStore(tmp_path / "existing-v4.db")
+    preserved_tables = (
+        "v4_plans", "v4_plan_nodes", "v4_approvals",
+        "v4_artifacts", "v4_approval_receipts",
+    )
     with sqlite3.connect(state.path) as con:
         con.execute(
             """INSERT INTO v4_plans
@@ -489,6 +493,39 @@ def test_sle_migration_leaves_existing_v4_tables_and_rows_untouched(tmp_path):
                 privacy_mode,save_history,created_at,updated_at)
                VALUES('preserved-plan',1,'[redacted]','a','b','validated',
                       'PRIVATE',0,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"""
+        )
+        con.execute(
+            """INSERT INTO v4_plan_nodes
+               (plan_id,node_id,ordinal,skill_name,skill_version,side_effect,idempotent,
+                depends_on_json,params_json,state,updated_at)
+               VALUES('preserved-plan','node-1',0,'presentation_create',1,
+                      'workspace_write',1,'[]','{}','completed','2026-01-01T00:00:00Z')"""
+        )
+        con.execute(
+            """INSERT INTO v4_approvals
+               (approval_id,plan_id,node_id,approval_hash,risk_level,expires_at,
+                used_at,approved_by,created_at)
+               VALUES('preserved-approval','preserved-plan','node-1',?,'L2_CONFIRM',
+                      '2027-01-01T00:00:00Z',NULL,'typed:test','2026-01-01T00:00:00Z')""",
+            ("a" * 64,),
+        )
+        con.execute(
+            """INSERT INTO v4_artifacts
+               (artifact_id,plan_id,node_id,relative_path,sha256,size_bytes,created_at)
+               VALUES('preserved-artifact','preserved-plan','node-1','outputs/test.txt',?,7,
+                      '2026-01-01T00:00:00Z')""",
+            ("b" * 64,),
+        )
+        con.execute(
+            """INSERT INTO v4_approval_receipts
+               (approval_id,scope,owner_id,step_id,proposal_id,task_id,plan_version,
+                action_type,target_pid,target_hwnd,approval_hash,evidence_sha256,
+                risk_level,channel,approved,expires_at,consumed_at,approved_by,created_at)
+               VALUES('preserved-receipt','dag','preserved-plan','node-1',NULL,
+                      'preserved-plan',1,'presentation_create',1234,5678,?,?, 
+                      'L2_CONFIRM','legacy',1,'2027-01-01T00:00:00Z',NULL,'user',
+                      '2026-01-01T00:00:00Z')""",
+            ("c" * 64, "d" * 64),
         )
         version_before = con.execute(
             "SELECT MAX(version) FROM v4_schema_migrations"
@@ -498,11 +535,14 @@ def test_sle_migration_leaves_existing_v4_tables_and_rows_untouched(tmp_path):
                 "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'v4_%'"
             )
         }
+        rows_before = {
+            table: con.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+            for table in preserved_tables
+        }
+
     LearningStore(state)
+
     with sqlite3.connect(state.path) as con:
-        plan = con.execute(
-            "SELECT plan_id FROM v4_plans WHERE plan_id='preserved-plan'"
-        ).fetchone()
         version_after = con.execute(
             "SELECT MAX(version) FROM v4_schema_migrations"
         ).fetchone()[0]
@@ -511,9 +551,17 @@ def test_sle_migration_leaves_existing_v4_tables_and_rows_untouched(tmp_path):
                 "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'v4_%'"
             )
         }
-    assert plan is not None
+        rows_after = {
+            table: con.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+            for table in preserved_tables
+        }
+
     assert version_after == version_before
     assert v4_tables_after == v4_tables_before
+    assert rows_after == rows_before
+    assert rows_after["v4_plans"][0][0] == "preserved-plan"
+    assert rows_after["v4_artifacts"][0][0] == "preserved-artifact"
+    assert rows_after["v4_approval_receipts"][0][0] == "preserved-receipt"
 
 
 def test_skill_can_be_forgotten_while_learning_is_disabled(tmp_path):
