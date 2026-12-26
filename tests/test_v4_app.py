@@ -238,3 +238,29 @@ def test_v4_proposal_falls_back_without_corrupt_recall_context(tmp_path):
     assert proposal.objective == objective
     assert "recalled_memory" not in prompts[-1]
     session.close()
+
+
+def test_sle_does_not_learn_exceptional_or_ambiguous_execution_exit(tmp_path, monkeypatch):
+    objective = "Create a PowerPoint presentation"
+    session = build_v4_session(
+        config=AppConfig(privacy_mode="PRIVATE", ollama_model="fake-local-model"),
+        database_path=tmp_path / "skyfall.db",
+        workspace_root=tmp_path / "workspaces",
+        ollama_generate=lambda *_args, **_kwargs: _deck_response(objective),
+    )
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    proposal = session.propose(objective)
+
+    def interrupted_execution(*_args, **_kwargs):
+        raise RuntimeError("simulated ambiguous runtime interruption")
+
+    monkeypatch.setattr(session.executor, "run", interrupted_execution)
+    try:
+        session.execute(proposal)
+    except RuntimeError as exc:
+        assert "ambiguous runtime interruption" in str(exc)
+    else:
+        raise AssertionError("Simulated runtime interruption must propagate.")
+    assert session.search_learning(task_kind="v4_plan") == ()
+    assert session.search_learning(task_kind="presentation_create") == ()
+    session.close()
