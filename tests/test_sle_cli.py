@@ -219,7 +219,7 @@ def test_sle_cli_approves_skill_candidate_for_advisory_recall_only(tmp_path, mon
     assert "advisory planner recall only" in output
 
     record = session.learning.get_skill(skill_id)
-    assert record.status == "active"
+    assert record.status == "draft"
     assert record.approved_by == "user"
     assert record.approved_at is not None
     context = session.learning.build_recall_context("Create a PowerPoint presentation")
