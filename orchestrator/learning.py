@@ -121,8 +121,19 @@ class LearningStore:
         if type(busy_timeout_ms) is not int or busy_timeout_ms < 1:
             raise LearningError("busy_timeout_ms must be a positive integer.")
         self.busy_timeout_ms = busy_timeout_ms
+        self._trusted_registry = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._migrate()
+
+    def bind_trusted_registry(self, registry: Any) -> None:
+        """Bind this store once to its owning V4 session's frozen registry."""
+        from .registry import SkillRegistry
+
+        if not isinstance(registry, SkillRegistry) or not registry.frozen:
+            raise LearningError("A frozen SkillRegistry is required for SLE runtime binding.")
+        if self._trusted_registry is not None and self._trusted_registry is not registry:
+            raise LearningError("LearningStore is already bound to a different SkillRegistry.")
+        self._trusted_registry = registry
 
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.path, timeout=self.busy_timeout_ms / 1000)
@@ -297,6 +308,10 @@ class LearningStore:
 
         if not isinstance(registry, SkillRegistry) or not registry.frozen:
             raise LearningError("A frozen trusted SkillRegistry is required for skill outcomes.")
+        if self._trusted_registry is None:
+            raise LearningError("LearningStore is not bound to its owning V4 session registry.")
+        if registry is not self._trusted_registry:
+            raise LearningError("Skill outcome registry does not match the owning V4 session registry.")
         if not isinstance(outcome, str) or outcome not in {"success", "failure"}:
             raise LearningError("Registered skill outcomes must be terminal success/failure.")
         if not isinstance(skill_name, str) or not 1 <= len(skill_name) <= 64:
