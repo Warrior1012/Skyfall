@@ -157,3 +157,32 @@ def test_sle_cli_manual_fact_addition_is_blocked_when_learning_is_paused(tmp_pat
     output = capsys.readouterr().out
     assert "SLE is paused" in output
     assert session.learning.search_facts(query="presentation") == ()
+
+
+def test_sle_cli_paused_verify_and_retire_do_not_prompt(tmp_path, monkeypatch, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    fact_id = session.learning.add_fact(
+        subject="presentation", predicate="prefers", object_text="paper layout",
+        confidence=0.5, provenance="user_manual",
+    )
+    skill_id = session.learning.create_skill_draft(
+        name="review_only_skill",
+        specification={"preconditions": ["ready"], "steps": ["select menu"]},
+        confidence=0.3, provenance="local_reflection",
+    )
+    session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+
+    def unexpected_prompt(_prompt):
+        raise AssertionError("Paused SLE must not prompt for a blocked write.")
+
+    monkeypatch.setattr("builtins.input", unexpected_prompt)
+    assert _handle_sle_command(session, f":learn verify {fact_id}") is True
+    assert "SLE is paused" in capsys.readouterr().out
+    assert session.learning.get_skill(skill_id).status == "draft"
+
+    assert _handle_sle_command(session, f":learn retire {skill_id}") is True
+    output = capsys.readouterr().out
+    assert "SLE is paused" in output
+    assert session.learning.get_skill(skill_id).status == "draft"
+    assert session.learning.search_facts(query="presentation")[0].verified is False
