@@ -270,8 +270,9 @@ class LearningStore:
             con.execute(
                 """DELETE FROM sle_episodes WHERE episode_id IN (
                        SELECT episode_id FROM sle_episodes
-                       ORDER BY created_at DESC, episode_id DESC LIMIT -1 OFFSET " + str(_MAX_EPISODES) + "
-                   )"""
+                       ORDER BY created_at DESC, episode_id DESC LIMIT -1 OFFSET ?
+                   )""",
+                (_MAX_EPISODES,),
             )
         return episode_id
 
