@@ -108,8 +108,8 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 
 | SLE area | Status | Evidence / boundary |
 |---|---|---|
-| Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; V4 task outcome collector is generic and bounded. |
-| Episodic memory | **IMPLEMENTED** | Local SQLite episodes, provenance, bounded retrieval, 10,000-episode, 20,000-fact and 5,000-skill storage caps. |
+| Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; bounded generic plan and frozen-registry skill outcomes. Paused/interrupted outcomes are skipped. |
+| Episodic memory | **IMPLEMENTED** | Local SQLite plan and frozen-registry per-skill outcomes, provenance, bounded retrieval, 10,000-episode, 20,000-fact and 5,000-skill storage caps. |
 | Semantic memory | **IMPLEMENTED** | Confidence/provenance facts, explicit user verification and selective deletion. |
 | Procedural memory | **PARTIAL** | Versioned descriptive drafts and lifecycle metadata exist; read-only skill specification inspection is available; skills are not executable or registered. |
 | Feedback loop | **IMPLEMENTED** | User's latest -1/0/+1 rating per episode is persisted and passed to local reflection as a weak signal, not verification. |
@@ -128,6 +128,6 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 - Added CLI controls for feedback, fact-ID review/verification, read-only skill specification inspection, selective deletion and retirement.
 - Restricted skill drafts to a small descriptive schema; execution authority is forced to `none` and PolicyGate remains mandatory.
 - Skill-validation commit now rechecks consent and the exact draft content; evidence digest binds skill ID, canonical specification and supplied evidence.
-- Added caps for episodes/facts/skills, source-episode provenance for reflection output, and all-or-validate-before-persist reflection checks.
+- Added caps for episodes/facts/skills, source-episode provenance for reflection output, all-result validation before reflection persistence, and per-skill terminal outcome collection through the frozen registry.
 - No learned skill is executed, auto-registered or allowed to bypass V4 planning, observation freshness, approvals or PolicyGate.
 - CI on the final head and physical Windows checks remain open gates.
