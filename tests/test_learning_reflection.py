@@ -33,12 +33,14 @@ def test_local_reflection_creates_unverified_fact_and_skill_draft(tmp_path):
             "app_scope": "skyfall.v4",
         },
     }
+    store.record_feedback(episode_id, rating=1)
     calls = []
     def generate(prompt, *, max_tokens):
         calls.append((prompt, max_tokens))
         return json.dumps(response)
 
     result = LocalReflectionEngine(store, generate).reflect_episode(episode_id)
+    assert '"user_feedback_rating":1' in calls[0][0]
     assert result["status"] == "drafts_created"
     assert len(result["fact_ids"]) == 1
     fact = store.search_facts(query="presentation")[0]
