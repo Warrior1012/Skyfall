@@ -496,10 +496,26 @@ def _handle_sle_command(session, line: str) -> bool:
                 print("SLE is paused. Enable learning before approving a skill for planner recall.")
                 return True
             skill_id = argument.partition(" ")[2].strip()
+            candidate = session.learning.get_skill(skill_id)
+            if candidate is None:
+                print("No matching SLE skill candidate.")
+                return True
+            if candidate.status not in {"draft", "validated"}:
+                print("Only a draft/validated candidate can be approved for advisory recall.")
+                return True
+            print(f"Candidate: {candidate.name} v{candidate.version} | lifecycle={candidate.status}")
+            print(f"Registry binding: {candidate.registry_digest}")
+            print("Exact procedure specification to be approved:")
+            print(json.dumps(candidate.specification, ensure_ascii=False, indent=2))
+            print("This approves advisory planner context only. It does not make the procedure executable or register it.")
             confirmation = input(
-                f"Type APPROVE SKYFALL SKILL FOR RECALL {skill_id} to allow advisory planner recall > "
+                f"Type APPROVE SKYFALL SKILL FOR RECALL {skill_id} after reviewing the specification > "
             ).strip()
-            session.learning.approve_skill_for_recall(skill_id, confirmation=confirmation)
+            session.learning.approve_skill_for_recall(
+                skill_id,
+                expected_specification=candidate.specification,
+                confirmation=confirmation,
+            )
             approved = session.learning.get_skill(skill_id)
             print("Skill approved for advisory planner recall only. It remains non-executable and is not registered.")
             if approved is not None and approved.approved_at and approved.approved_spec_digest:
