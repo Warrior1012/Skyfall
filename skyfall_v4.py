@@ -270,6 +270,8 @@ def _run_hybrid_task(session, objective: str) -> None:
             return
     try:
         result = runtime.loop.run()
+        if session.record_hybrid_learning_outcome(result, execution_mode=mode):
+            print("Host-confirmed completion stored in local SLE metadata.")
         print(f"\\nHybrid task status: {result.status}")
         print(f"Steps: {result.steps}; dispatches: {result.metrics.dispatched}; replans: {result.metrics.replans}")
         if result.error_code:
@@ -294,7 +296,7 @@ def _handle_memory_command(memory, line: str) -> bool:
         return False
 
     if command == ":help":
-        print("Commands: :voice, :hybrid <task>, :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
+        print("Commands: :voice, :hybrid <task>, :learn [status|on|off|episodes [task-kind]|reflect|feedback|facts|fact-add|verify|forget|skill|skills|approve|retire|erase], :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
         return True
     if memory is None:
         print("Local memory is unavailable on this SQLite build; no notes were stored.")
@@ -362,6 +364,216 @@ def _handle_memory_command(memory, line: str) -> bool:
         print(f"Memory command not completed: {type(exc).__name__}: {exc}")
         return True
     return False
+
+
+def _handle_sle_command(session, line: str) -> bool:
+    """Expose explicit SLE consent, recall, reflection and erase controls."""
+    if not line.startswith(":learn"):
+        return False
+    command, _, argument = line.partition(" ")
+    argument = argument.strip()
+    try:
+        if not argument or argument == "status":
+            stats = session.learning.get_stats()
+            print("Skyfall Learning Engine: " + ("enabled" if stats["enabled"] else "disabled"))
+            print(
+                f"Stored memory: {stats['episodes']}/{stats['episode_limit']} episodes, "
+                f"{stats['facts']}/{stats['fact_limit']} facts, "
+                f"{stats['skills']}/{stats['skill_limit']} skill candidates."
+            )
+            print("Planner memory recall: " + ("enabled" if stats["enabled"] else "paused"))
+            print("SLE stores bounded local text metadata only; it does not capture screenshots, raw OCR, audio or transcripts.")
+            return True
+        if argument == "on":
+            print("Enabling SLE allows bounded task outcome summaries to be stored locally in the existing V4 SQLite database.")
+            confirmation = input("Type ENABLE SKYFALL LEARNING to opt in > ").strip()
+            session.set_learning_enabled(True, confirmation=confirmation)
+            print("SLE enabled. No historical tasks will be imported.")
+            return True
+        if argument == "off":
+            confirmation = input("Type DISABLE SKYFALL LEARNING to pause learning > ").strip()
+            session.set_learning_enabled(False, confirmation=confirmation)
+            print("SLE disabled. Existing learning data is retained.")
+            return True
+        if argument.startswith("episodes"):
+            task_kind = argument.partition(" ")[2].strip() or None
+            episodes = session.search_learning(task_kind=task_kind, limit=20)
+            if not episodes:
+                print("No stored SLE episodes.")
+            for item in episodes:
+                print(
+                    f"  {item.episode_id} | {item.outcome} | {item.task_kind} "
+                    f"| source={item.provenance} | {item.summary}"
+                )
+            return True
+        if argument.startswith("reflect "):
+            episode_id = argument.partition(" ")[2].strip()
+            result = session.reflect_learning_episode(episode_id)
+            print("Local reflection completed. Outputs are unverified drafts only.")
+            print("Facts created: " + str(len(result["fact_ids"])))
+            if result["skill_id"]:
+                print("Skill draft: " + result["skill_id"])
+            return True
+        if argument.startswith("facts "):
+            query = argument.partition(" ")[2].strip()
+            facts = session.learning.search_facts(query=query, limit=20)
+            for fact in facts:
+                print(f"  {fact.fact_id} | [{fact.confidence:.2f}] verified={fact.verified} | {fact.subject} {fact.predicate} {fact.object_text}")
+            if not facts:
+                print("No matching SLE facts.")
+            return True
+        if argument == "fact-add":
+            if not session.learning.enabled:
+                print("SLE is paused. Enable learning before adding a fact.")
+                return True
+            print("Add a local fact. It will remain unverified until you review it.")
+            subject = input("Subject > ").strip()
+            predicate = input("Predicate > ").strip()
+            object_text = input("Fact / value > ").strip()
+            fact_id = session.learning.add_fact(
+                subject=subject, predicate=predicate, object_text=object_text,
+                confidence=0.5, provenance="user_manual",
+            )
+            print(f"Unverified fact added: {fact_id}")
+            print(f"Review it with :learn facts {subject}")
+            print(f"Verify it with :learn verify {fact_id}")
+            return True
+        if argument.startswith("feedback "):
+            _, _, details = argument.partition(" ")
+            episode_id, _, rating_text = details.partition(" ")
+            rating_map = {"unhelpful": -1, "neutral": 0, "helpful": 1}
+            rating = rating_map.get(rating_text.strip().casefold())
+            if not episode_id or rating is None:
+                print("Usage: :learn feedback <episode-id> <helpful|neutral|unhelpful>")
+                return True
+            feedback = session.learning.record_feedback(episode_id, rating=rating)
+            print(f"Saved {rating_text.strip().casefold()} feedback for episode {feedback.episode_id}.")
+            return True
+        if argument.startswith("verify "):
+            if not session.learning.enabled:
+                print("SLE is paused. Enable learning before verifying a fact.")
+                return True
+            fact_id = argument.partition(" ")[2].strip()
+            fact = session.learning.get_fact(fact_id)
+            if fact is None:
+                print("No matching SLE fact.")
+                return True
+            print("Exact fact content to be verified:")
+            print(json.dumps({
+                "fact_id": fact.fact_id,
+                "subject": fact.subject,
+                "predicate": fact.predicate,
+                "object_text": fact.object_text,
+                "confidence": fact.confidence,
+                "provenance": fact.provenance,
+            }, ensure_ascii=False, indent=2))
+            confirmation_phrase = f"VERIFY SKYFALL FACT {fact_id}"
+            print(f"After reviewing the displayed fact. Type exactly: {confirmation_phrase}")
+            confirmation = input("> ").strip()
+            digest = session.learning.verify_fact(
+                fact_id, expected_fact=fact, confirmation=confirmation
+            )
+            print("Fact marked as user-verified.")
+            print(f"Verified fact content SHA-256: {digest}")
+            return True
+        if argument.startswith("forget "):
+            _, _, details = argument.partition(" ")
+            kind, _, item_id = details.partition(" ")
+            item_id = item_id.strip()
+            if kind == "episode" and item_id:
+                confirmation = input(f"Type FORGET SKYFALL EPISODE {item_id} to delete it > ").strip()
+                removed = session.learning.forget_episode(item_id, confirmation=confirmation)
+            elif kind == "fact" and item_id:
+                confirmation = input(f"Type FORGET SKYFALL FACT {item_id} to delete it > ").strip()
+                removed = session.learning.forget_fact(item_id, confirmation=confirmation)
+            elif kind == "skill" and item_id:
+                confirmation = input(f"Type FORGET SKYFALL SKILL {item_id} to delete it > ").strip()
+                removed = session.learning.forget_skill(item_id, confirmation=confirmation)
+            else:
+                print("Usage: :learn forget <episode|fact|skill> <id>")
+                return True
+            print("SLE record deleted." if removed else "No matching SLE record.")
+            return True
+        if argument.startswith("skill "):
+            skill_id = argument.partition(" ")[2].strip()
+            skill = session.learning.get_skill(skill_id)
+            if skill is None:
+                print("No matching SLE skill.")
+                return True
+            print(f"Skill: {skill.name} v{skill.version} | lifecycle={skill.status}")
+            print(f"ID: {skill.skill_id}")
+            print(f"Confidence: {skill.confidence:.2f} | provenance={skill.provenance}")
+            if skill.approved_by == "user" and skill.approved_at and skill.approved_spec_digest:
+                print(
+                    "Planner recall approval: user-approved advisory hint only "
+                    f"(registry={skill.registry_digest}, at={skill.approved_at})."
+                )
+            else:
+                print("Planner recall approval: not approved.")
+            print("Specification (descriptive metadata only):")
+            print(json.dumps(skill.specification, ensure_ascii=False, indent=2))
+            print("This record is not executable and is not registered in the skill runtime.")
+            return True
+        if argument.startswith("approve "):
+            if not session.learning.enabled:
+                print("SLE is paused. Enable learning before approving a skill for planner recall.")
+                return True
+            skill_id = argument.partition(" ")[2].strip()
+            candidate = session.learning.get_skill(skill_id)
+            if candidate is None:
+                print("No matching SLE skill candidate.")
+                return True
+            if candidate.status not in {"draft", "validated"}:
+                print("Only a draft/validated candidate can be approved for advisory recall.")
+                return True
+            print(f"Candidate: {candidate.name} v{candidate.version} | lifecycle={candidate.status}")
+            print(f"Registry binding: {candidate.registry_digest}")
+            print("Exact procedure specification to be approved:")
+            print(json.dumps(candidate.specification, ensure_ascii=False, indent=2))
+            print("This approves advisory planner context only. It does not make the procedure executable or register it.")
+            approval_phrase = f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}"
+            print(f"After reviewing the displayed specification. Type exactly: {approval_phrase}")
+            confirmation = input("> ").strip()
+            session.learning.approve_skill_for_recall(
+                skill_id,
+                expected_specification=candidate.specification,
+                confirmation=confirmation,
+            )
+            approved = session.learning.get_skill(skill_id)
+            print("Skill approved for advisory planner recall only. It remains non-executable and is not registered.")
+            if approved is not None and approved.approved_at and approved.approved_spec_digest:
+                print(
+                    "Planner recall approval: user-approved advisory hint only "
+                    f"(registry={approved.registry_digest}, content_sha256={approved.approved_spec_digest})."
+                )
+            return True
+        if argument.startswith("retire "):
+            if not session.learning.enabled:
+                print("SLE is paused. Enable learning before retiring a skill.")
+                return True
+            skill_id = argument.partition(" ")[2].strip()
+            confirmation = input(f"Type RETIRE SKYFALL SKILL {skill_id} to retire it > ").strip()
+            session.learning.retire_skill(skill_id, confirmation=confirmation)
+            print("Skill retired. It remains non-executable metadata.")
+            return True
+        if argument.startswith("skills"):
+            _, _, status = argument.partition(" ")
+            skills = session.learning.list_skills(status=status.strip() or None, limit=30)
+            for skill in skills:
+                print(f"  {skill.skill_id} | {skill.status} | {skill.name} v{skill.version} | confidence={skill.confidence:.2f}")
+            if not skills:
+                print("No matching SLE skills.")
+            return True
+        if argument == "erase":
+            confirmation = input("Type ERASE SKYFALL LEARNING to delete all SLE episodes, facts and skills > ").strip()
+            session.learning.erase_all(confirmation=confirmation)
+            print("SLE data erased and learning disabled.")
+            return True
+        print("Usage: :learn [status|on|off|episodes [task-kind]|reflect <episode-id>|facts <query>|fact-add|feedback <episode-id> <helpful|neutral|unhelpful>|verify <fact-id>|forget <episode|fact|skill> <id>|skills [status]|approve <skill-id>|retire <skill-id>|erase]")
+        return True
+    except Exception as exc:
+        print(f"SLE command not completed: {type(exc).__name__}: {exc}")
+        return True
 
 
 def main() -> int:
@@ -441,6 +653,8 @@ def main() -> int:
                         print(f"Hybrid task not started or safely stopped: {type(exc).__name__}: {exc}")
                     except Exception as exc:
                         print(f"Hybrid task failed safely ({type(exc).__name__}).")
+                    continue
+                if _handle_sle_command(session, objective):
                     continue
                 if _handle_memory_command(memory, objective):
                     continue

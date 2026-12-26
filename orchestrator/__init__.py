@@ -19,6 +19,8 @@ from .recovery import RecoveryError, RecoveryPlan, RecoveryScan, RecoveryManager
 from .skills.creator import creator_skill_specs, register_creator_skill_bindings
 from .planner_llm import ConstrainedPlanner, PlannerError
 from .skills.deck import DeckSkillError, deck_skill_specs, register_deck_skill_bindings
+from .learning import LearningError, LearningStore, Episode, EpisodeFeedback, SemanticFact, SkillRecord
+from .learning_reflection import LocalReflectionEngine, ReflectionError
 from .gpu import GpuError, GpuBusyError, GpuBudgetError, GpuUnavailableError, GpuCleanupPendingError, GpuCleanupError, GpuLease, GpuLeaseInfo, GpuLeaseManager
 
 __all__ = [
@@ -34,6 +36,8 @@ __all__ = [
     "RecoveryError", "RecoveryPlan", "RecoveryScan", "RecoveryManager", "ResumePreparation",
     "creator_skill_specs", "register_creator_skill_bindings", "ConstrainedPlanner", "PlannerError",
     "DeckSkillError", "deck_skill_specs", "register_deck_skill_bindings",
+    "LearningError", "LearningStore", "Episode", "EpisodeFeedback", "SemanticFact", "SkillRecord",
+    "LocalReflectionEngine", "ReflectionError",
     "GpuError", "GpuBusyError", "GpuBudgetError", "GpuUnavailableError",
     "GpuCleanupPendingError", "GpuCleanupError", "GpuLease", "GpuLeaseInfo", "GpuLeaseManager",
 ]

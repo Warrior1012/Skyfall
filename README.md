@@ -62,6 +62,14 @@ The V4 foundation on `v4-foundation` and its descendant review branch includes:
 
 The coding proposal workflow is review-only: it produces candidate files/diffs in a workspace; it does not silently modify an arbitrary repository or run arbitrary generated code.
 
+### Skyfall Learning Engine (SLE) — review branch
+
+The opt-in SLE implementation is under review in [PR #35](https://github.com/Warrior1012/Skyfall/pull/35), targeting `integration/v4-release`. It adds local episodic and semantic memory, registered-skill outcome history, verified-memory recall and user-approved advisory procedure recall in future proposals, manual unverified fact entry, descriptive skill drafts, explicit user feedback, preview-bound fact verification with content SHA-256, selective forgetting, bounded retention and local-only reflection using the already-configured Ollama planner.
+
+SLE is disabled by default. Turning it off pauses new writes and reflection but preserves manual read-only inspection and explicit deletion; planner recall is disabled while SLE is paused. Reflection outputs are committed atomically, source-linked memories are deleted together, and schema upgrades downgrade legacy verification flags until facts are explicitly reviewed again. When enabled, it stores only bounded V4 DAG plan outcomes, terminal registered-skill outcomes and explicitly supplied feedback. The optional hybrid UIA collector stores a generic success episode only for a LIVE run accepted by the host completion verifier, and records aggregate step/dispatch/replan counters rather than action or screen content. Exception, cancellation, dry-run and uncertain exits are not treated as verified successes or failures. Fact verification is bound to the exact reviewed content; edited facts lose recall eligibility. It does not persist screenshots, raw OCR, audio, transcripts, task objectives or credentials. Only verified facts, trusted registered-skill outcomes and explicitly user-approved descriptive procedure templates are passed to the planner as bounded, schema-validated untrusted context. Approved procedures remain non-executable untrusted hints, with approval bound to the registry digest and exact procedure content; they cannot enter the frozen registry or bypass PolicyGate. This milestone is not an always-on screen observer, automatic source-code self-modifier or production-ready autonomous learner. Hosted Windows/Python 3.11 CI passed on PR #35 head `88a5520afaccff3c227543c717a2652fe8f01cd3` (1,199 passed, 19 skipped); physical Windows 11 acceptance and real Ollama performance measurements remain separate gates.
+
+The Windows 11 physical acceptance steps are documented in [docs/SLE_PHYSICAL_ACCEPTANCE.md](docs/SLE_PHYSICAL_ACCEPTANCE.md).
+
 ### V4 hybrid desktop runtime (`v4-hybrid-runtime`)
 
 The review branch adds an opt-in hybrid UIA runtime:
