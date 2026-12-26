@@ -863,10 +863,22 @@ class LearningStore:
                 raise LearningError("Skill changed during validation; retry from a fresh draft.")
         return evidence_digest
 
-    def approve_skill_for_recall(self, skill_id: str, *, confirmation: str) -> None:
-        """Allow a user-reviewed descriptive candidate as planner-only advisory memory."""
+    def approve_skill_for_recall(
+        self, skill_id: str, *, expected_specification: Mapping[str, Any],
+        confirmation: str,
+    ) -> None:
+        """Approve exactly the specification previewed to the user, for advisory recall only."""
         if not isinstance(skill_id, str) or not 1 <= len(skill_id) <= 64:
             raise LearningError("skill_id is invalid.")
+        if not isinstance(expected_specification, Mapping):
+            raise LearningError("The reviewed skill specification is required.")
+        try:
+            expected_canonical = json.dumps(
+                dict(expected_specification), ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+        except (TypeError, ValueError):
+            raise LearningError("The reviewed skill specification is invalid.") from None
         if confirmation != f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}":
             raise LearningError("Exact typed skill-recall approval confirmation is required.")
         registry = self._trusted_registry
@@ -918,6 +930,8 @@ class LearningStore:
                 specification, ensure_ascii=False, sort_keys=True,
                 separators=(",", ":"), allow_nan=False,
             )
+            if canonical_specification != expected_canonical:
+                raise LearningError("Skill candidate changed after display; inspect the updated specification before approving.")
             approved_spec_digest = hashlib.sha256(
                 canonical_specification.encode("utf-8")
             ).hexdigest()
