@@ -4,14 +4,14 @@
 
 ## What SLE is
 
-SLE is deployment-time learning through external memory and validated reusable skills. It does not fine-tune model weights, rewrite Skyfall source code, or bypass V4 policy. It uses the existing V4 `StateStore` SQLite file and adds isolated `sle_*` tables.
+SLE is deployment-time learning through external memory and validated reusable skills. It does not fine-tune model weights, rewrite Skyfall source code, or bypass V4 policy. It uses the existing V4 `StateStore` SQLite file and adds isolated `sle_*` tables (currently SLE schema version 4).
 
 ## Implemented
 
 - Learning is disabled by default and requires typed confirmation `ENABLE SKYFALL LEARNING`. This consent is independent of PRIVATE/cloud privacy mode.
 - V4 task execution records a bounded generic outcome only when SLE is enabled: outcome, completed-node count, fixed task/app identifiers and error code/type. It does not store user objectives, node parameters, artifacts or screen/audio content.
 - Episodic memory stores structured task summaries, outcomes, tags and provenance.
-- Semantic facts store bounded text, confidence, provenance (including source episode for reflection-created facts) and explicit verification state. Users can explicitly verify or individually forget a fact; fact listings include IDs needed for those controls.
+- Semantic facts store bounded text, confidence and source provenance (including source episode for reflection-created facts). Facts are always created unverified; user verification is stored separately with `verified_at`/`verified_by`, so it does not overwrite source provenance. Users can explicitly verify or individually forget a fact; fact listings include IDs needed for those controls.
 - Procedural skills are versioned descriptive records with draft, validated, active and retired states. The schema allowlists descriptive fields, rejects unknown execution fields, and forces `execution_authority=none` plus `requires_policy_gate=true`. They are not executable code and are not dynamically registered. A read-only CLI command displays the full specification for review; no CLI promotion path is provided until a deterministic application-level regression harness exists.
 - Skill validation requires a trusted validator callback. Its SHA-256 digest binds the skill ID, canonical specification and supplied evidence; consent and draft contents are rechecked at commit. Promotion requires a separate typed confirmation. This callback contract is not a sandboxed app-level regression harness.
 - Episode feedback stores only the user's latest scalar rating (-1/0/+1) per episode. Reflection receives that signal as weak feedback, never as verification.
