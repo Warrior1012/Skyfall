@@ -1169,4 +1169,5 @@ class LearningStore:
             json.loads(row["specification_json"]), row["confidence"],
             row["provenance"], row["created_at"],
             row["registry_digest"], row["approved_at"], row["approved_by"],
+            row["approved_spec_digest"],
         ) for row in rows)
