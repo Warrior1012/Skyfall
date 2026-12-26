@@ -62,6 +62,7 @@ def test_fact_search_orders_verified_and_high_confidence(tmp_path):
     store.add_fact(
         subject="notepad", predicate="supports", object_text="UTF-8 text",
         confidence=0.9, provenance="user_confirmed", verified=True,
+        confirmation="VERIFY SKYFALL FACT",
     )
     facts = store.search_facts(query="notepad")
     assert len(facts) == 2
