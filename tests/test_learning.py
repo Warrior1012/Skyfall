@@ -80,6 +80,10 @@ def test_skill_draft_is_not_active_until_explicit_promotion(tmp_path):
         confidence=0.8, provenance="verified_episode",
     )
     assert store.list_skills(status="draft")[0].skill_id == skill_id
+    reviewed = store.get_skill(skill_id)
+    assert reviewed is not None
+    assert reviewed.specification["execution_authority"] == "none"
+    assert store.get_skill("missing-skill-id") is None
     with pytest.raises(LearningError):
         store.promote_skill(skill_id, confirmation=f"PROMOTE SKYFALL SKILL {skill_id}")
     evidence = store.validate_skill(
