@@ -117,14 +117,14 @@ def test_sle_cli_can_read_skill_episodes_after_learning_is_paused(tmp_path, caps
     session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     session.learning.record_episode(
         task_kind="presentation_create", app_id="skyfall.v4", outcome="success",
-        summary="Registered presentation skill completed in a test workflow.",
-        provenance="v4_skill_outcome",
+        summary="Manually recorded presentation skill note for a recall test.",
+        provenance="manual_note",
     )
     session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     assert _handle_sle_command(session, ":learn episodes presentation_create") is True
     output = capsys.readouterr().out
     assert "presentation_create" in output
-    assert "completed in a test workflow" in output
+    assert "recall test" in output
 
 
 def test_sle_cli_manual_fact_addition_starts_unverified(tmp_path, monkeypatch, capsys):
