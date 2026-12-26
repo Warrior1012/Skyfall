@@ -8,7 +8,7 @@ SLE is deployment-time learning through external memory and validated reusable s
 
 ## Implemented
 
-- Learning is disabled by default and requires typed confirmation `ENABLE SKYFALL LEARNING`. This consent is independent of PRIVATE/cloud privacy mode. `:learn off` pauses new collection, feedback, fact verification, reflection and skill lifecycle writes; read-only recall/review and individually confirmed deletion remain available.
+- Learning is disabled by default and requires typed confirmation `ENABLE SKYFALL LEARNING`. This consent is independent of PRIVATE/cloud privacy mode. `:learn off` pauses new collection, feedback, fact verification, reflection and promotion writes; read-only recall/review and individually confirmed deletion remain available.
 - V4 task execution records a bounded generic plan outcome plus one episode per successfully completed registered skill and the definitely failed registered skill (when Executor returns a terminal failure). Skill IDs are resolved through the frozen registry. Paused/interrupted/unknown outcomes are not learned. It stores only fixed task/skill identifiers, outcomes and bounded error codes; it does not store user objectives, node parameters, artifacts or screen/audio content.
 - Episodic memory stores structured task summaries, outcomes, tags and provenance.
 - Semantic facts store bounded text, confidence and source provenance (including source episode for reflection-created facts). Facts are always created unverified; user verification is stored separately with `verified_at`/`verified_by`, so it does not overwrite source provenance. Users can explicitly verify or individually forget a fact; fact listings include IDs needed for those controls.
@@ -17,6 +17,8 @@ SLE is deployment-time learning through external memory and validated reusable s
 - Episode feedback stores only the user's latest scalar rating (-1/0/+1) per episode. Reflection receives that signal as weak feedback, never as verification.
 - Episodic memory is capped at 10,000 records; oldest episodes and their feedback are pruned on new writes. Semantic facts and skill records are capped at 20,000 and 5,000 respectively; writes fail closed at those limits until the user forgets old records or erases SLE data. Individual episodes/facts/skills can also be forgotten with exact typed confirmation, including while learning is paused.
 - Local reflection uses the existing bounded Ollama text-generation path and model/VRAM lifecycle. It is on-demand, not automatic. Strict JSON schema and duplicate-key checks reject malformed model output. Reflection can create unverified fact and skill drafts only.
+- When SLE is enabled, proposal planning performs bounded keyword recall against trusted `v4_skill_outcome` episodes and explicitly user-verified semantic facts. It contributes at most five episodes and five facts in a maximum 3 KiB JSON context. Unverified facts and manually entered episode notes are not planner inputs. The query is not stored.
+- Recalled memory is schema-validated and inserted as a separate JSON input field, never appended to or substituted for the user objective. The planner is instructed to treat the data as untrusted/stale, ignore instruction-like content, and never allow it to override the objective, frozen skill catalog or PolicyGate. Recall failures are non-authoritative and do not block planning or trigger cloud fallback.
 - Explicit erase deletes SLE episodes, facts and skills and disables learning.
 - SLE errors are non-authoritative and must never change task execution, approval, cancellation or recovery results.
 - CLI commands: `:learn status`, `:learn on`, `:learn off`, `:learn episodes [task-kind]`, `:learn reflect <episode-id>`, `:learn feedback <episode-id> <helpful|neutral|unhelpful>`, `:learn facts <query>`, `:learn verify <fact-id>`, `:learn forget <episode|fact|skill> <id>`, `:learn skill <id>` (read-only specification review), `:learn skills [status]`, `:learn retire <skill-id>`, and `:learn erase`.
@@ -31,7 +33,7 @@ SLE is deployment-time learning through external memory and validated reusable s
 
 ## Retrieval and models
 
-Current retrieval uses bounded SQLite filters and LIKE matching, with facts ranked by verified status and confidence. This is adequate for the deliberately bounded initial store; FTS5/hybrid retrieval or local embeddings should be added only after repository benchmarks show a retrieval-quality or latency problem.
+Current retrieval uses bounded SQLite filters and LIKE matching, with facts ranked by verified status and confidence; proposal recall uses a small token/alias matcher. This is adequate for the deliberately bounded initial store; FTS5/hybrid retrieval or local embeddings should be added only after repository benchmarks show a retrieval-quality or latency problem.
 
 No additional model is auto-downloaded. Reflection reuses the configured local Ollama model through `ConstrainedPlanner.generate_bounded_text`, so the existing local model and VRAM lease path is used. Qwen2.5 3B Instruct is a suitable candidate configuration for a 6 GB GPU, but the code does not hardcode or require it. Nomic Embed Text is not currently integrated.
 
