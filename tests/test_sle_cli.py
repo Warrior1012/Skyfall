@@ -108,6 +108,8 @@ def test_sle_cli_skill_review_shows_non_executable_specification(tmp_path, capsy
     output = capsys.readouterr().out
     assert skill_id in output
     assert "not executable" in output
+    assert "lifecycle=draft" in output
+    assert "Planner recall approval: not approved." in output
     assert "choose the export menu" in output
 
 
