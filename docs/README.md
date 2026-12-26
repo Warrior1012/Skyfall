@@ -44,6 +44,7 @@ These are separate from implementation status. A feature being marked implemente
 - [V4_PHYSICAL_ACCEPTANCE.md](V4_PHYSICAL_ACCEPTANCE.md) — existing V4 Windows acceptance procedure.
 - [HYBRID_PHYSICAL_ACCEPTANCE.md](HYBRID_PHYSICAL_ACCEPTANCE.md) — hybrid runtime, input hooks, takeover, Stop, approval, privacy and MCP procedure.
 - [SLE_ARCHITECTURE.md](SLE_ARCHITECTURE.md) — opt-in local learning memory, reflection, feedback, fact review, skill lifecycle, retention and production acceptance limits.
+- [SLE_PHYSICAL_ACCEPTANCE.md](SLE_PHYSICAL_ACCEPTANCE.md) — Windows 11 opt-in, learning, reflection, recall, pause/forget, database upgrade and Ollama/VRAM acceptance procedure.
 
 ## Documentation rules
 
