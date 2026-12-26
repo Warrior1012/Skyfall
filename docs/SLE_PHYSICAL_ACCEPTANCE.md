@@ -40,15 +40,17 @@
 1. Choose one non-sensitive fact that can be independently checked.
 2. Verify it with `:learn verify <fact-id>` and enter the exact ID-bound confirmation phrase shown by the CLI.
 3. Confirm the fact now has `verified=True`, `verified_by=user` and a non-empty verification timestamp. A bare `verified=1` database bit without matching metadata must not be trusted.
-4. Submit a related new V4 proposal. Confirm the planner receives only relevant verified facts and current-registry skill outcome history as bounded, separate untrusted context.
-5. Confirm the user objective and registered skill catalog are unchanged, and the proposal still passes the normal deterministic validator, PolicyGate, approval and observation-freshness requirements.
-6. Change the frozen registry in a test build and confirm skill-outcome memories from the old registry digest are no longer recalled.
+4. Review a descriptive skill candidate with `:learn skill <id>`. Explicitly approve it with `:learn approve <id>` and its exact typed confirmation.
+5. Confirm the candidate remains a draft/validated descriptive record with separate user approval metadata; it must not become a runtime-active/executable skill or enter the frozen registry.
+6. Submit a related new V4 proposal. Confirm the planner receives only relevant verified facts, current-registry skill outcomes and explicitly approved descriptive templates as bounded, separate untrusted context.
+7. Confirm the user objective and registered skill catalog are unchanged, and the proposal still passes the normal deterministic validator, PolicyGate, approval and observation-freshness requirements. The final plan must use registered skills only.
+8. Change the frozen registry in a test build. Confirm old skill outcomes and procedure approvals are revoked and no longer recalled.
 
 ## 5. Pause, selective deletion and erase
 
 1. Run `:learn off` and enter `DISABLE SKYFALL LEARNING`.
 2. Confirm `:learn status` shows planner recall paused. Manual read-only inspection must still work.
-3. Try `:learn fact-add`, `:learn verify <id>`, `:learn reflect <id>` and `:learn retire <id>`. Each must refuse before collecting new text or prompting for a blocked write.
+3. Try `:learn fact-add`, `:learn verify <id>`, `:learn reflect <id>`, `:learn approve <id>` and `:learn retire <id>`. Each must refuse before collecting new text or prompting for a blocked write.
 4. Use exact typed confirmation to forget one source episode. Confirm its feedback and reflection-derived facts/skills disappear too.
 5. Forget one standalone fact and one skill candidate while paused. Confirm all three deletions are reflected in status counts.
 6. Re-enable learning, then run `:learn erase` and enter `ERASE SKYFALL LEARNING`.
