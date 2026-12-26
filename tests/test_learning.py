@@ -585,7 +585,7 @@ def test_fact_flag_without_user_verification_metadata_is_not_trusted(tmp_path):
 
 def test_skill_outcome_recall_is_invalidated_when_registry_digest_changes(tmp_path):
     state, store = make_store(tmp_path)
-    store.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     old_registry = SkillRegistry((
         SkillSpec(
             name="presentation_create", version=1,
