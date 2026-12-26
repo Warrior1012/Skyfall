@@ -50,6 +50,7 @@ class Episode:
     failure_reason: str | None
     tags: tuple[str, ...]
     created_at: str
+    provenance: str = "unknown"
 
 
 @dataclass(frozen=True)
@@ -529,7 +530,7 @@ class LearningStore:
         return Episode(
             row["episode_id"], row["task_kind"], row["app_id"], row["outcome"],
             row["summary"], row["failure_reason"], tuple(json.loads(row["tags_json"])),
-            row["created_at"],
+            row["created_at"], row["provenance"],
         )
 
     def record_feedback(self, episode_id: str, *, rating: int,
@@ -609,7 +610,7 @@ class LearningStore:
         return tuple(Episode(
             row["episode_id"], row["task_kind"], row["app_id"], row["outcome"],
             row["summary"], row["failure_reason"], tuple(json.loads(row["tags_json"])),
-            row["created_at"],
+            row["created_at"], row["provenance"],
         ) for row in rows)
 
     def add_fact(self, *, subject: str, predicate: str, object_text: str,

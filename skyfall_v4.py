@@ -401,7 +401,10 @@ def _handle_sle_command(session, line: str) -> bool:
             if not episodes:
                 print("No stored SLE episodes.")
             for item in episodes:
-                print(f"  {item.episode_id} | {item.outcome} | {item.task_kind} | {item.summary}")
+                print(
+                    f"  {item.episode_id} | {item.outcome} | {item.task_kind} "
+                    f"| source={item.provenance} | {item.summary}"
+                )
             return True
         if argument.startswith("reflect "):
             episode_id = argument.partition(" ")[2].strip()

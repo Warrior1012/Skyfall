@@ -39,6 +39,8 @@ def test_episode_records_only_bounded_structured_summary(tmp_path):
     assert len(found) == 1
     assert found[0].episode_id == episode_id
     assert found[0].tags == ("export", "verified")
+    assert found[0].provenance == "task_outcome"
+    assert store.get_episode(episode_id).provenance == "task_outcome"
 
 
 def test_sensitive_source_and_credential_content_are_rejected(tmp_path):
