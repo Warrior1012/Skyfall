@@ -166,3 +166,54 @@ def test_sle_records_only_trusted_terminal_per_skill_outcomes(tmp_path):
     assert len(failures) == 1 and failures[0].outcome == "failure"
     assert unknown == ()
     assert len(overall) == 1 and overall[0].outcome == "failure"
+
+
+def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_path):
+    objective = "Create a PowerPoint presentation"
+    prompts = []
+
+    def local_generator(prompt, **kwargs):
+        prompts.append(prompt)
+        return _deck_response(objective)
+
+    session = build_v4_session(
+        config=AppConfig(privacy_mode="PRIVATE", ollama_model="fake-local-model"),
+        database_path=tmp_path / "skyfall.db",
+        workspace_root=tmp_path / "workspaces",
+        ollama_generate=local_generator,
+    )
+    # Learning is opt-in; a disabled store must not be consulted.
+    session.propose(objective)
+    assert "recalled_memory" not in prompts[-1]
+
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    episode_id = session.learning.record_episode(
+        task_kind="presentation_create", app_id="skyfall.v4", outcome="success",
+        summary="Registered presentation_create skill completed successfully.",
+        provenance="v4_skill_outcome",
+    )
+    verified_id = session.learning.add_fact(
+        subject="presentation", predicate="uses", object_text="verified paper layout",
+        confidence=0.9, provenance=f"local_reflection:{episode_id}",
+    )
+    unverified_id = session.learning.add_fact(
+        subject="presentation", predicate="avoids", object_text="unverified dark layout",
+        confidence=1.0, provenance=f"local_reflection:{episode_id}",
+    )
+    session.learning.verify_fact(
+        verified_id, confirmation=f"VERIFY SKYFALL FACT {verified_id}"
+    )
+
+    proposal = session.propose(objective)
+    assert proposal.objective == objective
+    assert "recalled_memory" in prompts[-1]
+    assert "presentation_create" in prompts[-1]
+    assert "verified paper layout" in prompts[-1]
+    assert "unverified dark layout" not in prompts[-1]
+    assert "unverified dark layout" not in prompts[-1]
+
+    session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+    proposal_without_recall = session.propose(objective)
+    assert proposal_without_recall.objective == objective
+    assert "recalled_memory" not in prompts[-1]
+    session.close()
