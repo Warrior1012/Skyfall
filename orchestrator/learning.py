@@ -512,6 +512,125 @@ class LearningStore:
             )
         return skill_id
 
+    def persist_reflection_drafts(
+        self, *, episode_id: str, facts: Iterable[Mapping[str, Any]],
+        skill: Mapping[str, Any] | None = None,
+    ) -> tuple[tuple[str, ...], str | None]:
+        """Atomically persist one episode's sanitized reflection outputs."""
+        if not isinstance(episode_id, str) or not 1 <= len(episode_id) <= 64:
+            raise LearningError("episode_id is invalid.")
+        source = _safe_id(f"local_reflection:{episode_id}", "provenance")
+        clean_facts = []
+        try:
+            fact_items = tuple(facts)
+        except TypeError:
+            raise LearningError("Reflection facts must be an iterable.") from None
+        if len(fact_items) > 4:
+            raise LearningError("A reflection may store at most four facts.")
+        for item in fact_items:
+            if not isinstance(item, Mapping) or set(item) != {
+                "subject", "predicate", "object_text", "confidence",
+            }:
+                raise LearningError("A reflected fact has an invalid schema.")
+            confidence = item["confidence"]
+            if type(confidence) not in {int, float} or not 0 <= confidence <= 1:
+                raise LearningError("A reflected fact has invalid confidence.")
+            clean_facts.append((
+                _bounded_text(item["subject"], "subject", 160),
+                _bounded_text(item["predicate"], "predicate", 120),
+                _bounded_text(item["object_text"], "object_text", 1000),
+                float(confidence),
+            ))
+
+        encoded_skill = None
+        skill_name = None
+        skill_confidence = None
+        if skill is not None:
+            if not isinstance(skill, Mapping) or set(skill) != {
+                "name", "specification", "confidence",
+            }:
+                raise LearningError("A reflected skill has an invalid storage schema.")
+            skill_name = _safe_id(skill["name"], "skill name")
+            specification = skill["specification"]
+            if not isinstance(specification, Mapping):
+                raise LearningError("Skill specification must be a JSON object.")
+            allowed_fields = {
+                "app_scope", "preconditions", "steps", "postconditions",
+                "execution_authority", "requires_policy_gate",
+            }
+            if not {"preconditions", "steps"}.issubset(specification) or set(specification) - allowed_fields:
+                raise LearningError("Skill specification has unsupported or missing fields.")
+            if specification.get("execution_authority", "none") != "none" or specification.get("requires_policy_gate", True) is not True:
+                raise LearningError("Learned skills must have no execution authority and require PolicyGate.")
+            normalized = dict(specification)
+            normalized["execution_authority"] = "none"
+            normalized["requires_policy_gate"] = True
+            for field in ("preconditions", "steps", "postconditions"):
+                values = normalized.get(field, [])
+                if not isinstance(values, list) or (field in {"preconditions", "steps"} and not 1 <= len(values) <= 8) or len(values) > 8:
+                    raise LearningError(f"Skill {field} must be a bounded list.")
+                normalized[field] = [
+                    _bounded_text(value, f"skill {field}", 240) for value in values
+                ]
+            if "app_scope" in normalized:
+                normalized["app_scope"] = _bounded_text(normalized["app_scope"], "skill app_scope", 96)
+            if contains_credential_material(normalized):
+                raise LearningError("Skill specification contains credential material.")
+            skill_confidence = skill["confidence"]
+            if type(skill_confidence) not in {int, float} or not 0 <= skill_confidence <= 1:
+                raise LearningError("Skill confidence must be between 0 and 1.")
+            try:
+                encoded_skill = json.dumps(
+                    normalized, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                )
+            except (TypeError, ValueError):
+                raise LearningError("Skill specification must contain JSON-safe values only.") from None
+            if len(encoded_skill.encode("utf-8")) > _MAX_SKILL_SPEC:
+                raise LearningError("Skill specification exceeds its size limit.")
+
+        now = _now()
+        fact_ids = tuple(str(uuid4()) for _ in clean_facts)
+        skill_id = str(uuid4()) if encoded_skill is not None else None
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled["value"] != "1":
+                raise LearningError("SLE is disabled; reflection results were not stored.")
+            source_episode = con.execute(
+                "SELECT 1 FROM sle_episodes WHERE episode_id=?", (episode_id,)
+            ).fetchone()
+            if source_episode is None:
+                raise LearningError("Source episode was deleted before reflection could commit.")
+            fact_count = con.execute("SELECT COUNT(*) FROM sle_facts").fetchone()[0]
+            if fact_count + len(clean_facts) > _MAX_FACTS:
+                raise LearningError("SLE fact storage is full; no reflection output was stored.")
+            if encoded_skill is not None:
+                skill_count = con.execute("SELECT COUNT(*) FROM sle_skills").fetchone()[0]
+                if skill_count >= _MAX_SKILLS:
+                    raise LearningError("SLE skill storage is full; no reflection output was stored.")
+            for fact_id, values in zip(fact_ids, clean_facts):
+                con.execute(
+                    """INSERT INTO sle_facts
+                       (fact_id,subject,predicate,object_text,confidence,provenance,
+                        verified,created_at,updated_at)
+                       VALUES(?,?,?,?,?,?,0,?,?)""",
+                    (fact_id, *values, source, now, now),
+                )
+            if encoded_skill is not None and skill_name is not None and skill_confidence is not None:
+                version = con.execute(
+                    "SELECT COALESCE(MAX(version),0)+1 FROM sle_skills WHERE name=?",
+                    (skill_name,),
+                ).fetchone()[0]
+                con.execute(
+                    """INSERT INTO sle_skills
+                       (skill_id,name,version,status,specification_json,confidence,provenance,created_at)
+                       VALUES(?,?,?,'draft',?,?,?,?)""",
+                    (skill_id, skill_name, version, encoded_skill,
+                     float(skill_confidence), source, now),
+                )
+        return fact_ids, skill_id
+
     def validate_skill(self, skill_id: str, *, validator, evidence: str) -> str:
         if not callable(validator):
             raise LearningError("A trusted regression validator callback is required.")
