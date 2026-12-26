@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import re
+import hashlib
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,7 +21,7 @@ from uuid import uuid4
 
 from .secret_vault import contains_credential_material
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _MAX_SUMMARY = 2000
 _MAX_REASON = 1000
 _MAX_TAGS = 16
@@ -168,6 +169,7 @@ class LearningStore:
                         specification_json TEXT NOT NULL,
                         confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
                         provenance TEXT NOT NULL, created_at TEXT NOT NULL,
+                        validation_evidence TEXT, validated_at TEXT,
                         UNIQUE(name,version))""",
                     "CREATE INDEX idx_sle_skills_status ON sle_skills(status,name,version)",
                     "INSERT INTO sle_settings(key,value) VALUES('enabled','0')",
@@ -175,6 +177,13 @@ class LearningStore:
                 )
                 for statement in statements:
                     con.execute(statement)
+            if current < 2:
+                columns = {row["name"] for row in con.execute("PRAGMA table_info(sle_skills)")}
+                if "validation_evidence" not in columns:
+                    con.execute("ALTER TABLE sle_skills ADD COLUMN validation_evidence TEXT")
+                if "validated_at" not in columns:
+                    con.execute("ALTER TABLE sle_skills ADD COLUMN validated_at TEXT")
+                con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(2,?)", (_now(),))
             con.commit()
         except Exception:
             con.rollback()
