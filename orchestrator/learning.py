@@ -1142,6 +1142,31 @@ class LearningStore:
         if not tokens:
             return None
 
+        def relevance(*weighted_fields: tuple[Any, int]) -> tuple[int, int]:
+            matched: set[str] = set()
+            score = 0
+            for raw_value, weight in weighted_fields:
+                if raw_value is None:
+                    continue
+                if isinstance(raw_value, (list, tuple)):
+                    value = " ".join(str(item) for item in raw_value)
+                else:
+                    value = str(raw_value)
+                normalized = value.casefold()
+                field_tokens = {
+                    aliases.get(token, token)
+                    for token in re.findall(r"[a-z0-9]{3,}", normalized)
+                }
+                for token in tokens:
+                    if token in field_tokens:
+                        matched.add(token)
+                        score += weight * 3
+                    elif token in normalized:
+                        matched.add(token)
+                        score += weight
+            coverage = len(matched)
+            return score + coverage * 2, coverage
+
         episode_terms = " OR ".join(
             "(LOWER(task_kind) LIKE ? OR LOWER(summary) LIKE ?)"
             for _ in tokens
@@ -1176,26 +1201,26 @@ class LearningStore:
             if registry is not None and registry.frozen:
                 registry_tag = f'"registry_{registry.digest}"'
                 episode_rows = con.execute(
-                    """SELECT e.task_kind,e.outcome,e.summary,e.failure_reason,f.rating
+                    """SELECT e.task_kind,e.outcome,e.summary,e.failure_reason,e.created_at,f.rating
                        FROM sle_episodes e
                        LEFT JOIN sle_feedback f ON f.episode_id=e.episode_id
                        WHERE e.provenance='v4_skill_outcome'
                          AND e.outcome IN ('success','failure')
                          AND INSTR(e.tags_json, ?) > 0
                          AND (""" + episode_terms + """)
-                       ORDER BY e.created_at DESC LIMIT 5""",
+                       ORDER BY e.created_at DESC LIMIT 250""",
                     (registry_tag, *episode_params),
                 ).fetchall()
             else:
                 episode_rows = []
             fact_rows = con.execute(
                 """SELECT fact_id,subject,predicate,object_text,confidence,provenance,
-                          verified_content_digest
+                          verified_content_digest,updated_at
                    FROM sle_facts
                    WHERE verified=1 AND verified_at IS NOT NULL
                      AND verified_by='user' AND verified_content_digest IS NOT NULL
                      AND (""" + fact_terms + """)
-                   ORDER BY confidence DESC,updated_at DESC LIMIT 5""",
+                   ORDER BY updated_at DESC LIMIT 500""",
                 fact_params,
             ).fetchall()
             if registry is not None and registry.frozen:
@@ -1206,12 +1231,24 @@ class LearningStore:
                          AND approved_spec_digest IS NOT NULL
                          AND status IN ('draft','validated') AND registry_digest=?
                          AND (""" + skill_terms + """)
-                       ORDER BY approved_at DESC,confidence DESC LIMIT 3""",
+                       ORDER BY approved_at DESC LIMIT 250""",
                     (registry.digest, *skill_params),
                 ).fetchall()
             else:
                 approved_skill_rows = []
 
+        episode_rows = sorted(
+            episode_rows,
+            key=lambda row: (
+                *relevance(
+                    (row["task_kind"], 5),
+                    (row["summary"], 2),
+                    (row["failure_reason"], 1),
+                ),
+                row["created_at"],
+            ),
+            reverse=True,
+        )[:5]
         episodes = [{
             "skill": row["task_kind"],
             "outcome": row["outcome"],
@@ -1219,6 +1256,19 @@ class LearningStore:
             "error_code": row["failure_reason"][:80] if row["failure_reason"] else None,
             "user_rating": row["rating"],
         } for row in episode_rows]
+        fact_rows = sorted(
+            fact_rows,
+            key=lambda row: (
+                *relevance(
+                    (row["subject"], 5),
+                    (row["predicate"], 3),
+                    (row["object_text"], 1),
+                ),
+                float(row["confidence"]),
+                row["updated_at"],
+            ),
+            reverse=True,
+        )
         facts = []
         for row in fact_rows:
             digest = _fact_content_digest(
@@ -1233,6 +1283,17 @@ class LearningStore:
                 "object": row["object_text"][:200],
                 "confidence": round(float(row["confidence"]), 3),
             })
+            if len(facts) >= 5:
+                break
+        approved_skill_rows = sorted(
+            approved_skill_rows,
+            key=lambda row: (
+                *relevance((row["name"], 5), (row["specification_json"], 1)),
+                float(row["confidence"]),
+                row["approved_at"] or "",
+            ),
+            reverse=True,
+        )
         approved_templates = []
         for row in approved_skill_rows:
             try:
@@ -1275,6 +1336,8 @@ class LearningStore:
                 "steps": specification.get("steps", []),
                 "postconditions": specification.get("postconditions", []),
             })
+            if len(approved_templates) >= 3:
+                break
         payload = {
             "episodes": episodes,
             "verified_facts": facts,

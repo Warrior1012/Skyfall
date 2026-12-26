@@ -34,7 +34,7 @@ SLE is deployment-time learning through external memory and descriptive reusable
 
 ## Retrieval and models
 
-Current retrieval uses bounded SQLite filters and LIKE matching, with facts ranked by verified status and confidence; proposal recall uses a small token/alias matcher. This is adequate for the deliberately bounded initial store; FTS5/hybrid retrieval or local embeddings should be added only after repository benchmarks show a retrieval-quality or latency problem.
+Current retrieval uses bounded SQLite filters and LIKE candidate scans followed by weighted lexical relevance ranking. Query concepts are alias-normalized; exact token matches rank above substring matches; task/skill identifiers and fact subjects receive more weight than free-text summaries or fact objects. Verified-content digests, registry binding and advisory approval checks still run before results are emitted. A deterministic benchmark verifies that query-specific outcomes, facts and approved templates outrank generic high-confidence/recent matches while the 3 KiB planner budget remains enforced. FTS5, embeddings and additional models are deferred unless later workload benchmarks show a quality or latency gap.
 
 No additional model is auto-downloaded. Reflection reuses the configured local Ollama model through `ConstrainedPlanner.generate_bounded_text`, so the existing local model and VRAM lease path is used. Qwen2.5 3B Instruct is a suitable candidate configuration for a 6 GB GPU, but the code does not hardcode or require it. Nomic Embed Text is not currently integrated.
 

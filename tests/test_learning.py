@@ -1124,3 +1124,87 @@ def test_sle_v7_to_v8_migration_revokes_fact_verification_without_content_digest
     assert fact.verified_at is None
     assert fact.verified_by is None
     assert fact.verified_content_digest is None
+
+from __future__ import annotations
+
+import json
+
+from orchestrator.contracts import SkillSpec
+from orchestrator.learning import LearningStore
+from orchestrator.registry import SkillRegistry
+from orchestrator.state import StateStore
+
+
+def _verify(store: LearningStore, fact_id: str) -> None:
+    preview = store.get_fact(fact_id)
+    assert preview is not None
+    store.verify_fact(
+        fact_id, expected_fact=preview,
+        confirmation=f"VERIFY SKYFALL FACT {fact_id}",
+    )
+
+
+def test_recall_ranking_prefers_relevance_over_confidence_and_recency(tmp_path):
+    """Specific lexical matches must beat generic recent/high-confidence noise."""
+    state = StateStore(tmp_path / "retrieval-benchmark.db")
+    store = LearningStore(state)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    registry = SkillRegistry(tuple(
+        SkillSpec(name=name, version=1, description=f"Fixture {name}.")
+        for name in (
+            "presentation_create", "presentation_export",
+            "presentation_layout", "presentation_review",
+        )
+    ))
+    registry.freeze()
+    store.bind_trusted_registry(registry)
+
+    for name in ("presentation_create", "presentation_layout", "presentation_review"):
+        store.record_registered_skill_outcome(registry=registry, skill_name=name, outcome="success")
+    store.record_registered_skill_outcome(registry=registry, skill_name="presentation_export", outcome="success")
+
+    noisy = []
+    for index in range(7):
+        noisy.append(store.add_fact(
+            subject="presentation", predicate="uses",
+            object_text=f"generic layout preference {index}",
+            confidence=0.99, provenance="user_manual",
+        ))
+    relevant = store.add_fact(
+        subject="presentation", predicate="supports export",
+        object_text="PowerPoint export output",
+        confidence=0.25, provenance="user_manual",
+    )
+    for fact_id in noisy + [relevant]:
+        _verify(store, fact_id)
+
+    for name, step in (
+        ("presentation_layout_notes", "use the registered presentation skill"),
+        ("presentation_review_notes", "inspect the registered presentation result"),
+        ("presentation_create_notes", "prepare the registered presentation content"),
+        ("presentation_export_workflow", "use the registered presentation export skill"),
+    ):
+        skill_id = store.create_skill_draft(
+            name=name,
+            specification={
+                "app_scope": "presentation",
+                "preconditions": ["the presentation request is validated"],
+                "steps": [step],
+                "postconditions": ["the registered presentation artifact exists"],
+            },
+            confidence=0.4, provenance="benchmark_fixture",
+        )
+        candidate = store.get_skill(skill_id)
+        store.approve_skill_for_recall(
+            skill_id, expected_specification=candidate.specification,
+            confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
+        )
+
+    encoded = store.build_recall_context("PowerPoint export")
+    assert encoded is not None
+    payload = json.loads(encoded)
+    assert payload["episodes"][0]["skill"] == "presentation_export"
+    assert payload["verified_facts"][0]["predicate"] == "supports export"
+    assert payload["approved_skill_templates"][0]["name"] == "presentation_export_workflow"
+    assert len(encoded.encode("utf-8")) <= 3000
+
