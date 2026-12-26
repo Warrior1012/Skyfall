@@ -73,3 +73,24 @@ def test_reflection_rejects_extra_schema_fields(tmp_path):
     engine = LocalReflectionEngine(store, lambda *_a, **_k: raw)
     with pytest.raises(ReflectionError):
         engine.reflect_episode(episode_id)
+
+
+def test_invalid_skill_draft_does_not_leave_partial_fact_writes(tmp_path):
+    store, episode_id = _enabled_store(tmp_path)
+    response = {
+        "facts": [{
+            "subject": "skyfall.v4", "predicate": "completed",
+            "object": "test workflow", "confidence": 0.6,
+        }],
+        "skill": {
+            "name": "broken_workflow",
+            "preconditions": ["ready"],
+            "steps": [],
+            "postconditions": ["done"],
+            "app_scope": "skyfall.v4",
+        },
+    }
+    engine = LocalReflectionEngine(store, lambda *_a, **_k: json.dumps(response))
+    with pytest.raises(ReflectionError):
+        engine.reflect_episode(episode_id)
+    assert store.search_facts(query="test workflow") == ()
