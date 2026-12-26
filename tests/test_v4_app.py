@@ -237,6 +237,7 @@ def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_pa
     approved_record = session.learning.get_skill(candidate_id)
     assert approved_record.status == "draft"
     assert approved_record.approved_by == "user"
+    assert len(approved_record.approved_spec_digest) == 64
     assert "must never be copied as direct execution steps" in prompts[-1]
 
     session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
