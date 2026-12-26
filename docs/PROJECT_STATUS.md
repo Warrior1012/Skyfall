@@ -104,7 +104,7 @@ The following repository-hygiene tasks are complete on the tracking branch:
 
 ## Skyfall Learning Engine (SLE) implementation status
 
-Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence below refers to PR #35 branch `agent/sle-foundation`; it must not be read as merged-release status.
+Scope tracked separately from the M21–M34 desktop/runtime milestones. SLE-08 is integrated into `integration/v4-release` via PR #35, merge commit `e48691ef85882a042d5df9da1934a38d14c09302`.
 
 | SLE area | Status | Evidence / boundary |
 |---|---|---|
@@ -119,10 +119,10 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Consent / privacy / forgetting | **IMPLEMENTED** | Default-off collection, individual episode/fact/skill forget controls and confirmed erase-all; no raw screen/audio/transcript storage. |
 | Retrieval quality | **IMPLEMENTED (bounded lexical)** | SQLite LIKE candidate scans are followed by weighted token/alias relevance ranking for registered-skill outcomes, verified facts and approved descriptive templates. A deterministic benchmark covers relevance over recency/confidence noise and the 3 KiB context cap. No FTS5/embeddings; vector retrieval remains unnecessary unless future workload benchmarks justify it. |
 | Migration compatibility | **PARTIAL** | SLE schema v1→v8 migration and idempotence tests exist; populated V4 plan/node/approval/artifact/receipt preservation is now regression-tested; v7 revokes advisory approvals created before descriptive-only procedure validation; V4 rejects split-brain LearningStore paths; legacy verified flags without explicit user metadata are downgraded; v8 binds fact verification to canonical content SHA-256 and revokes old verifications, and pre-filter procedure approvals are revoked on upgrade; upgrade testing against a representative populated pre-SLE V4 database remains required. |
-| Windows CI | **IMPLEMENTED / VERIFIED** | Exact PR #35 head `88a5520afaccff3c227543c717a2652fe8f01cd3`: Windows run #983 passed 1,199 tests, 19 skipped, 0 failed; M21 run #344 passed; focused M26/M27 (141), M21 (95) and M22 (142) passed; PowerShell validation, release archive build and clean install/upgrade/data-preserving uninstall smoke checks all passed. |
+| Windows CI | **IMPLEMENTED / VERIFIED** | Final PR #35 source head `399c28533f75026c549d42902821908223267dab`: Windows run #988 passed all workflow stages, including the full suite, focused M26/M27, M21 and M22, PowerShell validation, release archive and clean install/upgrade/data-preserving uninstall. Separate M21 run #349 passed. Post-merge integration branch run is tracked separately. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
 
-### SLE-02–SLE-07 implementation record — 2026-12-26
+### SLE-02–SLE-08 implementation record — 2026-12-26
 
 - Added schema v3 feedback storage, schema v4 separate fact-verification metadata, and schema v7 re-review of advisory procedures under descriptive-only text rules; original fact source provenance is retained, and legacy verification flags are downgraded unless the explicit metadata exists.
 - Added selective episode/fact/skill forgetting, explicit fact verification, read-only skill inspection and skill retirement controls. Selective forgetting remains available when learning is paused.
@@ -136,6 +136,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 - Added local reflection and planner recall tests including duplicate-key/malformed context, prompt-injection-like content and off-state behavior.
 - The automatic collector intentionally stores only per-skill terminal outcome evidence; deeper step/postcondition traces need a separate privacy review.
 - Added host-confirmed hybrid UIA outcome capture to the CLI integration. Only a LIVE completed loop accepted by the host completion verifier creates a fixed-metadata success episode; dry-run, pending, failed, stopped and uncertain outcomes are ignored.
+- Added bounded weighted lexical relevance ranking to recall for registered-skill outcomes, user-verified facts and approved advisory templates, with a deterministic regression benchmark for query relevance over generic recent/high-confidence records and the 3 KiB context cap.
 - Exposed episode provenance through the read model and `:learn episodes` output so the source of each stored episode can be reviewed.
 - Hosted Windows/Python 3.11 CI passed on exact PR #35 head `88a5520afaccff3c227543c717a2652fe8f01cd3` (run #983: 1,199 passed, 19 skipped, 0 failed); M21 #344 passed. Focused M26/M27, M21, M22, PowerShell validation, release archive build and install/upgrade/data-preserving uninstall smoke checks all passed.
 - The physical Windows 11 laptop checklist and actual Ollama latency/VRAM measurements remain unverified; hosted CI does not replace those checks.
