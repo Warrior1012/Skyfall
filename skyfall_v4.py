@@ -386,8 +386,9 @@ def _handle_sle_command(session, line: str) -> bool:
             session.set_learning_enabled(False, confirmation=confirmation)
             print("SLE disabled. Existing learning data is retained.")
             return True
-        if argument == "episodes":
-            episodes = session.search_learning(limit=20)
+        if argument.startswith("episodes"):
+            task_kind = argument.partition(" ")[2].strip() or None
+            episodes = session.search_learning(task_kind=task_kind, limit=20)
             if not episodes:
                 print("No stored SLE episodes.")
             for item in episodes:
@@ -476,7 +477,7 @@ def _handle_sle_command(session, line: str) -> bool:
             session.learning.erase_all(confirmation=confirmation)
             print("SLE data erased and learning disabled.")
             return True
-        print("Usage: :learn [status|on|off|episodes|reflect <episode-id>|facts <query>|feedback <episode-id> <helpful|neutral|unhelpful>|verify <fact-id>|forget <episode|fact|skill> <id>|skills [status]|retire <skill-id>|erase]")
+        print("Usage: :learn [status|on|off|episodes [task-kind]|reflect <episode-id>|facts <query>|feedback <episode-id> <helpful|neutral|unhelpful>|verify <fact-id>|forget <episode|fact|skill> <id>|skills [status]|retire <skill-id>|erase]")
         return True
     except Exception as exc:
         print(f"SLE command not completed: {type(exc).__name__}: {exc}")
