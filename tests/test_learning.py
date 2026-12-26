@@ -236,8 +236,15 @@ def test_sle_schema_v2_to_v4_upgrade_preserves_data_and_is_idempotent(tmp_path):
         task_kind="document_export", app_id="notepad", outcome="success",
         summary="Existing SLE record before the feedback migration.",
     )
-    # Simulate a v2 database before the new feedback table was introduced.
+    legacy_fact_id = first.add_fact(
+        subject="notepad", predicate="supports", object_text="legacy verification flag",
+        confidence=0.9, provenance="legacy_import",
+    )
     with sqlite3.connect(state.path) as con:
+        con.execute(
+            "UPDATE sle_facts SET verified=1 WHERE fact_id=?", (legacy_fact_id,)
+        )
+        # Simulate a v2 database before the new feedback table was introduced.
         con.execute("DROP TABLE sle_feedback")
         con.execute("ALTER TABLE sle_facts DROP COLUMN verified_at")
         con.execute("ALTER TABLE sle_facts DROP COLUMN verified_by")
@@ -262,6 +269,12 @@ def test_sle_schema_v2_to_v4_upgrade_preserves_data_and_is_idempotent(tmp_path):
     assert "sle_feedback" in tables
     assert {"verified_at", "verified_by"}.issubset(columns)
     assert third.get_episode(episode_id) is not None
+    legacy_fact = next(
+        fact for fact in third.search_facts(query="legacy verification flag")
+    )
+    assert legacy_fact.verified is False
+    assert legacy_fact.verified_at is None
+    assert legacy_fact.verified_by is None
 
 
 def test_sle_migration_leaves_existing_v4_tables_and_rows_untouched(tmp_path):
