@@ -445,6 +445,9 @@ def _handle_sle_command(session, line: str) -> bool:
             print(f"Saved {rating_text.strip().casefold()} feedback for episode {feedback.episode_id}.")
             return True
         if argument.startswith("verify "):
+            if not session.learning.enabled:
+                print("SLE is paused. Enable learning before verifying a fact.")
+                return True
             fact_id = argument.partition(" ")[2].strip()
             confirmation = input(f"Type VERIFY SKYFALL FACT {fact_id} to mark this fact as user-verified > ").strip()
             session.learning.verify_fact(fact_id, confirmation=confirmation)
@@ -482,6 +485,9 @@ def _handle_sle_command(session, line: str) -> bool:
             print("This record is not executable and is not registered in the skill runtime.")
             return True
         if argument.startswith("retire "):
+            if not session.learning.enabled:
+                print("SLE is paused. Enable learning before retiring a skill.")
+                return True
             skill_id = argument.partition(" ")[2].strip()
             confirmation = input(f"Type RETIRE SKYFALL SKILL {skill_id} to retire it > ").strip()
             session.learning.retire_skill(skill_id, confirmation=confirmation)
