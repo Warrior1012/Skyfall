@@ -169,8 +169,17 @@ class V4Session:
         """Ask local Ollama for a proposal and validate it; no state or action yet."""
         plan_id = uuid4().hex
         token = cancellation or CancellationToken()
+        memory_context = None
+        try:
+            if self.learning.enabled:
+                memory_context = self.learning.build_recall_context(objective)
+        except Exception:
+            # Recall is advisory only. A database/search failure must never
+            # prevent planning or cause a network/cloud fallback.
+            memory_context = None
         validated = self.planner.propose(
             objective, task_id=plan_id, stop_check=token.check,
+            memory_context=memory_context,
         )
         return TaskProposal(plan_id=plan_id, validated_plan=validated)
 
