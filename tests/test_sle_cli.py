@@ -32,3 +32,33 @@ def test_sle_cli_erase_requires_confirmation_and_disables_learning(tmp_path, mon
     assert _handle_sle_command(session, ":learn erase") is True
     assert session.learning.enabled is False
     assert "erased" in capsys.readouterr().out
+
+
+def test_sle_cli_feedback_and_selective_forgetting(tmp_path, monkeypatch, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    episode_id = session.learning.record_episode(
+        task_kind="v4_plan", app_id="skyfall.v4", outcome="success",
+        summary="A generic test task completed.",
+    )
+    assert _handle_sle_command(session, f":learn feedback {episode_id} helpful") is True
+    assert session.learning.get_episode_feedback(episode_id).rating == 1
+    monkeypatch.setattr(
+        "builtins.input", lambda _prompt: f"FORGET SKYFALL EPISODE {episode_id}"
+    )
+    assert _handle_sle_command(session, f":learn forget episode {episode_id}") is True
+    assert session.learning.get_episode(episode_id) is None
+    assert "deleted" in capsys.readouterr().out
+
+
+def test_sle_cli_can_verify_fact_with_explicit_confirmation(tmp_path, monkeypatch, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    fact_id = session.learning.add_fact(
+        subject="notepad", predicate="supports", object_text="plain text",
+        confidence=0.4, provenance="local_reflection",
+    )
+    monkeypatch.setattr("builtins.input", lambda _prompt: "VERIFY SKYFALL FACT")
+    assert _handle_sle_command(session, f":learn verify {fact_id}") is True
+    assert session.learning.search_facts(query="notepad")[0].verified is True
+    assert "user-verified" in capsys.readouterr().out
