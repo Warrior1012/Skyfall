@@ -282,7 +282,7 @@ def test_sle_schema_v2_to_v5_upgrade_preserves_data_and_is_idempotent(tmp_path):
         columns = {
             row["name"] for row in con.execute("PRAGMA table_info(sle_facts)")
         }
-    assert version == 4
+    assert version == 5
     assert "sle_feedback" in tables
     assert {"verified_at", "verified_by"}.issubset(columns)
     with third._connection() as con:
