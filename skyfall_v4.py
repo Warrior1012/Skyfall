@@ -377,7 +377,7 @@ def _handle_sle_command(session, line: str) -> bool:
             print(
                 f"Stored memory: {stats['episodes']}/{stats['episode_limit']} episodes, "
                 f"{stats['facts']}/{stats['fact_limit']} facts, "
-                f"{stats['skills']}/{stats['skill_limit']} skill drafts."
+                f"{stats['skills']}/{stats['skill_limit']} skill candidates."
             )
             print("Planner memory recall: " + ("enabled" if stats["enabled"] else "paused"))
             print("SLE stores bounded local text metadata only; it does not capture screenshots, raw OCR, audio or transcripts.")
@@ -478,6 +478,8 @@ def _handle_sle_command(session, line: str) -> bool:
                 print("No matching SLE skill.")
                 return True
             print(f"Skill: {skill.name} v{skill.version} | status={skill.status}")
+            if skill.status == "active":
+                print("Approval means advisory planner recall only; this candidate is still not executable.")
             print(f"ID: {skill.skill_id}")
             print(f"Confidence: {skill.confidence:.2f} | provenance={skill.provenance}")
             print("Specification (descriptive metadata only):")
