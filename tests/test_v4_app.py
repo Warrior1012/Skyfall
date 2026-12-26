@@ -203,6 +203,20 @@ def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_pa
     session.learning.verify_fact(
         verified_id, confirmation=f"VERIFY SKYFALL FACT {verified_id}"
     )
+    _, candidate_id = session.learning.persist_reflection_drafts(
+        episode_id=episode_id,
+        facts=[],
+        skill={
+            "name": "presentation_workflow",
+            "specification": {
+                "app_scope": "presentation",
+                "preconditions": ["the presentation request is validated"],
+                "steps": ["use the registered presentation skill"],
+                "postconditions": ["the presentation artifact is verified"],
+            },
+            "confidence": 0.4,
+        },
+    )
 
     proposal = session.propose(objective)
     assert proposal.objective == objective
@@ -210,6 +224,17 @@ def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_pa
     assert "presentation_create" in prompts[-1]
     assert "verified paper layout" in prompts[-1]
     assert "unverified dark layout" not in prompts[-1]
+    assert "presentation_workflow" not in prompts[-1]
+
+    session.learning.approve_skill_for_recall(
+        candidate_id,
+        confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {candidate_id}",
+    )
+    approved_proposal = session.propose(objective)
+    assert approved_proposal.objective == objective
+    assert "presentation_workflow" in prompts[-1]
+    assert "use the registered presentation skill" in prompts[-1]
+    assert "not executable" in prompts[-1] or "not executable" in prompts[0]
 
     session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     proposal_without_recall = session.propose(objective)
