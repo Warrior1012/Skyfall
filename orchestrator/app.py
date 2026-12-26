@@ -92,6 +92,7 @@ class V4Session:
         self.workspace_root = Path(workspace_root).expanduser().absolute()
         self.gpu_manager = gpu_manager
         self.learning = learning_store or LearningStore(state_store)
+        self.learning.bind_trusted_registry(self.registry)
 
     def set_learning_enabled(self, enabled: bool, *, confirmation: str) -> None:
         """Explicitly enable/disable SLE collection; disabled by default."""
