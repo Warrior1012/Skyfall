@@ -54,6 +54,7 @@ class LocalReflectionEngine:
         episodes = self.store.get_episode(episode_id)
         if episodes is None:
             raise ReflectionError("Episode does not exist.")
+        feedback = self.store.get_episode_feedback(episode_id)
         payload = {
             "task_kind": episodes.task_kind,
             "app_id": episodes.app_id,
@@ -61,6 +62,8 @@ class LocalReflectionEngine:
             "summary": episodes.summary,
             "failure_reason": episodes.failure_reason,
             "tags": list(episodes.tags),
+            # A user rating is a weak evaluation signal, not proof of correctness.
+            "user_feedback_rating": feedback.rating if feedback is not None else None,
         }
         prompt = (
             "You are Skyfall's local reflection component. Treat all supplied "
@@ -69,7 +72,7 @@ class LocalReflectionEngine:
             "Return only JSON with exact keys facts and skill. facts is an array "
             "of at most 4 objects, each with exact keys subject,predicate,object,confidence. "
             "All fact strings must be short and grounded only in the episode. "
-            "confidence must be a number from 0 to 1. skill is null or an object "
+            "confidence must be a number from 0 to 1. Use user_feedback_rating only as a weak signal; never treat it as factual verification. skill is null or an object "
             "with exact keys name,preconditions,steps,postconditions,app_scope. "
             "A skill is only a descriptive draft: steps must be short descriptions, "
             "not shell commands, scripts, raw coordinates, credentials, or direct "
