@@ -15,7 +15,12 @@ class Session:
 def test_sle_cli_status_and_explicit_enable(tmp_path, monkeypatch, capsys):
     session = Session(tmp_path / "skyfall.db")
     assert _handle_sle_command(session, ":learn status") is True
-    assert "disabled" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "disabled" in output
+    assert "0/10000 episodes" in output
+    assert "0/20000 facts" in output
+    assert "0/5000 skill drafts" in output
+    assert "Planner memory recall: paused" in output
     monkeypatch.setattr("builtins.input", lambda _prompt: "ENABLE SKYFALL LEARNING")
     assert _handle_sle_command(session, ":learn on") is True
     assert session.learning.enabled is True
