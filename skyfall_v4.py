@@ -508,9 +508,9 @@ def _handle_sle_command(session, line: str) -> bool:
             print("Exact procedure specification to be approved:")
             print(json.dumps(candidate.specification, ensure_ascii=False, indent=2))
             print("This approves advisory planner context only. It does not make the procedure executable or register it.")
-            confirmation = input(
-                f"Type APPROVE SKYFALL SKILL FOR RECALL {skill_id} after reviewing the specification > "
-            ).strip()
+            approval_phrase = f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}"
+            print(f"After reviewing the displayed specification, type exactly: {approval_phrase}")
+            confirmation = input("> ").strip()
             session.learning.approve_skill_for_recall(
                 skill_id,
                 expected_specification=candidate.specification,
