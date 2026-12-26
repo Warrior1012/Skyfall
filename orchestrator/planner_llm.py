@@ -14,6 +14,7 @@ from .planning import MAX_PLAN_BYTES, PlanValidationError, validate_plan_json
 from .registry import SkillRegistry
 from .contracts import ValidatedPlan
 from .secret_vault import contains_credential_material
+from .learning import LearningError, _bounded_procedure_text
 
 
 MAX_PLANNER_PROMPT_BYTES = 48 * 1024
@@ -110,6 +111,10 @@ def _validated_memory_context(raw: str | None) -> dict | None:
                 raise PlannerError(f"Recalled approved skill {field} must contain at most eight bounded items.")
             for value in values:
                 checked_text(value, f"approved skill {field}", 240)
+                try:
+                    _bounded_procedure_text(value, f"approved skill {field}", 240)
+                except LearningError as exc:
+                    raise PlannerError(str(exc)) from None
     return data
 
 
