@@ -414,3 +414,29 @@ def test_recall_context_rejects_credential_like_queries(tmp_path):
     assert store.build_recall_context(
         "Use api_key=supersecretvalue12345 for a PowerPoint"
     ) is None
+
+
+def test_forgetting_episode_also_forgets_its_reflected_facts_and_skills(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    episode_id = store.record_episode(
+        task_kind="presentation_create", app_id="skyfall.v4", outcome="success",
+        summary="A source episode for reflection memory deletion.",
+    )
+    provenance = f"local_reflection:{episode_id}"
+    fact_id = store.add_fact(
+        subject="presentation", predicate="uses", object_text="temporary slide theme",
+        confidence=0.6, provenance=provenance,
+    )
+    skill_id = store.create_skill_draft(
+        name="temporary_presentation_workflow",
+        specification={"preconditions": ["ready"], "steps": ["use a menu"]},
+        confidence=0.4, provenance=provenance,
+    )
+    store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+    assert store.forget_episode(
+        episode_id, confirmation=f"FORGET SKYFALL EPISODE {episode_id}"
+    ) is True
+    assert store.get_episode(episode_id) is None
+    assert store.search_facts(query="temporary slide theme") == ()
+    assert store.get_skill(skill_id) is None
