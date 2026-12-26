@@ -228,6 +228,7 @@ def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_pa
 
     session.learning.approve_skill_for_recall(
         candidate_id,
+        expected_specification=session.learning.get_skill(candidate_id).specification,
         confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {candidate_id}",
     )
     approved_proposal = session.propose(objective)
