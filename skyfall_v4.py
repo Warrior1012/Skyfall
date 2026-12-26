@@ -405,7 +405,7 @@ def _handle_sle_command(session, line: str) -> bool:
             query = argument.partition(" ")[2].strip()
             facts = session.learning.search_facts(query=query, limit=20)
             for fact in facts:
-                print(f"  [{fact.confidence:.2f}] verified={fact.verified} {fact.subject} {fact.predicate} {fact.object_text}")
+                print(f"  {fact.fact_id} | [{fact.confidence:.2f}] verified={fact.verified} | {fact.subject} {fact.predicate} {fact.object_text}")
             if not facts:
                 print("No matching SLE facts.")
             return True
@@ -443,6 +443,19 @@ def _handle_sle_command(session, line: str) -> bool:
                 print("Usage: :learn forget <episode|fact|skill> <id>")
                 return True
             print("SLE record deleted." if removed else "No matching SLE record.")
+            return True
+        if argument.startswith("skill "):
+            skill_id = argument.partition(" ")[2].strip()
+            skill = session.learning.get_skill(skill_id)
+            if skill is None:
+                print("No matching SLE skill.")
+                return True
+            print(f"Skill: {skill.name} v{skill.version} | status={skill.status}")
+            print(f"ID: {skill.skill_id}")
+            print(f"Confidence: {skill.confidence:.2f} | provenance={skill.provenance}")
+            print("Specification (descriptive metadata only):")
+            print(json.dumps(skill.specification, ensure_ascii=False, indent=2))
+            print("This record is not executable and is not registered in the skill runtime.")
             return True
         if argument.startswith("retire "):
             skill_id = argument.partition(" ")[2].strip()
