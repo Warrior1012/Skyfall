@@ -680,6 +680,9 @@ class LearningStore:
             raise LearningError("Exact typed confirmation is required to retire this skill.")
         with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
+            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled["value"] != "1":
+                raise LearningError("SLE is disabled; skill retirement is paused.")
             changed = con.execute(
                 """UPDATE sle_skills SET status='retired'
                    WHERE skill_id=? AND status IN ('draft','validated','active')""",
