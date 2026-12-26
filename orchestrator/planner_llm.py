@@ -41,7 +41,7 @@ def _validated_memory_context(raw: str | None) -> dict | None:
         raise PlannerError("Recalled memory contains credential-like material.")
     try:
         data = json.loads(raw, object_pairs_hook=_unique_json_object)
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, ValueError, RecursionError):
         raise PlannerError("Recalled memory is not strict JSON.") from None
     if not isinstance(data, dict) or set(data) != {"episodes", "verified_facts"}:
         raise PlannerError("Recalled memory has an invalid root schema.")
