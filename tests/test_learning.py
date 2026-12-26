@@ -946,7 +946,7 @@ def test_approved_procedure_recall_is_invalidated_if_specification_changes(tmp_p
     assert after is None or "presentation_workflow" not in after
 
 
-def test_sle_v5_to_v6_migration_revokes_approvals_without_content_digest(tmp_path):
+def test_sle_v5_to_v7_migration_revokes_approvals_without_content_digest(tmp_path):
     state, store = make_store(tmp_path)
     store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     registry = SkillRegistry((
@@ -977,7 +977,7 @@ def test_sle_v5_to_v6_migration_revokes_approvals_without_content_digest(tmp_pat
     # Simulate a v5 DB: advisory approval metadata existed but had no content hash.
     with sqlite3.connect(state.path) as con:
         con.execute("ALTER TABLE sle_skills DROP COLUMN approved_spec_digest")
-        con.execute("DELETE FROM sle_schema_migrations WHERE version=6")
+        con.execute("DELETE FROM sle_schema_migrations WHERE version>=6")
 
     upgraded = LearningStore(state)
     candidate = upgraded.get_skill(skill_id)
