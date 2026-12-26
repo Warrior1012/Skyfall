@@ -187,10 +187,10 @@ def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_pa
     assert "recalled_memory" not in prompts[-1]
 
     session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
-    episode_id = session.learning.record_episode(
-        task_kind="presentation_create", app_id="skyfall.v4", outcome="success",
-        summary="Registered presentation_create skill completed successfully.",
-        provenance="v4_skill_outcome",
+    episode_id = session.learning.record_registered_skill_outcome(
+        registry=session.registry,
+        skill_name="presentation_create",
+        outcome="success",
     )
     verified_id = session.learning.add_fact(
         subject="presentation", predicate="uses", object_text="verified paper layout",
