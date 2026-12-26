@@ -39,12 +39,13 @@
 
 1. Choose one non-sensitive fact that can be independently checked.
 2. Verify it with `:learn verify <fact-id>` and enter the exact ID-bound confirmation phrase shown by the CLI.
-3. Confirm the fact now has `verified=True`, `verified_by=user` and a non-empty verification timestamp. A bare `verified=1` database bit without matching metadata must not be trusted.
-4. Review a descriptive skill candidate with `:learn skill <id>`. Run `:learn approve <id>`; the CLI displays the full canonical procedure specification and registry binding before asking for the typed confirmation. Approve only after checking the displayed steps and postconditions.
-5. Confirm the approval write compares the stored specification to the exact specification previewed before the prompt; a concurrent edit must reject approval and require a fresh review. Confirm the candidate remains a draft/validated descriptive record with separate user approval metadata; it must not become a runtime-active/executable skill or enter the frozen registry.
-6. Submit a related new V4 proposal. Confirm the planner receives only relevant verified facts, current-registry skill outcomes and explicitly approved descriptive templates as bounded, separate untrusted context.
-7. Confirm the user objective and registered skill catalog are unchanged, and the proposal still passes the normal deterministic validator, PolicyGate, approval and observation-freshness requirements. The final plan must use registered skills only.
-8. Change the frozen registry in a test build. Confirm old skill outcomes and procedure approvals are revoked and no longer recalled.
+3. The CLI must display the exact fact fields before asking for the ID-bound confirmation. Confirm the fact now has `verified=True`, `verified_by=user`, a non-empty verification timestamp and a SHA-256 digest. A bare `verified=1` bit or missing/mismatched digest must not be trusted.
+4. In a disposable test database, edit the fact's subject/object/confidence after verification. Confirm `:learn facts` reports it as unverified and planner recall excludes it.
+5. Review a descriptive skill candidate with `:learn skill <id>`. Run `:learn approve <id>`; the CLI displays the full canonical procedure specification and registry binding before asking for the typed confirmation. Approve only after checking the displayed steps and postconditions.
+6. Confirm the approval write compares the stored specification to the exact specification previewed before the prompt; a concurrent edit must reject approval and require a fresh review. Confirm the candidate remains a draft/validated descriptive record with separate user approval metadata; it must not become a runtime-active/executable skill or enter the frozen registry.
+7. Submit a related new V4 proposal. Confirm the planner receives only relevant verified facts, current-registry skill outcomes and explicitly approved descriptive templates as bounded, separate untrusted context.
+8. Confirm the user objective and registered skill catalog are unchanged, and the proposal still passes the normal deterministic validator, PolicyGate, approval and observation-freshness requirements. The final plan must use registered skills only.
+9. Change the frozen registry in a test build. Confirm old skill outcomes and procedure approvals are revoked and no longer recalled.
 
 ## 5. Pause, selective deletion and erase
 
@@ -60,7 +61,7 @@
 
 1. Copy a representative pre-SLE V4 database to a disposable path.
 2. Record counts and sample IDs for existing plans, approvals, artifacts, task scopes and other V4 tables.
-3. Start the new build against the copy and allow the SLE v1→v7 migration.
+3. Start the new build against the copy and allow the SLE v1→v8 migration.
 4. Confirm the SLE tables are added, legacy fact verification flags without explicit user/timestamp metadata are downgraded to unverified, and all pre-existing V4 rows/counts/IDs remain unchanged.
 5. Restart the application and confirm migration is idempotent.
 6. Confirm v7 revokes any pre-filter advisory approvals and that approved procedure text must be re-reviewed under the descriptive-only validator.
