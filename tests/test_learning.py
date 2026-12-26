@@ -59,16 +59,31 @@ def test_fact_search_orders_verified_and_high_confidence(tmp_path):
     store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     store.add_fact(
         subject="notepad", predicate="supports", object_text="plain text export",
-        confidence=0.7, provenance="user_confirmed", verified=False,
+        confidence=0.7, provenance="user_confirmed",
     )
     store.add_fact(
         subject="notepad", predicate="supports", object_text="UTF-8 text",
-        confidence=0.9, provenance="user_confirmed", verified=True,
-        confirmation="VERIFY SKYFALL FACT",
+        confidence=0.9, provenance="local_reflection",
+    )
+    second_fact = next(
+        fact for fact in store.search_facts(query="notepad")
+        if fact.object_text == "UTF-8 text"
+    )
+    store.verify_fact(
+        second_fact.fact_id,
+        confirmation=f"VERIFY SKYFALL FACT {second_fact.fact_id}",
     )
     facts = store.search_facts(query="notepad")
     assert len(facts) == 2
     assert facts[0].verified is True
+    assert facts[0].provenance == "local_reflection"
+    assert facts[0].verified_by == "user"
+    assert facts[0].verified_at is not None
+    with pytest.raises(LearningError):
+        store.add_fact(
+            subject="notepad", predicate="supports", object_text="claimed verified",
+            confidence=1.0, provenance="user_confirmed", verified=True,
+        )
 
 
 def test_skill_draft_is_not_active_until_explicit_promotion(tmp_path):
@@ -208,7 +223,7 @@ def test_skill_validation_rechecks_consent_before_commit(tmp_path):
     assert store.list_skills(status="draft")[0].skill_id == skill_id
 
 
-def test_sle_schema_v2_to_v3_upgrade_preserves_data_and_is_idempotent(tmp_path):
+def test_sle_schema_v2_to_v4_upgrade_preserves_data_and_is_idempotent(tmp_path):
     state, first = make_store(tmp_path)
     first.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     episode_id = first.record_episode(
@@ -232,8 +247,12 @@ def test_sle_schema_v2_to_v3_upgrade_preserves_data_and_is_idempotent(tmp_path):
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )
         }
-    assert version == 3
+    assert version == 4
     assert "sle_feedback" in tables
+    columns = {
+        row["name"] for row in con.execute("PRAGMA table_info(sle_facts)")
+    }
+    assert {"verified_at", "verified_by"}.issubset(columns)
     assert third.get_episode(episode_id) is not None
 
 
