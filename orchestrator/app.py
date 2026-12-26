@@ -93,11 +93,11 @@ class V4Session:
         self.learning = learning_store or LearningStore(state_store)
 
     def set_learning_enabled(self, enabled: bool, *, confirmation: str) -> None:
-        \"\"\"Explicitly enable/disable SLE collection; disabled by default.\"\"\"
+        """Explicitly enable/disable SLE collection; disabled by default."""
         self.learning.set_enabled(enabled, confirmation=confirmation)
 
     def search_learning(self, *, task_kind: str | None = None, limit: int = 10):
-        \"\"\"Retrieve structured task episodes only when SLE consent is enabled.\"\"\"
+        """Retrieve structured task episodes only when SLE consent is enabled."""
         return self.learning.search_episodes(task_kind=task_kind, limit=limit)
 
     def _record_learning_outcome(self, proposal: TaskProposal, *, outcome: str,
@@ -106,10 +106,10 @@ class V4Session:
             return
         try:
             self.learning.record_episode(
-                task_kind=\"v4_plan\", app_id=\"skyfall.v4\", outcome=outcome,
-                summary=f\"V4 plan outcome={outcome}; completed_nodes={completed_nodes}.\",
-                failure_reason=failure_reason, tags=(\"v4\", outcome),
-                provenance=\"v4_executor_result\",
+                task_kind="v4_plan", app_id="skyfall.v4", outcome=outcome,
+                summary=f"V4 plan outcome={outcome}; completed_nodes={completed_nodes}.",
+                failure_reason=failure_reason, tags=("v4", outcome),
+                provenance="v4_executor_result",
             )
         except LearningError:
             # Learning is strictly non-authoritative: persistence failure must
@@ -157,12 +157,18 @@ class V4Session:
         except Exception as exc:
             self.executor.clear_plan_secrets(proposal.plan_id)
             self._record_learning_outcome(
-                proposal, outcome=\"failure\", completed_nodes=0,
+                proposal, outcome="failure", completed_nodes=0,
                 failure_reason=type(exc).__name__,
             )
             raise
         if result.status != "paused":
             self.executor.clear_plan_secrets(proposal.plan_id)
+        outcome = ("success" if result.status == "completed" else
+                   "failure" if result.status == "failed" else "partial")
+        self._record_learning_outcome(
+            proposal, outcome=outcome, completed_nodes=len(result.completed_nodes),
+            failure_reason=result.error_code,
+        )
         return result
 
     def close(self) -> None:
