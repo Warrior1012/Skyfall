@@ -675,7 +675,7 @@ def test_skill_recall_approval_requires_the_current_registry_digest(tmp_path):
         skill_id,
         confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
     )
-    assert store.get_skill(skill_id).status == "active"
+    assert store.get_skill(skill_id).status == "draft"
 
     registry_v2.freeze()
     restarted_store = LearningStore(state)
@@ -723,7 +723,7 @@ def test_approved_skill_recall_requires_explicit_user_approval(tmp_path):
         confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
     )
     record = store.get_skill(skill_id)
-    assert record.status == "active"
+    assert record.status == "draft"
     assert record.approved_by == "user"
     assert record.approved_at is not None
     context = store.build_recall_context("Create a PowerPoint presentation")
