@@ -61,6 +61,14 @@ def test_reflection_fails_closed_when_learning_disabled(tmp_path):
         engine.reflect_episode(episode_id)
 
 
+def test_reflection_rejects_deeply_nested_json_without_leaking_recursion_error(tmp_path):
+    store, episode_id = _enabled_store(tmp_path)
+    raw = '{"facts":' + ("[" * 3000) + "0" + ("]" * 3000) + ',"skill":null}'
+    engine = LocalReflectionEngine(store, lambda *_a, **_k: raw)
+    with pytest.raises(ReflectionError, match="strict JSON"):
+        engine.reflect_episode(episode_id)
+
+
 def test_reflection_rejects_duplicate_json_keys(tmp_path):
     store, episode_id = _enabled_store(tmp_path)
     raw = '{"facts":[],"facts":[],"skill":null}'
