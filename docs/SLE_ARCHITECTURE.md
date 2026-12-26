@@ -1,6 +1,6 @@
 # Skyfall Learning Engine (SLE)
 
-**Status:** SLE-04 implementation is on `agent/sle-foundation` for review. It includes opt-in outcome collection, episodic/semantic/procedural memory, per-skill outcome history, explicit feedback, local reflection, verified-memory recall in future proposals, selective forgetting, fact/skill review and bounded retention. Final-head CI and physical Windows acceptance are still required.
+**Status:** SLE-05 implementation is on `agent/sle-foundation` for review. It includes opt-in outcome collection, episodic/semantic/procedural memory, per-skill outcome history, explicit feedback, local reflection, verified-memory recall and user-approved advisory procedure recall in future proposals, selective forgetting, fact/skill review and bounded retention. Final-head CI and physical Windows acceptance are still required.
 
 ## What SLE is
 
@@ -42,7 +42,7 @@ No additional model is auto-downloaded. Reflection reuses the configured local O
 1. Windows/Python 3.11 CI must pass on the final head, including SLE tests and the full repository suite.
 2. Exercise migration from a representative pre-SLE V4 database and confirm existing plans, approvals and artifacts remain intact.
 3. Add richer step/postcondition evidence only after a separate privacy-safe contract is agreed. Current automatic learning deliberately stores only the registered skill ID, terminal outcome, fixed summary and bounded error code.
-4. Build a deterministic, isolated skill regression harness with app/version constraints, disposable workspaces, provenance, rollback and real postcondition checks. The current validator callback is not that harness.
+4. Build a deterministic, isolated skill regression harness with app/version constraints, disposable workspaces, provenance, rollback and real postcondition checks. Advisory recall approval is not execution validation, and the current validator callback is not that harness.
 5. Design the registry/PolicyGate integration for later skill reuse without dynamic untrusted registration or stale-observation actions.
 6. Perform physical Windows 11 acceptance and measure local Ollama reflection latency and VRAM use. No physical laptop result is claimed.
 
