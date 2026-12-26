@@ -122,7 +122,7 @@ _FORBIDDEN_PROCEDURE_PREFIX = re.compile(
     r"bash|sh|zsh|python(?:\d+(?:\.\d+)*)?(?:\.exe)?|node(?:\.exe)?|"
     r"npm|npx|pip(?:\d+(?:\.\d+)*)?|curl|wget|"
     r"invoke-webrequest|invoke-expression|start-process|rundll32|reg(?:\.exe)?|"
-    r"wmic|diskpart|format|sudo|chmod|chown|rm|rmdir|del|erase|"
+    r"wmic|diskpart|sudo|chmod|chown|rm|rmdir|del|erase|"
     r"select\s+.+\s+from|insert\s+into|update\s+\w+\s+set|delete\s+from|drop\s+table"
     r")(?:\s|$)"
 )
