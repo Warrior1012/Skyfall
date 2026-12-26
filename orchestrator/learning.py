@@ -280,21 +280,21 @@ class LearningStore:
             con.execute(
                 """DELETE FROM sle_facts WHERE provenance IN (
                        SELECT 'local_reflection:' || episode_id FROM sle_episodes
-                       ORDER BY created_at DESC, episode_id DESC LIMIT -1 OFFSET ?
+                       ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
                    )""",
                 (_MAX_EPISODES,),
             )
             con.execute(
                 """DELETE FROM sle_skills WHERE provenance IN (
                        SELECT 'local_reflection:' || episode_id FROM sle_episodes
-                       ORDER BY created_at DESC, episode_id DESC LIMIT -1 OFFSET ?
+                       ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
                    )""",
                 (_MAX_EPISODES,),
             )
             con.execute(
                 """DELETE FROM sle_episodes WHERE episode_id IN (
                        SELECT episode_id FROM sle_episodes
-                       ORDER BY created_at DESC, episode_id DESC LIMIT -1 OFFSET ?
+                       ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?
                    )""",
                 (_MAX_EPISODES,),
             )
