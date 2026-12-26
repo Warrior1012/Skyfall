@@ -340,7 +340,7 @@ def test_skill_validation_rechecks_consent_before_commit(tmp_path):
     assert store.list_skills(status="draft")[0].skill_id == skill_id
 
 
-def test_sle_schema_v2_to_v6_upgrade_preserves_data_and_is_idempotent(tmp_path):
+def test_sle_schema_v2_to_v7_upgrade_preserves_data_and_is_idempotent(tmp_path):
     state, first = make_store(tmp_path)
     first.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     episode_id = first.record_episode(
@@ -392,7 +392,7 @@ def test_sle_schema_v2_to_v6_upgrade_preserves_data_and_is_idempotent(tmp_path):
         columns = {
             row["name"] for row in con.execute("PRAGMA table_info(sle_facts)")
         }
-    assert version == 6
+    assert version == 7
     assert "sle_feedback" in tables
     assert {"verified_at", "verified_by"}.issubset(columns)
     with third._connection() as con:
@@ -413,6 +413,56 @@ def test_sle_schema_v2_to_v6_upgrade_preserves_data_and_is_idempotent(tmp_path):
     assert legacy_skill.approved_by is None
     assert legacy_skill.registry_digest is None
     assert legacy_skill.approved_spec_digest is None
+
+
+def test_sle_v6_to_v7_revokes_advisory_approvals_from_pre_filter_versions(tmp_path):
+    state, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    registry = SkillRegistry((
+        SkillSpec(
+            name="presentation_create", version=1,
+            description="Create a presentation artifact.",
+        ),
+    ))
+    registry.freeze()
+    store.bind_trusted_registry(registry)
+    skill_id = store.create_skill_draft(
+        name="legacy_procedure_candidate",
+        specification={
+            "preconditions": ["presentation is open"],
+            "steps": ["choose the export menu"],
+            "postconditions": ["the PDF file is visible"],
+        },
+        confidence=0.5,
+        provenance="user_manual",
+    )
+    with sqlite3.connect(state.path) as con:
+        # Simulate a v6 row approved before the stricter descriptive-only filter.
+        con.execute(
+            """UPDATE sle_skills
+               SET specification_json=REPLACE(
+                       specification_json,
+                       'choose the export menu',
+                       'powershell.exe -Command Remove-Item test.txt'
+                   ),
+                   approved_at='2026-12-26T00:00:00Z',
+                   approved_by='user',
+                   approved_spec_digest=? 
+               WHERE skill_id=?""",
+            ("a" * 64, skill_id),
+        )
+        con.execute("DELETE FROM sle_schema_migrations WHERE version=7")
+
+    # Before upgrade, recall-time validation must already ignore unsafe stored text.
+    assert store.build_recall_context("Create a PowerPoint presentation") is None
+    upgraded = LearningStore(state)
+    upgraded.bind_trusted_registry(registry)
+    record = upgraded.get_skill(skill_id)
+    assert record.status == "draft"
+    assert record.approved_at is None
+    assert record.approved_by is None
+    assert record.approved_spec_digest is None
+    assert upgraded.build_recall_context("Create a PowerPoint presentation") is None
 
 
 def test_sle_migration_leaves_existing_v4_tables_and_rows_untouched(tmp_path):
