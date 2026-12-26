@@ -121,7 +121,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
 
-### SLE-02–SLE-04 implementation record — 2026-12-26
+### SLE-02–SLE-05 implementation record — 2026-12-26
 
 - Added schema v3 feedback storage and schema v4 separate fact-verification metadata; original fact source provenance is retained, and legacy verification flags are downgraded unless the explicit metadata exists.
 - Added selective episode/fact/skill forgetting, explicit fact verification, read-only skill inspection and skill retirement controls. Selective forgetting remains available when learning is paused.
