@@ -1,8 +1,10 @@
 """M11 tests for the guided V4 composition root and local execution path."""
 import json
 
+from types import SimpleNamespace
+
 from config import AppConfig
-from orchestrator.app import build_skill_system, build_v4_session
+from orchestrator.app import TaskProposal, V4Session, build_skill_system, build_v4_session
 from orchestrator.contracts import RiskLevel
 from safety import SafetyGate
 from orchestrator.skills.base import CancellationToken
@@ -96,6 +98,10 @@ def test_guided_session_proposes_locally_then_requires_typed_approval_to_execute
     assert len(episodes) == 1
     assert episodes[0].outcome == "success"
     assert "completed_nodes=1" in episodes[0].summary
+    skill_episodes = session.search_learning(task_kind="presentation_create")
+    assert len(skill_episodes) == 1
+    assert skill_episodes[0].outcome == "success"
+    assert "presentation_create" in skill_episodes[0].summary
     assert approval_channels == ["typed"]
     assert session.state_store.get_plan(proposal.plan_id)["status"] == "completed"
     artifacts = session.state_store.list_artifacts(proposal.plan_id)
@@ -128,3 +134,35 @@ def test_proposal_cancellation_happens_before_any_state_is_persisted(tmp_path):
         raise AssertionError("Cancelled proposal should not return a plan.")
     assert calls == []
     assert session.state_store.list_plans() == ()
+
+
+def test_sle_records_only_trusted_terminal_per_skill_outcomes(tmp_path):
+    config = AppConfig(privacy_mode="PRIVATE", ollama_model="fake-local-model")
+    session = build_v4_session(
+        config=config,
+        database_path=tmp_path / "skyfall.db",
+        workspace_root=tmp_path / "workspaces",
+        ollama_generate=lambda *_args, **_kwargs: "{}",
+    )
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    nodes = (
+        SimpleNamespace(node_id="node_ok", skill_name="presentation_create"),
+        SimpleNamespace(node_id="node_failed", skill_name="creator_html_page"),
+        SimpleNamespace(node_id="node_unknown", skill_name="unregistered_skill"),
+    )
+    proposal = TaskProposal(
+        plan_id="test-plan",
+        validated_plan=SimpleNamespace(plan=SimpleNamespace(nodes=nodes)),
+    )
+    session._record_learning_outcome(
+        proposal, outcome="failure", completed_nodes=("node_ok",),
+        failed_node="node_failed", failure_reason="E_EXEC_SKILL_FAILED",
+    )
+    successes = session.search_learning(task_kind="presentation_create")
+    failures = session.search_learning(task_kind="creator_html_page")
+    unknown = session.search_learning(task_kind="unregistered_skill")
+    overall = session.search_learning(task_kind="v4_plan")
+    assert len(successes) == 1 and successes[0].outcome == "success"
+    assert len(failures) == 1 and failures[0].outcome == "failure"
+    assert unknown == ()
+    assert len(overall) == 1 and overall[0].outcome == "failure"
