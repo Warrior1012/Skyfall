@@ -1,0 +1,319 @@
+"""Skyfall Learning Engine (SLE) local structured memory foundation.
+
+This module stores bounded task summaries and validated knowledge metadata in
+namespaced tables inside the existing V4 SQLite database. It never captures
+screenshots, raw OCR, transcripts, secrets, or arbitrary task payloads.
+Learning is disabled until the user explicitly enables it.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+from uuid import uuid4
+
+from .secret_vault import contains_credential_material
+
+_SCHEMA_VERSION = 1
+_MAX_SUMMARY = 2000
+_MAX_REASON = 1000
+_MAX_TAGS = 16
+_MAX_SKILL_SPEC = 12000
+_BLOCKED_SOURCE_PARTS = (
+    "password", "credential", "secret", "private", "incognito",
+    "banking", "payment", "auth", "login",
+)
+_SAFE_TOKEN = re.compile(r"^[a-zA-Z0-9_.:-]{1,96}$")
+
+
+class LearningError(RuntimeError):
+    """Raised when SLE cannot safely accept or return learning data."""
+
+
+@dataclass(frozen=True)
+class Episode:
+    episode_id: str
+    task_kind: str
+    app_id: str
+    outcome: str
+    summary: str
+    failure_reason: str | None
+    tags: tuple[str, ...]
+    created_at: str
+
+
+@dataclass(frozen=True)
+class SemanticFact:
+    fact_id: str
+    subject: str
+    predicate: str
+    object_text: str
+    confidence: float
+    provenance: str
+    verified: bool
+    created_at: str
+
+
+@dataclass(frozen=True)
+class SkillRecord:
+    skill_id: str
+    name: str
+    version: int
+    status: str
+    specification: Mapping[str, Any]
+    confidence: float
+    provenance: str
+    created_at: str
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _bounded_text(value: Any, name: str, limit: int, *, optional: bool = False) -> str | None:
+    if optional and value is None:
+        return None
+    if not isinstance(value, str):
+        raise LearningError(f"{name} must be text.")
+    value = value.strip()
+    if not value or len(value) > limit:
+        raise LearningError(f"{name} must contain 1 to {limit} characters.")
+    if contains_credential_material(value):
+        raise LearningError(f"{name} appears to contain credential material.")
+    return value
+
+
+def _safe_id(value: Any, name: str) -> str:
+    if not isinstance(value, str) or not _SAFE_TOKEN.fullmatch(value):
+        raise LearningError(f"{name} must be a bounded identifier.")
+    lowered = value.lower()
+    if any(part in lowered for part in _BLOCKED_SOURCE_PARTS):
+        raise LearningError(f"{name} refers to a privacy-sensitive source.")
+    return value
+
+
+class LearningStore:
+    """SLE tables sharing the V4 StateStore SQLite file; no parallel database."""
+
+    def __init__(self, state_store_or_path: Any, *, busy_timeout_ms: int = 5000):
+        raw_path = getattr(state_store_or_path, "path", state_store_or_path)
+        self.path = Path(raw_path).expanduser().absolute()
+        if type(busy_timeout_ms) is not int or busy_timeout_ms < 1:
+            raise LearningError("busy_timeout_ms must be a positive integer.")
+        self.busy_timeout_ms = busy_timeout_ms
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._migrate()
+
+    def _connect(self) -> sqlite3.Connection:
+        con = sqlite3.connect(self.path, timeout=self.busy_timeout_ms / 1000)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA foreign_keys=ON")
+        con.execute(f"PRAGMA busy_timeout={self.busy_timeout_ms}")
+        con.execute("PRAGMA synchronous=FULL")
+        return con
+
+    def _migrate(self) -> None:
+        con = self._connect()
+        try:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("""CREATE TABLE IF NOT EXISTS sle_schema_migrations (
+                version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)""")
+            current = con.execute(
+                "SELECT COALESCE(MAX(version),0) FROM sle_schema_migrations"
+            ).fetchone()[0]
+            if current > _SCHEMA_VERSION:
+                raise LearningError("Database has a newer SLE schema.")
+            if current < 1:
+                statements = (
+                    """CREATE TABLE sle_settings (
+                        key TEXT PRIMARY KEY, value TEXT NOT NULL)""",
+                    """CREATE TABLE sle_episodes (
+                        episode_id TEXT PRIMARY KEY,
+                        task_kind TEXT NOT NULL, app_id TEXT NOT NULL,
+                        outcome TEXT NOT NULL CHECK(outcome IN ('success','failure','partial','unknown')),
+                        summary TEXT NOT NULL, failure_reason TEXT,
+                        tags_json TEXT NOT NULL, provenance TEXT NOT NULL,
+                        created_at TEXT NOT NULL)""",
+                    """CREATE INDEX idx_sle_episodes_created ON sle_episodes(created_at DESC)""",
+                    """CREATE INDEX idx_sle_episodes_kind ON sle_episodes(task_kind,created_at DESC)""",
+                    """CREATE TABLE sle_facts (
+                        fact_id TEXT PRIMARY KEY, subject TEXT NOT NULL,
+                        predicate TEXT NOT NULL, object_text TEXT NOT NULL,
+                        confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
+                        provenance TEXT NOT NULL, verified INTEGER NOT NULL CHECK(verified IN (0,1)),
+                        created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+                    """CREATE TABLE sle_skills (
+                        skill_id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                        version INTEGER NOT NULL CHECK(version > 0),
+                        status TEXT NOT NULL CHECK(status IN ('draft','validated','active','retired')),
+                        specification_json TEXT NOT NULL,
+                        confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
+                        provenance TEXT NOT NULL, created_at TEXT NOT NULL,
+                        UNIQUE(name,version))""",
+                    "CREATE INDEX idx_sle_skills_status ON sle_skills(status,name,version)",
+                    "INSERT INTO sle_settings(key,value) VALUES('enabled','0')",
+                    "INSERT INTO sle_schema_migrations(version,applied_at) VALUES(1,'" + _now() + "')",
+                )
+                for statement in statements:
+                    con.execute(statement)
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    @property
+    def enabled(self) -> bool:
+        with self._connect() as con:
+            row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            return bool(row and row["value"] == "1")
+
+    def set_enabled(self, enabled: bool, *, confirmation: str) -> None:
+        if type(enabled) is not bool:
+            raise LearningError("enabled must be a boolean.")
+        expected = "ENABLE SKYFALL LEARNING" if enabled else "DISABLE SKYFALL LEARNING"
+        if confirmation != expected:
+            raise LearningError(f"Type {expected!r} to change SLE consent.")
+        with self._connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("UPDATE sle_settings SET value=? WHERE key='enabled'",
+                        ("1" if enabled else "0",))
+
+    def erase_all(self, *, confirmation: str) -> None:
+        if confirmation != "ERASE SKYFALL LEARNING":
+            raise LearningError("Explicit typed confirmation is required to erase SLE data.")
+        with self._connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("DELETE FROM sle_episodes")
+            con.execute("DELETE FROM sle_facts")
+            con.execute("DELETE FROM sle_skills")
+            con.execute("UPDATE sle_settings SET value='0' WHERE key='enabled'")
+
+    def record_episode(
+        self, *, task_kind: str, app_id: str, outcome: str, summary: str,
+        failure_reason: str | None = None, tags: Iterable[str] = (),
+        provenance: str = "task_outcome",
+    ) -> str:
+        if outcome not in {"success", "failure", "partial", "unknown"}:
+            raise LearningError("Unsupported episode outcome.")
+        kind = _safe_id(task_kind, "task_kind")
+        app = _safe_id(app_id, "app_id")
+        summary_text = _bounded_text(summary, "summary", _MAX_SUMMARY)
+        reason = _bounded_text(failure_reason, "failure_reason", _MAX_REASON, optional=True)
+        source = _safe_id(provenance, "provenance")
+        clean_tags = tuple(_safe_id(tag, "tag") for tag in list(tags)[:_MAX_TAGS])
+        if len(clean_tags) != len(set(clean_tags)):
+            clean_tags = tuple(dict.fromkeys(clean_tags))
+        now, episode_id = _now(), str(uuid4())
+        with self._connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not row or row["value"] != "1":
+                raise LearningError("SLE is disabled; explicit user consent is required.")
+            con.execute(
+                """INSERT INTO sle_episodes
+                   (episode_id,task_kind,app_id,outcome,summary,failure_reason,tags_json,provenance,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (episode_id, kind, app, outcome, summary_text, reason,
+                 json.dumps(clean_tags), source, now),
+            )
+        return episode_id
+
+    def search_episodes(self, *, task_kind: str | None = None, app_id: str | None = None,
+                        limit: int = 10) -> tuple[Episode, ...]:
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise LearningError("limit must be between 1 and 50.")
+        if task_kind is not None:
+            task_kind = _safe_id(task_kind, "task_kind")
+        if app_id is not None:
+            app_id = _safe_id(app_id, "app_id")
+        with self._connect() as con:
+            row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not row or row["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            rows = con.execute(
+                """SELECT * FROM sle_episodes
+                   WHERE (? IS NULL OR task_kind=?) AND (? IS NULL OR app_id=?)
+                   ORDER BY created_at DESC LIMIT ?""",
+                (task_kind, task_kind, app_id, app_id, limit),
+            ).fetchall()
+        return tuple(Episode(
+            row["episode_id"], row["task_kind"], row["app_id"], row["outcome"],
+            row["summary"], row["failure_reason"], tuple(json.loads(row["tags_json"])),
+            row["created_at"],
+        ) for row in rows)
+
+    def add_fact(self, *, subject: str, predicate: str, object_text: str,
+                 confidence: float, provenance: str, verified: bool = False) -> str:
+        if type(verified) is not bool or type(confidence) not in {int, float} or not 0 <= confidence <= 1:
+            raise LearningError("Fact confidence/verification is invalid.")
+        values = (
+            _bounded_text(subject, "subject", 160),
+            _bounded_text(predicate, "predicate", 120),
+            _bounded_text(object_text, "object_text", 1000),
+            float(confidence), _safe_id(provenance, "provenance"), int(verified), _now(),
+        )
+        fact_id = str(uuid4())
+        with self._connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not row or row["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            con.execute(
+                """INSERT INTO sle_facts
+                   (fact_id,subject,predicate,object_text,confidence,provenance,verified,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (fact_id, *values[:6], values[6], values[6]),
+            )
+        return fact_id
+
+    def create_skill_draft(self, *, name: str, specification: Mapping[str, Any],
+                           confidence: float, provenance: str) -> str:
+        skill_name = _safe_id(name, "skill name")
+        if not isinstance(specification, Mapping) or len(json.dumps(specification)) > _MAX_SKILL_SPEC:
+            raise LearningError("Skill specification must be a bounded JSON object.")
+        if contains_credential_material(specification):
+            raise LearningError("Skill specification contains credential material.")
+        if type(confidence) not in {int, float} or not 0 <= confidence <= 1:
+            raise LearningError("Skill confidence must be between 0 and 1.")
+        source = _safe_id(provenance, "provenance")
+        encoded = json.dumps(specification, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":"), allow_nan=False)
+        with self._connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not row or row["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            version = con.execute(
+                "SELECT COALESCE(MAX(version),0)+1 FROM sle_skills WHERE name=?",
+                (skill_name,),
+            ).fetchone()[0]
+            skill_id = str(uuid4())
+            con.execute(
+                """INSERT INTO sle_skills
+                   (skill_id,name,version,status,specification_json,confidence,provenance,created_at)
+                   VALUES(?,?,?,'draft',?,?,?,?)""",
+                (skill_id, skill_name, version, encoded, float(confidence), source, _now()),
+            )
+        return skill_id
+
+    def promote_skill(self, skill_id: str, *, regression_passed: bool,
+                      confirmation: str) -> None:
+        if type(regression_passed) is not bool or not regression_passed:
+            raise LearningError("A passing regression result is required.")
+        if confirmation != "PROMOTE SKYFALL SKILL":
+            raise LearningError("Explicit typed promotion confirmation is required.")
+        with self._connect() as con:
+            con.execute("BEGIN IMMEDIATE")
+            changed = con.execute(
+                "UPDATE sle_skills SET status='active' WHERE skill_id=? AND status IN ('draft','validated')",
+                (skill_id,),
+            ).rowcount
+            if changed != 1:
+                raise LearningError("Only an existing draft/validated skill can be promoted.")
