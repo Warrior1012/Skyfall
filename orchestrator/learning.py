@@ -273,7 +273,7 @@ class LearningStore:
 
         if not isinstance(registry, SkillRegistry) or not registry.frozen:
             raise LearningError("A frozen trusted SkillRegistry is required for skill outcomes.")
-        if outcome not in {"success", "failure"}:
+        if not isinstance(outcome, str) or outcome not in {"success", "failure"}:
             raise LearningError("Registered skill outcomes must be terminal success/failure.")
         if not isinstance(skill_name, str) or not 1 <= len(skill_name) <= 64:
             raise LearningError("skill_name is invalid.")
@@ -296,7 +296,7 @@ class LearningStore:
         failure_reason: str | None, tags: Iterable[str], provenance: str,
         trusted_registry_outcome: bool,
     ) -> str:
-        if outcome not in {"success", "failure", "partial", "unknown"}:
+        if not isinstance(outcome, str) or outcome not in {"success", "failure", "partial", "unknown"}:
             raise LearningError("Unsupported episode outcome.")
         kind = _safe_id(task_kind, "task_kind")
         app = _safe_id(app_id, "app_id")
