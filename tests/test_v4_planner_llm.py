@@ -163,6 +163,7 @@ def test_planner_includes_recalled_memory_as_untrusted_data_without_rewriting_ob
             "object": "paper layout",
             "confidence": 0.9,
         }],
+        "approved_skill_templates": [],
     })
     calls = []
     planner = ConstrainedPlanner(
@@ -188,7 +189,7 @@ def test_planner_includes_recalled_memory_as_untrusted_data_without_rewriting_ob
     '{"episodes":[],"episodes":[],"verified_facts":[]}',
     '{"episodes":[{"skill":"creator_html_page","outcome":[],"summary":"ok","error_code":null,"user_rating":1}],"verified_facts":[]}',
     '{"episodes":[],"verified_facts":[{"subject":"page","predicate":"uses","object":"x","confidence":2}]}',
-    '{"episodes":[],"verified_facts":[],"api_key":"supersecretvalue12345"}',
+    '{"episodes":[],"verified_facts":[],"approved_skill_templates":[],"api_key":"supersecretvalue12345"}',
 ])
 def test_planner_rejects_malformed_or_untrusted_recall_context(memory):
     planner = ConstrainedPlanner(_registry(), lambda *_args, **_kwargs: _valid_response("Create a landing page"))
@@ -208,5 +209,5 @@ def test_planner_rejects_oversized_recall_context():
     with pytest.raises(PlannerError, match="3 KiB"):
         planner.build_prompt(
             "Create a landing page",
-            memory_context=json.dumps({"episodes": [], "verified_facts": []}) + (" " * 3100),
+            memory_context=json.dumps({"episodes": [], "verified_facts": [], "approved_skill_templates": []}) + (" " * 3100),
         )
