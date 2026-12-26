@@ -225,6 +225,7 @@ def test_sle_cli_approves_skill_candidate_for_advisory_recall_only(tmp_path, mon
     assert record.status == "draft"
     assert record.approved_by == "user"
     assert record.approved_at is not None
+    assert len(record.approved_spec_digest) == 64
     context = session.learning.build_recall_context("Create a PowerPoint presentation")
     assert context is not None
     assert "approved_skill_templates" in context
