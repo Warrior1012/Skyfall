@@ -1,4 +1,6 @@
 from orchestrator.learning import LearningStore
+from orchestrator.registry import SkillRegistry
+from orchestrator.skills.creator import creator_skill_specs
 from orchestrator.state import StateStore
 from skyfall_v4 import _handle_sle_command
 
@@ -6,6 +8,9 @@ from skyfall_v4 import _handle_sle_command
 class Session:
     def __init__(self, path):
         self.learning = LearningStore(StateStore(path))
+        self.registry = SkillRegistry(creator_skill_specs())
+        self.registry.freeze()
+        self.learning.bind_trusted_registry(self.registry)
     def set_learning_enabled(self, enabled, *, confirmation):
         self.learning.set_enabled(enabled, confirmation=confirmation)
     def search_learning(self, **kwargs):
@@ -186,3 +191,59 @@ def test_sle_cli_paused_verify_and_retire_do_not_prompt(tmp_path, monkeypatch, c
     assert "SLE is paused" in output
     assert session.learning.get_skill(skill_id).status == "draft"
     assert session.learning.search_facts(query="presentation")[0].verified is False
+
+
+def test_sle_cli_approves_skill_candidate_for_advisory_recall_only(tmp_path, monkeypatch, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    skill_id = session.learning.create_skill_draft(
+        name="presentation_workflow",
+        specification={
+            "app_scope": "presentation",
+            "preconditions": ["a presentation request is validated"],
+            "steps": ["use registered presentation skills in order"],
+            "postconditions": ["the artifact is validated"],
+        },
+        confidence=0.4,
+        provenance="user_manual",
+    )
+    assert session.learning.get_skill(skill_id).status == "draft"
+    assert session.learning.build_recall_context("Create a PowerPoint presentation") is None
+
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda _prompt: f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
+    )
+    assert _handle_sle_command(session, f":learn approve {skill_id}") is True
+    output = capsys.readouterr().out
+    assert "advisory planner recall only" in output
+
+    record = session.learning.get_skill(skill_id)
+    assert record.status == "active"
+    assert record.approved_by == "user"
+    assert record.approved_at is not None
+    context = session.learning.build_recall_context("Create a PowerPoint presentation")
+    assert context is not None
+    assert "approved_skill_templates" in context
+    assert "presentation_workflow" in context
+    assert "execution" not in context
+
+
+def test_sle_cli_paused_skill_approval_does_not_prompt(tmp_path, monkeypatch, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    skill_id = session.learning.create_skill_draft(
+        name="temporary_workflow",
+        specification={"preconditions": ["ready"], "steps": ["use registered skill"]},
+        confidence=0.3,
+        provenance="user_manual",
+    )
+    session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+
+    def unexpected_prompt(_prompt):
+        raise AssertionError("Paused SLE must not prompt for blocked skill approval.")
+
+    monkeypatch.setattr("builtins.input", unexpected_prompt)
+    assert _handle_sle_command(session, f":learn approve {skill_id}") is True
+    assert "SLE is paused" in capsys.readouterr().out
+    assert session.learning.get_skill(skill_id).status == "draft"
