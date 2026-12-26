@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .secret_vault import contains_credential_material
 
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 _MAX_SUMMARY = 2000
 _MAX_REASON = 1000
 _MAX_TAGS = 16
@@ -64,6 +64,7 @@ class SemanticFact:
     created_at: str
     verified_at: str | None = None
     verified_by: str | None = None
+    verified_content_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -140,6 +141,25 @@ _FORBIDDEN_PROCEDURE_CONTENT = re.compile(
     r"\.(?:ps1|bat|cmd|sh|bash|py|js|vbs|reg)(?:\b|$)"
     r")"
 )
+
+
+def _fact_content_digest(
+    fact_id: str, subject: str, predicate: str, object_text: str,
+    confidence: float, provenance: str,
+) -> str:
+    payload = {
+        "fact_id": fact_id,
+        "subject": subject,
+        "predicate": predicate,
+        "object_text": object_text,
+        "confidence": float(confidence),
+        "provenance": provenance,
+    }
+    canonical = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _bounded_procedure_text(value: Any, name: str, limit: int = 240) -> str:
@@ -323,6 +343,17 @@ class LearningStore:
                     "UPDATE sle_skills SET approved_at=NULL,approved_by=NULL,approved_spec_digest=NULL"
                 )
                 con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(7,?)", (_now(),))
+            if current < 8:
+                fact_columns = {row["name"] for row in con.execute("PRAGMA table_info(sle_facts)")}
+                if "verified_content_digest" not in fact_columns:
+                    con.execute("ALTER TABLE sle_facts ADD COLUMN verified_content_digest TEXT")
+                # Earlier user verification did not bind the exact fact text.
+                # Revoke it so each fact is reviewed against its visible content.
+                con.execute(
+                    """UPDATE sle_facts SET verified=0,verified_at=NULL,verified_by=NULL,
+                           verified_content_digest=NULL"""
+                )
+                con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(8,?)", (_now(),))
             con.commit()
         except Exception:
             con.rollback()
@@ -613,24 +644,67 @@ class LearningStore:
             )
         return fact_id
 
-    def verify_fact(self, fact_id: str, *, confirmation: str) -> None:
-        if confirmation != f"VERIFY SKYFALL FACT {fact_id}":
-            raise LearningError("Exact typed fact-verification confirmation is required.")
+    def get_fact(self, fact_id: str) -> SemanticFact | None:
         if not isinstance(fact_id, str) or not 1 <= len(fact_id) <= 64:
             raise LearningError("fact_id is invalid.")
+        with self._connection() as con:
+            row = con.execute("SELECT * FROM sle_facts WHERE fact_id=?", (fact_id,)).fetchone()
+        if row is None:
+            return None
+        digest = _fact_content_digest(
+            row["fact_id"], row["subject"], row["predicate"], row["object_text"],
+            row["confidence"], row["provenance"],
+        )
+        trusted = bool(
+            row["verified"] == 1
+            and row["verified_at"] is not None
+            and row["verified_by"] == "user"
+            and row["verified_content_digest"] == digest
+        )
+        return SemanticFact(
+            row["fact_id"], row["subject"], row["predicate"], row["object_text"],
+            row["confidence"], row["provenance"], trusted, row["created_at"],
+            row["verified_at"] if trusted else None,
+            row["verified_by"] if trusted else None,
+            row["verified_content_digest"] if trusted else None,
+        )
+
+    def verify_fact(
+        self, fact_id: str, *, expected_fact: SemanticFact, confirmation: str,
+    ) -> str:
+        if not isinstance(fact_id, str) or not 1 <= len(fact_id) <= 64:
+            raise LearningError("fact_id is invalid.")
+        if confirmation != f"VERIFY SKYFALL FACT {fact_id}":
+            raise LearningError("Exact typed fact-verification confirmation is required.")
+        if not isinstance(expected_fact, SemanticFact) or expected_fact.fact_id != fact_id:
+            raise LearningError("The exact fact previewed to the user is required.")
+        expected_digest = _fact_content_digest(
+            expected_fact.fact_id, expected_fact.subject, expected_fact.predicate,
+            expected_fact.object_text, expected_fact.confidence, expected_fact.provenance,
+        )
         with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
             enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             if not enabled or enabled["value"] != "1":
                 raise LearningError("SLE is disabled.")
+            row = con.execute("SELECT * FROM sle_facts WHERE fact_id=?", (fact_id,)).fetchone()
+            if row is None:
+                raise LearningError("Fact does not exist.")
+            actual_digest = _fact_content_digest(
+                row["fact_id"], row["subject"], row["predicate"], row["object_text"],
+                row["confidence"], row["provenance"],
+            )
+            if actual_digest != expected_digest:
+                raise LearningError("Fact changed after display; inspect the updated fact before verifying.")
             verified_at = _now()
             changed = con.execute(
-                """UPDATE sle_facts SET verified=1,verified_at=?,verified_by='user',updated_at=?
-                   WHERE fact_id=?""",
-                (verified_at, verified_at, fact_id),
+                """UPDATE sle_facts SET verified=1,verified_at=?,verified_by='user',
+                       verified_content_digest=?,updated_at=? WHERE fact_id=?""",
+                (verified_at, expected_digest, verified_at, fact_id),
             ).rowcount
             if changed != 1:
-                raise LearningError("Fact does not exist.")
+                raise LearningError("Fact changed during verification; review it again.")
+        return expected_digest
 
     def forget_fact(self, fact_id: str, *, confirmation: str) -> bool:
         """Delete one fact; permitted while learning is disabled."""
@@ -1008,20 +1082,30 @@ class LearningStore:
             rows = con.execute(
                 """SELECT *,
                           CASE WHEN verified=1 AND verified_at IS NOT NULL
-                                    AND verified_by='user' THEN 1 ELSE 0 END
-                              AS trusted_verified
+                                    AND verified_by='user'
+                                    AND verified_content_digest IS NOT NULL
+                               THEN 1 ELSE 0 END AS trusted_verified
                    FROM sle_facts
                    WHERE subject LIKE ? ESCAPE '\\' OR predicate LIKE ? ESCAPE '\\'
                       OR object_text LIKE ? ESCAPE '\\'
                    ORDER BY trusted_verified DESC, confidence DESC, updated_at DESC LIMIT ?""",
                 (pattern, pattern, pattern, limit),
             ).fetchall()
-        return tuple(SemanticFact(
-            row["fact_id"], row["subject"], row["predicate"], row["object_text"],
-            row["confidence"], row["provenance"], bool(row["trusted_verified"]), row["created_at"],
-            row["verified_at"] if row["trusted_verified"] else None,
-            row["verified_by"] if row["trusted_verified"] else None,
-        ) for row in rows)
+        facts = []
+        for row in rows:
+            digest = _fact_content_digest(
+                row["fact_id"], row["subject"], row["predicate"], row["object_text"],
+                row["confidence"], row["provenance"],
+            )
+            trusted = bool(row["trusted_verified"] and row["verified_content_digest"] == digest)
+            facts.append(SemanticFact(
+                row["fact_id"], row["subject"], row["predicate"], row["object_text"],
+                row["confidence"], row["provenance"], trusted, row["created_at"],
+                row["verified_at"] if trusted else None,
+                row["verified_by"] if trusted else None,
+                row["verified_content_digest"] if trusted else None,
+            ))
+        return tuple(facts)
 
     def build_recall_context(self, query: str) -> str | None:
         """Build a small advisory context from verified facts and trusted skill outcomes.
@@ -1104,10 +1188,12 @@ class LearningStore:
             else:
                 episode_rows = []
             fact_rows = con.execute(
-                """SELECT subject,predicate,object_text,confidence
+                """SELECT fact_id,subject,predicate,object_text,confidence,provenance,
+                          verified_content_digest
                    FROM sle_facts
                    WHERE verified=1 AND verified_at IS NOT NULL
-                     AND verified_by='user' AND (""" + fact_terms + """)
+                     AND verified_by='user' AND verified_content_digest IS NOT NULL
+                     AND (""" + fact_terms + """)
                    ORDER BY confidence DESC,updated_at DESC LIMIT 5""",
                 fact_params,
             ).fetchall()
@@ -1132,12 +1218,20 @@ class LearningStore:
             "error_code": row["failure_reason"][:80] if row["failure_reason"] else None,
             "user_rating": row["rating"],
         } for row in episode_rows]
-        facts = [{
-            "subject": row["subject"][:96],
-            "predicate": row["predicate"][:80],
-            "object": row["object_text"][:200],
-            "confidence": round(float(row["confidence"]), 3),
-        } for row in fact_rows]
+        facts = []
+        for row in fact_rows:
+            digest = _fact_content_digest(
+                row["fact_id"], row["subject"], row["predicate"], row["object_text"],
+                row["confidence"], row["provenance"],
+            )
+            if digest != row["verified_content_digest"]:
+                continue
+            facts.append({
+                "subject": row["subject"][:96],
+                "predicate": row["predicate"][:80],
+                "object": row["object_text"][:200],
+                "confidence": round(float(row["confidence"]), 3),
+            })
         approved_templates = []
         for row in approved_skill_rows:
             try:
