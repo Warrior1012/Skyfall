@@ -1,6 +1,6 @@
 # Skyfall Learning Engine (SLE)
 
-**Status:** Foundation implementation in progress on `agent/sle-foundation`. Not enabled or wired into automatic task execution.
+**Status:** SLE-01 foundation and opt-in V4 outcome hook implemented on `agent/sle-foundation`; local reflection drafts implemented. CI and integration review are pending. Learning remains disabled by default.
 
 ## Design boundary
 
@@ -17,13 +17,11 @@ SLE is deployment-time learning through external memory and validated reusable s
 - No screenshots, raw OCR, raw audio, transcripts, typed secrets, arbitrary workspace contents or full prompt histories are stored.
 - No model, embedding package, network call or cloud API is required by the storage layer.
 
-## Planned follow-on stages
+## Remaining follow-on stages
 
-1. **SLE-02 — Task outcome collector:** add a narrowly scoped opt-in hook at the V4 task completion boundary. Capture only redacted structured summaries; do not hook screen capture globally.
-2. **SLE-03 — Retrieval:** add FTS5 and optional local embeddings behind an interface. FTS5 remains the no-download baseline; embedding model use is optional.
-3. **SLE-04 — Reflection:** inject a local-only reflection adapter (initial candidate Qwen2.5 3B through existing Ollama lifecycle). Model output is untrusted and may create only fact/skill drafts.
-4. **SLE-05 — Skill validation:** typed preconditions, postconditions, app/version scope, provenance, confidence, deterministic regression harness, rollback and explicit promotion.
-5. **SLE-06 — Policy integration:** retrieval may suggest knowledge; it never grants permission. Every action still passes the existing PolicyGate, current evidence checks and normal approval flow.
+1. **SLE-03 — Retrieval quality:** add FTS5 indexing and optional local embeddings behind a provider interface. Current retrieval is bounded SQLite filtering/LIKE matching; no embedding model is downloaded.
+2. **SLE-05 — Skill validation:** connect draft specifications to a deterministic, sandboxed regression harness with real app/version scope and rollback. Current validation is a trusted callback contract, not a full app-level harness.
+3. **SLE-06 — Policy integration:** learned skills must be reviewed and explicitly registered through the existing frozen registry update process. Retrieval may suggest knowledge; it never grants permission. Every action still passes the existing PolicyGate, current evidence checks and normal approval flow.
 
 ## Safety invariants
 
