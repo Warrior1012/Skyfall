@@ -117,13 +117,13 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Skill validation | **PARTIAL** | Trusted validator callback, content-bound evidence digest and explicit promotion gate exist; no isolated application-level regression harness or rollback runner yet. |
 | Consent / privacy / forgetting | **IMPLEMENTED** | Default-off collection, individual episode/fact/skill forget controls and confirmed erase-all; no raw screen/audio/transcript storage. |
 | Retrieval quality | **PARTIAL** | Bounded token/alias matching plus SQLite LIKE; verified facts, registered skill outcomes and user-approved descriptive templates are passed to planner as untrusted JSON context. No FTS5 or embeddings. These should be benchmark-driven, not added speculatively. |
-| Migration compatibility | **PARTIAL** | SLE schema v1→v6 migration and idempotence tests exist; V4 rejects split-brain LearningStore paths; legacy verified flags without explicit user metadata are downgraded on upgrade; upgrade testing against a representative populated pre-SLE V4 database remains required. |
+| Migration compatibility | **PARTIAL** | SLE schema v1→v7 migration and idempotence tests exist; v7 revokes advisory approvals created before descriptive-only procedure validation; V4 rejects split-brain LearningStore paths; legacy verified flags without explicit user metadata are downgraded, and pre-filter procedure approvals are revoked on upgrade; upgrade testing against a representative populated pre-SLE V4 database remains required. |
 | Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
 
 ### SLE-02–SLE-05 implementation record — 2026-12-26
 
-- Added schema v3 feedback storage and schema v4 separate fact-verification metadata; original fact source provenance is retained, and legacy verification flags are downgraded unless the explicit metadata exists.
+- Added schema v3 feedback storage, schema v4 separate fact-verification metadata, and schema v7 re-review of advisory procedures under descriptive-only text rules; original fact source provenance is retained, and legacy verification flags are downgraded unless the explicit metadata exists.
 - Added selective episode/fact/skill forgetting, explicit fact verification, read-only skill inspection and skill retirement controls. Selective forgetting remains available when learning is paused.
 - Added CLI controls for feedback, manual unverified fact entry, fact-ID review/verification, read-only skill specification inspection, explicit content-bound advisory skill-recall approval, selective deletion and retirement; status reports aggregate memory counts and recall state.
 - Restricted skill drafts to a small descriptive schema; command/code-like text, URLs and raw coordinates are rejected at draft, reflection and approval boundaries; execution authority is forced to `none` and PolicyGate remains mandatory.
