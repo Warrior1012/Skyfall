@@ -216,3 +216,25 @@ def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_pa
     assert proposal_without_recall.objective == objective
     assert "recalled_memory" not in prompts[-1]
     session.close()
+
+
+def test_v4_proposal_falls_back_without_corrupt_recall_context(tmp_path):
+    objective = "Create a PowerPoint presentation"
+    prompts = []
+
+    def local_generator(prompt, **kwargs):
+        prompts.append(prompt)
+        return _deck_response(objective)
+
+    session = build_v4_session(
+        config=AppConfig(privacy_mode="PRIVATE", ollama_model="fake-local-model"),
+        database_path=tmp_path / "skyfall.db",
+        workspace_root=tmp_path / "workspaces",
+        ollama_generate=local_generator,
+    )
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    session.learning.build_recall_context = lambda _query: '{"episodes": [], "bad": true}'
+    proposal = session.propose(objective)
+    assert proposal.objective == objective
+    assert "recalled_memory" not in prompts[-1]
+    session.close()
