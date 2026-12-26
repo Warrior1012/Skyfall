@@ -4,7 +4,9 @@ import sqlite3
 
 import pytest
 
+from orchestrator.contracts import SkillSpec
 from orchestrator.learning import LearningError, LearningStore
+from orchestrator.registry import SkillRegistry
 from orchestrator.state import StateStore
 
 
@@ -390,10 +392,15 @@ def test_recall_context_uses_only_verified_facts_and_registered_skill_outcomes(t
     _, store = make_store(tmp_path)
     assert store.build_recall_context("PowerPoint presentation") is None
     store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
-    episode_id = store.record_episode(
-        task_kind="presentation_create", app_id="skyfall.v4", outcome="success",
-        summary="Registered skill presentation_create success in a V4 workflow.",
-        provenance="v4_skill_outcome",
+    registry = SkillRegistry((
+        SkillSpec(
+            name="presentation_create", version=1,
+            description="Create a presentation artifact.",
+        ),
+    ))
+    registry.freeze()
+    episode_id = store.record_registered_skill_outcome(
+        registry=registry, skill_name="presentation_create", outcome="success",
     )
     store.record_feedback(episode_id, rating=1)
     store.record_episode(
@@ -423,6 +430,38 @@ def test_recall_context_uses_only_verified_facts_and_registered_skill_outcomes(t
 
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     assert store.build_recall_context("Create a PowerPoint presentation") is None
+
+
+def test_generic_episode_cannot_claim_recall_eligible_skill_provenance(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    with pytest.raises(LearningError, match="reserved"):
+        store.record_episode(
+            task_kind="presentation_create", app_id="skyfall.v4",
+            outcome="success", summary="Fake trusted outcome.",
+            provenance="v4_skill_outcome",
+        )
+
+
+def test_recall_eligible_skill_outcome_requires_frozen_registered_skill(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    unfrozen = SkillRegistry((
+        SkillSpec(name="presentation_create", version=1, description="Create a deck."),
+    ))
+    with pytest.raises(LearningError, match="frozen"):
+        store.record_registered_skill_outcome(
+            registry=unfrozen, skill_name="presentation_create", outcome="success",
+        )
+
+    frozen = SkillRegistry((
+        SkillSpec(name="presentation_create", version=1, description="Create a deck."),
+    ))
+    frozen.freeze()
+    with pytest.raises(LearningError, match="not present"):
+        store.record_registered_skill_outcome(
+            registry=frozen, skill_name="unknown_skill", outcome="success",
+        )
 
 
 def test_recall_context_rejects_credential_like_queries(tmp_path):
