@@ -4,7 +4,7 @@
 
 ## What SLE is
 
-SLE is deployment-time learning through external memory and descriptive reusable-skill candidates. The initial milestone does not execute learned skills or register them as runtime capabilities. It does not fine-tune model weights, rewrite Skyfall source code, or bypass V4 policy. It uses the existing V4 `StateStore` SQLite file and adds isolated `sle_*` tables (currently SLE schema version 4).
+SLE is deployment-time learning through external memory and descriptive reusable-skill candidates. The initial milestone does not execute learned skills or register them as runtime capabilities. It does not fine-tune model weights, rewrite Skyfall source code, or bypass V4 policy. It uses the existing V4 `StateStore` SQLite file and adds isolated `sle_*` tables (currently SLE schema version 4). V4Session rejects an injected LearningStore whose path differs from the authoritative StateStore database.
 
 ## Implemented
 
