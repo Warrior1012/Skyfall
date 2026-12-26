@@ -500,7 +500,13 @@ def _handle_sle_command(session, line: str) -> bool:
                 f"Type APPROVE SKYFALL SKILL FOR RECALL {skill_id} to allow advisory planner recall > "
             ).strip()
             session.learning.approve_skill_for_recall(skill_id, confirmation=confirmation)
+            approved = session.learning.get_skill(skill_id)
             print("Skill approved for advisory planner recall only. It remains non-executable and is not registered.")
+            if approved is not None and approved.approved_at and approved.approved_spec_digest:
+                print(
+                    "Planner recall approval: user-approved advisory hint only "
+                    f"(registry={approved.registry_digest}, content_sha256={approved.approved_spec_digest})."
+                )
             return True
         if argument.startswith("retire "):
             if not session.learning.enabled:
