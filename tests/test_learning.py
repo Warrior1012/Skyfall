@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
@@ -1124,15 +1125,6 @@ def test_sle_v7_to_v8_migration_revokes_fact_verification_without_content_digest
     assert fact.verified_at is None
     assert fact.verified_by is None
     assert fact.verified_content_digest is None
-
-from __future__ import annotations
-
-import json
-
-from orchestrator.contracts import SkillSpec
-from orchestrator.learning import LearningStore
-from orchestrator.registry import SkillRegistry
-from orchestrator.state import StateStore
 
 
 def _verify(store: LearningStore, fact_id: str) -> None:
