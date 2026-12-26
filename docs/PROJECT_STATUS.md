@@ -101,3 +101,33 @@ The following repository-hygiene tasks are complete on the tracking branch:
 - **2026-12-26:** M21 secret-flow hardening completed for software scope on PR #28 head `34bb9767f170de41a35e4c4a572254a5a4cb822b`. Windows/Python 3.11 run #51829723178 passed **1,102 tests, 19 skipped, 0 failed**; focused M21 run #51829723190 passed **210**; focused M26/M27 passed **141**; packaging/install/upgrade/uninstall checks passed. Credential scanning remains heuristic, workspace binary contents are not universally DLP-scanned, historical node-less artifact metadata requires manual provenance review, Python/provider/OS copies cannot be reliably zeroized, and physical acceptance remains separate.
 - **2026-12-26:** M22 capture privacy and observation-integrity completed for software scope on PR #29 head `70407b67c17da072efc0b49da5bca252eba1a5f3`. Windows/Python 3.11 run #51830006522 passed **1,100 tests, 19 skipped, 0 failed**; focused M26/M27 passed **127**, focused M21 passed **81**, focused M22 passed **142**; packaging/install/upgrade/uninstall checks passed. Browser screenshot/OCR remains disabled until verified viewport-only capture exists; physical multi-monitor/DPI acceptance and OS/driver buffer zeroization remain unclaimed.
 - **2026-12-26:** M21 PR #28 merged into `integration/v4-release` as `8473570d8a2361ca2bc5857bca5210393450734b`; M22 PR #29 merged immediately afterwards as `5f86e20ea5bebf4e56c01cfa48f4c1dff1a42627`. Each PR's latest pre-merge Windows CI passed. The consolidated branch push triggered new Windows CI runs #51833861291 and #51833886477; their completion must be checked before treating the combined post-merge branch as green.
+
+## Skyfall Learning Engine (SLE) implementation status
+
+Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence below refers to PR #35 branch `agent/sle-foundation`; it must not be read as merged-release status.
+
+| SLE area | Status | Evidence / boundary |
+|---|---|---|
+| Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; V4 task outcome collector is generic and bounded. |
+| Episodic memory | **IMPLEMENTED** | Local SQLite episodes, provenance, bounded retrieval, 10,000-episode retention cap. |
+| Semantic memory | **IMPLEMENTED** | Confidence/provenance facts, explicit user verification and selective deletion. |
+| Procedural memory | **PARTIAL** | Versioned descriptive drafts and lifecycle metadata exist; skills are not executable or registered. |
+| Feedback loop | **IMPLEMENTED** | User's latest -1/0/+1 rating per episode is persisted and passed to local reflection as a weak signal, not verification. |
+| Local reflection | **IMPLEMENTED** | On-demand local Ollama path, strict JSON/duplicate-key rejection, bounded output and no cloud fallback. |
+| Skill validation | **PARTIAL** | Trusted validator callback, content-bound evidence digest and explicit promotion gate exist; no isolated application-level regression harness or rollback runner yet. |
+| Consent / privacy / forgetting | **IMPLEMENTED** | Default-off collection, individual episode/fact forget controls and confirmed erase-all; no raw screen/audio/transcript storage. |
+| Retrieval quality | **PARTIAL** | Bounded SQLite filters/LIKE; no FTS5 or embeddings. These should be benchmark-driven, not added speculatively. |
+| Migration compatibility | **PARTIAL** | SLE schema v1→v3 migration and idempotence tests exist; upgrade testing against a representative populated pre-SLE V4 database remains required. |
+| Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
+| Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
+
+### SLE-02 implementation record — 2026-12-26
+
+- Added schema v3 feedback storage: one latest user rating per episode, linked with foreign-key cascade.
+- Added selective episode/fact forgetting, explicit fact verification and skill retirement controls. Selective forgetting remains available when learning is paused.
+- Added CLI controls for feedback, verification, selective deletion and retirement.
+- Restricted skill drafts to a small descriptive schema; execution authority is forced to `none` and PolicyGate remains mandatory.
+- Skill-validation commit now rechecks consent and the exact draft content; evidence digest binds skill ID, canonical specification and supplied evidence.
+- Added retention cap for episodes and expanded reflection/tests/documentation.
+- No learned skill is executed, auto-registered or allowed to bypass V4 planning, observation freshness, approvals or PolicyGate.
+- CI on the final head and physical Windows checks remain open gates.
