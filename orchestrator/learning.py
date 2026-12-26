@@ -142,10 +142,17 @@ class LearningStore:
         with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
             con.execute(
+                """UPDATE sle_skills SET approved_at=NULL,approved_by=NULL
+                   WHERE approved_at IS NOT NULL
+                     AND (registry_digest IS NULL OR registry_digest<>?)""",
+                (registry.digest,),
+            )
+            # Legacy promoted states were not advisory approvals; demote them
+            # on a registry change so no old "active" status looks executable.
+            con.execute(
                 """UPDATE sle_skills SET
                        status=CASE WHEN validation_evidence IS NOT NULL AND validated_at IS NOT NULL
-                                   THEN 'validated' ELSE 'draft' END,
-                       approved_at=NULL,approved_by=NULL
+                                   THEN 'validated' ELSE 'draft' END
                    WHERE status='active'
                      AND (registry_digest IS NULL OR registry_digest<>?)""",
                 (registry.digest,),
