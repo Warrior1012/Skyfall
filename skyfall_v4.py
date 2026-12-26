@@ -294,7 +294,7 @@ def _handle_memory_command(memory, line: str) -> bool:
         return False
 
     if command == ":help":
-        print("Commands: :voice, :hybrid <task>, :learn [on|off|episodes|reflect|facts|skills|erase], :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
+        print("Commands: :voice, :hybrid <task>, :learn [status|on|off|episodes|reflect|feedback|facts|verify|forget|skills|retire|erase], :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
         return True
     if memory is None:
         print("Local memory is unavailable on this SQLite build; no notes were stored.")
@@ -422,7 +422,7 @@ def _handle_sle_command(session, line: str) -> bool:
             return True
         if argument.startswith("verify "):
             fact_id = argument.partition(" ")[2].strip()
-            confirmation = input("Type VERIFY SKYFALL FACT to mark this fact as user-verified > ").strip()
+            confirmation = input(f"Type VERIFY SKYFALL FACT {fact_id} to mark this fact as user-verified > ").strip()
             session.learning.verify_fact(fact_id, confirmation=confirmation)
             print("Fact marked as user-verified.")
             return True
@@ -436,8 +436,11 @@ def _handle_sle_command(session, line: str) -> bool:
             elif kind == "fact" and item_id:
                 confirmation = input(f"Type FORGET SKYFALL FACT {item_id} to delete it > ").strip()
                 removed = session.learning.forget_fact(item_id, confirmation=confirmation)
+            elif kind == "skill" and item_id:
+                confirmation = input(f"Type FORGET SKYFALL SKILL {item_id} to delete it > ").strip()
+                removed = session.learning.forget_skill(item_id, confirmation=confirmation)
             else:
-                print("Usage: :learn forget <episode|fact> <id>")
+                print("Usage: :learn forget <episode|fact|skill> <id>")
                 return True
             print("SLE record deleted." if removed else "No matching SLE record.")
             return True
@@ -460,7 +463,7 @@ def _handle_sle_command(session, line: str) -> bool:
             session.learning.erase_all(confirmation=confirmation)
             print("SLE data erased and learning disabled.")
             return True
-        print("Usage: :learn [status|on|off|episodes|reflect <episode-id>|facts <query>|feedback <episode-id> <helpful|neutral|unhelpful>|verify <fact-id>|forget <episode|fact> <id>|skills [status]|retire <skill-id>|erase]")
+        print("Usage: :learn [status|on|off|episodes|reflect <episode-id>|facts <query>|feedback <episode-id> <helpful|neutral|unhelpful>|verify <fact-id>|forget <episode|fact|skill> <id>|skills [status]|retire <skill-id>|erase]")
         return True
     except Exception as exc:
         print(f"SLE command not completed: {type(exc).__name__}: {exc}")
