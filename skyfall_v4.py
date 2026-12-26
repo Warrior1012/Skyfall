@@ -410,6 +410,19 @@ def _handle_sle_command(session, line: str) -> bool:
             if not facts:
                 print("No matching SLE facts.")
             return True
+        if argument == "fact-add":
+            print("Add a local fact. It will remain unverified until you review it.")
+            subject = input("Subject > ").strip()
+            predicate = input("Predicate > ").strip()
+            object_text = input("Fact / value > ").strip()
+            fact_id = session.learning.add_fact(
+                subject=subject, predicate=predicate, object_text=object_text,
+                confidence=0.5, provenance="user_manual",
+            )
+            print(f"Unverified fact added: {fact_id}")
+            print(f"Review it with :learn facts {subject}")
+            print(f"Verify it with :learn verify {fact_id}")
+            return True
         if argument.startswith("feedback "):
             _, _, details = argument.partition(" ")
             episode_id, _, rating_text = details.partition(" ")
@@ -477,7 +490,7 @@ def _handle_sle_command(session, line: str) -> bool:
             session.learning.erase_all(confirmation=confirmation)
             print("SLE data erased and learning disabled.")
             return True
-        print("Usage: :learn [status|on|off|episodes [task-kind]|reflect <episode-id>|facts <query>|feedback <episode-id> <helpful|neutral|unhelpful>|verify <fact-id>|forget <episode|fact|skill> <id>|skills [status]|retire <skill-id>|erase]")
+        print("Usage: :learn [status|on|off|episodes [task-kind]|reflect <episode-id>|facts <query>|fact-add|feedback <episode-id> <helpful|neutral|unhelpful>|verify <fact-id>|forget <episode|fact|skill> <id>|skills [status]|retire <skill-id>|erase]")
         return True
     except Exception as exc:
         print(f"SLE command not completed: {type(exc).__name__}: {exc}")
