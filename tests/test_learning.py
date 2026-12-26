@@ -208,6 +208,68 @@ def test_skill_spec_rejects_unknown_execution_fields(tmp_path):
         )
 
 
+def test_skill_procedure_text_rejects_code_commands_urls_and_raw_coordinates(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    unsafe_steps = (
+        "powershell.exe -Command Remove-Item test.txt",
+        "Run python -c import os",
+        "Use curl https://example.invalid",
+        "Click at 120, 340",
+        "Execute SELECT name FROM users",
+        "Write this JavaScript: function runTask()",
+        "Open www.example.invalid for the workflow",
+    )
+    for index, step in enumerate(unsafe_steps):
+        with pytest.raises(LearningError, match="descriptive text"):
+            store.create_skill_draft(
+                name=f"unsafe_workflow_{index}",
+                specification={"preconditions": ["app is ready"], "steps": [step]},
+                confidence=0.2, provenance="user_manual",
+            )
+
+    safe_id = store.create_skill_draft(
+        name="safe_workflow",
+        specification={
+            "preconditions": ["the presentation is open"],
+            "steps": ["choose the export menu", "select PDF format"],
+            "postconditions": ["the exported file is visible"],
+        },
+        confidence=0.7, provenance="user_manual",
+    )
+    assert store.get_skill(safe_id) is not None
+
+
+def test_approval_revalidates_descriptive_procedure_text_from_storage(tmp_path):
+    state, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    registry = SkillRegistry((
+        SkillSpec(name="presentation_create", version=1, description="Create a presentation artifact."),
+    ))
+    registry.freeze()
+    store.bind_trusted_registry(registry)
+    skill_id = store.create_skill_draft(
+        name="presentation_workflow",
+        specification={"preconditions": ["presentation is open"], "steps": ["choose the export menu"]},
+        confidence=0.5, provenance="user_manual",
+    )
+    with sqlite3.connect(state.path) as con:
+        con.execute(
+            """UPDATE sle_skills
+               SET specification_json=REPLACE(
+                   specification_json,
+                   'choose the export menu',
+                   'powershell.exe -Command Remove-Item'
+               )
+               WHERE skill_id=?""",
+            (skill_id,),
+        )
+    with pytest.raises(LearningError, match="descriptive text"):
+        store.approve_skill_for_recall(
+            skill_id, confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
+        )
+
+
 def test_skill_validation_rechecks_consent_before_commit(tmp_path):
     _, store = make_store(tmp_path)
     store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
