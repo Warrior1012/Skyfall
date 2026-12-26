@@ -253,6 +253,7 @@ def test_approval_revalidates_descriptive_procedure_text_from_storage(tmp_path):
         specification={"preconditions": ["presentation is open"], "steps": ["choose the export menu"]},
         confidence=0.5, provenance="user_manual",
     )
+    reviewed_specification = store.get_skill(skill_id).specification
     with sqlite3.connect(state.path) as con:
         con.execute(
             """UPDATE sle_skills
@@ -266,7 +267,8 @@ def test_approval_revalidates_descriptive_procedure_text_from_storage(tmp_path):
         )
     with pytest.raises(LearningError, match="descriptive text"):
         store.approve_skill_for_recall(
-            skill_id, confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
+            skill_id, expected_specification=reviewed_specification,
+            confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
         )
 
 
@@ -784,7 +786,7 @@ def test_approved_skill_recall_requires_explicit_user_approval(tmp_path):
             confirmation="APPROVE SKYFALL SKILL FOR RECALL wrong-id",
         )
     store.approve_skill_for_recall(
-        skill_id,
+        skill_id, expected_specification=store.get_skill(skill_id).specification,
         confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
     )
     record = store.get_skill(skill_id)
