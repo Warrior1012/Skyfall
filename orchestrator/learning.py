@@ -275,7 +275,22 @@ class LearningStore:
                 (episode_id, kind, app, outcome, summary_text, reason,
                  json.dumps(clean_tags), source, now),
             )
-            # Keep episodic storage bounded on disk. Feedback is removed by FK cascade.
+            # Keep episodic storage bounded on disk. Feedback is removed by FK
+            # cascade; reflection-derived facts/skills are removed with their source.
+            con.execute(
+                """DELETE FROM sle_facts WHERE provenance IN (
+                       SELECT 'local_reflection:' || episode_id FROM sle_episodes
+                       ORDER BY created_at DESC, episode_id DESC LIMIT -1 OFFSET ?
+                   )""",
+                (_MAX_EPISODES,),
+            )
+            con.execute(
+                """DELETE FROM sle_skills WHERE provenance IN (
+                       SELECT 'local_reflection:' || episode_id FROM sle_episodes
+                       ORDER BY created_at DESC, episode_id DESC LIMIT -1 OFFSET ?
+                   )""",
+                (_MAX_EPISODES,),
+            )
             con.execute(
                 """DELETE FROM sle_episodes WHERE episode_id IN (
                        SELECT episode_id FROM sle_episodes
