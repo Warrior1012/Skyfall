@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 
 from config import AppConfig
-from orchestrator.app import TaskProposal, V4Session, build_skill_system, build_v4_session
+from orchestrator.app import TaskProposal, build_skill_system, build_v4_session
 from orchestrator.contracts import RiskLevel
 from safety import SafetyGate
 from orchestrator.skills.base import CancellationToken
