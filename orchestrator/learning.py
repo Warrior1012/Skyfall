@@ -757,7 +757,7 @@ class LearningStore:
                 if not isinstance(values, list) or (field in {"preconditions", "steps"} and not 1 <= len(values) <= 8) or len(values) > 8:
                     raise LearningError(f"Skill {field} must be a bounded list.")
                 normalized[field] = [
-                    _bounded_text(value, f"skill {field}", 240) for value in values
+                    _bounded_procedure_text(value, f"skill {field}", 240) for value in values
                 ]
             if "app_scope" in normalized:
                 normalized["app_scope"] = _bounded_text(normalized["app_scope"], "skill app_scope", 96)
