@@ -130,6 +130,30 @@ def test_reflection_rejects_command_like_procedure_without_partial_fact_writes(t
     assert store.list_skills() == ()
 
 
+def test_reflection_rejects_command_like_procedure_without_partial_fact_writes(tmp_path):
+    store, episode_id = _enabled_store(tmp_path)
+    response = {
+        "facts": [{
+            "subject": "presentation",
+            "predicate": "uses",
+            "object": "must not be stored when candidate is unsafe",
+            "confidence": 0.6,
+        }],
+        "skill": {
+            "name": "unsafe_presentation_workflow",
+            "preconditions": ["ready"],
+            "steps": ["powershell.exe -Command Remove-Item test.txt"],
+            "postconditions": ["done"],
+            "app_scope": "skyfall.v4",
+        },
+    }
+    engine = LocalReflectionEngine(store, lambda *_a, **_k: json.dumps(response))
+    with pytest.raises(ReflectionError, match="not committed"):
+        engine.reflect_episode(episode_id)
+    assert store.search_facts(query="must not be stored") == ()
+    assert store.list_skills() == ()
+
+
 def test_reflection_storage_cap_failure_is_atomic(tmp_path, monkeypatch):
     store, episode_id = _enabled_store(tmp_path)
     monkeypatch.setattr("orchestrator.learning._MAX_FACTS", 1)
