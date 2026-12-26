@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from config import AppConfig
 from orchestrator.app import TaskProposal, build_skill_system, build_v4_session
+from orchestrator.bounded_loop import LoopMetrics, LoopResult
 from orchestrator.contracts import RiskLevel
 from safety import SafetyGate
 from orchestrator.skills.base import CancellationToken
@@ -166,6 +167,44 @@ def test_sle_records_only_trusted_terminal_per_skill_outcomes(tmp_path):
     assert len(failures) == 1 and failures[0].outcome == "failure"
     assert unknown == ()
     assert len(overall) == 1 and overall[0].outcome == "failure"
+
+
+def test_sle_records_only_host_confirmed_hybrid_completion_metadata(tmp_path):
+    session = build_v4_session(
+        config=AppConfig(privacy_mode="PRIVATE", ollama_model="fake-local-model"),
+        database_path=tmp_path / "skyfall.db",
+        workspace_root=tmp_path / "workspaces",
+        ollama_generate=lambda *_args, **_kwargs: "{}",
+    )
+    metrics = LoopMetrics(
+        total_ms=250, observations=3, proposals=2, dispatched=2, replans=0, retries=0,
+    )
+    completed = LoopResult(
+        status="completed", steps=2, pending_proposal_id=None, error_code=None,
+        reason="host verifier confirmed completion", results=(), metrics=metrics,
+    )
+    assert session.record_hybrid_learning_outcome(completed) is False
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    assert session.record_hybrid_learning_outcome(completed) is True
+    episodes = session.search_learning(task_kind="hybrid_task")
+    assert len(episodes) == 1
+    assert episodes[0].app_id == "skyfall.hybrid"
+    assert episodes[0].outcome == "success"
+    assert "steps=2" in episodes[0].summary
+    assert "dispatches=2" in episodes[0].summary
+    assert "replans=0" in episodes[0].summary
+    assert episodes[0].provenance == "v4_hybrid_result"
+    for status in (
+        "dry_run", "outcome_unknown", "stopped", "failed", "blocked",
+        "step_limit", "replan_limit", "awaiting_completion_check", "awaiting_approval",
+    ):
+        result = LoopResult(
+            status=status, steps=2, pending_proposal_id=None, error_code="E_TEST",
+            reason="not a verified completion", results=(), metrics=metrics,
+        )
+        assert session.record_hybrid_learning_outcome(result) is False
+    assert len(session.search_learning(task_kind="hybrid_task")) == 1
+    session.close()
 
 
 def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_path):

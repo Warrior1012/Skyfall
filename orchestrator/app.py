@@ -112,6 +112,36 @@ class V4Session:
         engine = LocalReflectionEngine(self.learning, self.planner.generate_bounded_text)
         return engine.reflect_episode(episode_id)
 
+    def record_hybrid_learning_outcome(self, result: object) -> bool:
+        """Record only a host-confirmed successful hybrid UIA task, as metadata."""
+        from .bounded_loop import LoopResult
+
+        if not isinstance(result, LoopResult) or result.status != "completed":
+            return False
+        metrics = result.metrics
+        counters = (result.steps, metrics.dispatched, metrics.replans)
+        if any(type(value) is not int for value in counters):
+            return False
+        steps, dispatches, replans = counters
+        if not (0 <= steps <= 20 and 0 <= dispatches <= 20 and 0 <= replans <= 3):
+            return False
+        try:
+            if not self.learning.enabled:
+                return False
+            self.learning.record_episode(
+                task_kind="hybrid_task", app_id="skyfall.hybrid", outcome="success",
+                summary=(
+                    "Host-confirmed hybrid UIA completion; "
+                    f"steps={steps}; dispatches={dispatches}; replans={replans}."
+                ),
+                tags=("v4", "hybrid", "host_verified"),
+                provenance="v4_hybrid_result",
+            )
+            return True
+        except Exception:
+            # SLE is non-authoritative: storage errors never change task results.
+            return False
+
     def _record_learning_outcome(
         self, proposal: TaskProposal, *, outcome: str,
         completed_nodes: tuple[str, ...], failed_node: str | None = None,

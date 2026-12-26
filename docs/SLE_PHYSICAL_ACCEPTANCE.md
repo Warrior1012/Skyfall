@@ -25,6 +25,9 @@
 4. Expected: a generic plan episode and a terminal skill outcome episode exist. The skill episode names the registered skill and its result, not the user's natural-language objective, node parameters, artifact contents or screen data.
 5. Run one deliberately invalid/non-sensitive task that produces a terminal skill failure. Confirm only the definitely failed registered skill is recorded as failed.
 6. Cancel another task or interrupt the test runtime. Expected: cancellation, paused, interrupted and exceptional exits do not create a success/failure learning episode.
+7. In a disposable, non-sensitive test application, exercise `:hybrid <task>` in DRY_RUN. Expected: no hybrid success episode is created.
+8. Exercise one harmless LIVE hybrid action with the target app visible, Stop controls active and the required approval flow followed. Type `DONE` only after independently checking the requested result. Expected: exactly one `hybrid_task` success episode is added, containing only step/dispatch/replan counters and fixed identifiers.
+9. Repeat with a stopped, failed, pending or outcome-unknown run. Expected: no additional hybrid success episode is recorded. Never use a secret-bearing or confidential window for this test.
 
 ## 3. Feedback and local reflection
 

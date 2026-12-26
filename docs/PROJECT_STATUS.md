@@ -110,6 +110,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 |---|---|---|
 | Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; bounded generic plan and frozen-registry skill outcomes; planner-eligible provenance is reserved to the exact frozen registry instance bound to the owning V4 session. Paused/interrupted/exceptional outcomes are skipped. |
 | Episodic memory | **IMPLEMENTED** | Local SQLite plan and frozen-registry per-skill outcomes, provenance, bounded recall into future proposals scoped to the current registry digest, 10,000-episode, 20,000-fact and 5,000-skill storage caps. |
+| Hybrid UIA outcome capture | **IMPLEMENTED** | Only a `LoopResult.status=="completed"` from the host loop is recorded; in the CLI, completion requires the explicit host `DONE` confirmation. Dry-run, stopped, failed, blocked, awaiting-approval/completion, step/replan-limited and outcome-unknown results are ignored. The episode stores fixed identifiers and aggregate step/dispatch/replan counters only. | No action-level procedures or screen/action data are learned from hybrid UIA; richer capture needs a separately reviewed privacy and verification contract. |
 | Semantic memory | **IMPLEMENTED** | Reflection/user-authored confidence/provenance facts; preview-bound verification stores a canonical content SHA-256; recall rechecks content and ignores edited facts. Legacy/unbound approvals are revoked on migration. |
 | Procedural memory | **PARTIAL** | Versioned descriptive candidates can be user-approved for bounded advisory planner recall, bound to current registry digest and canonical specification SHA-256; registry changes or spec edits revoke approval eligibility. No sandboxed app-level replay/rollback harness exists; candidates remain non-executable and are not registered. |
 | Feedback loop | **IMPLEMENTED** | User's latest -1/0/+1 rating per episode is persisted and passed to local reflection as a weak signal, not verification. |
@@ -121,7 +122,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
 
-### SLE-02–SLE-05 implementation record — 2026-12-26
+### SLE-02–SLE-06 implementation record — 2026-12-26
 
 - Added schema v3 feedback storage, schema v4 separate fact-verification metadata, and schema v7 re-review of advisory procedures under descriptive-only text rules; original fact source provenance is retained, and legacy verification flags are downgraded unless the explicit metadata exists.
 - Added selective episode/fact/skill forgetting, explicit fact verification, read-only skill inspection and skill retirement controls. Selective forgetting remains available when learning is paused.
@@ -134,4 +135,5 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 - Added bounded planner recall using relevant registered-skill episodes, user-verified facts and explicitly user-approved descriptive skill candidates; all recall is separately schema-validated, marked untrusted, never alters the objective/registry/policy, and is dropped fail-open if invalid.
 - Added local reflection and planner recall tests including duplicate-key/malformed context, prompt-injection-like content and off-state behavior.
 - The automatic collector intentionally stores only per-skill terminal outcome evidence; deeper step/postcondition traces need a separate privacy review.
+- Added host-confirmed hybrid UIA outcome capture to the CLI integration. Only a completed loop accepted by the host completion verifier creates a fixed-metadata success episode; dry-run, pending, failed, stopped and uncertain outcomes are ignored.
 - CI on the final head and physical Windows checks remain open gates.
