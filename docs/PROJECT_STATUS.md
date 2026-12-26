@@ -117,7 +117,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Skill validation | **PARTIAL** | Trusted validator callback, content-bound evidence digest and explicit promotion gate exist; no isolated application-level regression harness or rollback runner yet. |
 | Consent / privacy / forgetting | **IMPLEMENTED** | Default-off collection, individual episode/fact/skill forget controls and confirmed erase-all; no raw screen/audio/transcript storage. |
 | Retrieval quality | **PARTIAL** | Bounded token/alias matching plus SQLite LIKE; verified facts and registered skill outcomes are passed to planner as untrusted JSON context. No FTS5 or embeddings. These should be benchmark-driven, not added speculatively. |
-| Migration compatibility | **PARTIAL** | SLE schema v1→v4 migration and idempotence tests exist; legacy verified flags without explicit user metadata are downgraded on upgrade; upgrade testing against a representative populated pre-SLE V4 database remains required. |
+| Migration compatibility | **PARTIAL** | SLE schema v1→v4 migration and idempotence tests exist; V4 rejects split-brain LearningStore paths; legacy verified flags without explicit user metadata are downgraded on upgrade; upgrade testing against a representative populated pre-SLE V4 database remains required. |
 | Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
 
