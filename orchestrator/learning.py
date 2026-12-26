@@ -212,6 +212,11 @@ class LearningStore:
                     con.execute("ALTER TABLE sle_facts ADD COLUMN verified_at TEXT")
                 if "verified_by" not in fact_columns:
                     con.execute("ALTER TABLE sle_facts ADD COLUMN verified_by TEXT")
+                # Earlier schemas could mark facts verified without a distinct
+                # user review record. Do not silently trust those legacy flags.
+                con.execute(
+                    "UPDATE sle_facts SET verified=0,verified_at=NULL,verified_by=NULL"
+                )
                 con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(4,?)", (_now(),))
             con.commit()
         except Exception:
