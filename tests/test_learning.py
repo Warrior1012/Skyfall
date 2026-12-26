@@ -79,10 +79,13 @@ def test_skill_draft_is_not_active_until_explicit_promotion(tmp_path):
     )
     assert store.list_skills(status="draft")[0].skill_id == skill_id
     with pytest.raises(LearningError):
-        store.promote_skill(skill_id, regression_passed=False,
-                            confirmation="PROMOTE SKYFALL SKILL")
-    store.promote_skill(skill_id, regression_passed=True,
-                        confirmation="PROMOTE SKYFALL SKILL")
+        store.promote_skill(skill_id, confirmation="PROMOTE SKYFALL SKILL")
+    evidence = store.validate_skill(
+        skill_id, validator=lambda spec: "preconditions" in spec and "steps" in spec,
+        evidence="local deterministic regression suite passed",
+    )
+    assert len(evidence) == 64
+    store.promote_skill(skill_id, confirmation="PROMOTE SKYFALL SKILL")
     assert store.list_skills(status="active")[0].skill_id == skill_id
 
 
