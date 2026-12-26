@@ -58,7 +58,24 @@ def test_sle_cli_can_verify_fact_with_explicit_confirmation(tmp_path, monkeypatc
         subject="notepad", predicate="supports", object_text="plain text",
         confidence=0.4, provenance="local_reflection",
     )
-    monkeypatch.setattr("builtins.input", lambda _prompt: "VERIFY SKYFALL FACT")
+    monkeypatch.setattr("builtins.input", lambda _prompt: f"VERIFY SKYFALL FACT {fact_id}")
     assert _handle_sle_command(session, f":learn verify {fact_id}") is True
     assert session.learning.search_facts(query="notepad")[0].verified is True
     assert "user-verified" in capsys.readouterr().out
+
+
+def test_sle_cli_can_forget_skill_with_exact_id_confirmation(tmp_path, monkeypatch, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    skill_id = session.learning.create_skill_draft(
+        name="temporary_skill",
+        specification={"preconditions": ["ready"], "steps": ["use a menu"]},
+        confidence=0.3,
+        provenance="local_reflection",
+    )
+    monkeypatch.setattr(
+        "builtins.input", lambda _prompt: f"FORGET SKYFALL SKILL {skill_id}"
+    )
+    assert _handle_sle_command(session, f":learn forget skill {skill_id}") is True
+    assert session.learning.list_skills() == ()
+    assert "deleted" in capsys.readouterr().out
