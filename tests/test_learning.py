@@ -669,15 +669,26 @@ def test_skill_recall_approval_requires_the_current_registry_digest(tmp_path):
             description="Revised presentation contract.",
         ),
     ))
+    registry_v1_approval = store.get_skill(skill_id)
+    assert registry_v1_approval.status == "draft"
+    store.approve_skill_for_recall(
+        skill_id,
+        confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
+    )
+    assert store.get_skill(skill_id).status == "active"
+
     registry_v2.freeze()
     restarted_store = LearningStore(state)
     restarted_store.bind_trusted_registry(registry_v2)
+    demoted = restarted_store.get_skill(skill_id)
+    assert demoted.status == "draft"
+    assert demoted.approved_at is None
+    assert demoted.approved_by is None
     with pytest.raises(LearningError, match="different registry"):
         restarted_store.approve_skill_for_recall(
             skill_id,
             confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
         )
-    assert restarted_store.get_skill(skill_id).status == "draft"
 
 
 def test_approved_skill_recall_requires_explicit_user_approval(tmp_path):
