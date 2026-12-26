@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .secret_vault import contains_credential_material
 
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 _MAX_SUMMARY = 2000
 _MAX_REASON = 1000
 _MAX_TAGS = 16
@@ -79,6 +79,7 @@ class SkillRecord:
     registry_digest: str | None = None
     approved_at: str | None = None
     approved_by: str | None = None
+    approved_spec_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,16 @@ class LearningStore:
                     "CREATE INDEX IF NOT EXISTS idx_sle_skills_recall ON sle_skills(status,registry_digest,approved_at DESC)"
                 )
                 con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(5,?)", (_now(),))
+            if current < 6:
+                skill_columns = {row["name"] for row in con.execute("PRAGMA table_info(sle_skills)")}
+                if "approved_spec_digest" not in skill_columns:
+                    con.execute("ALTER TABLE sle_skills ADD COLUMN approved_spec_digest TEXT")
+                # Earlier approvals were not cryptographically bound to the exact
+                # reviewed specification. Require explicit re-review after upgrade.
+                con.execute(
+                    "UPDATE sle_skills SET approved_at=NULL,approved_by=NULL,approved_spec_digest=NULL"
+                )
+                con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(6,?)", (_now(),))
             con.commit()
         except Exception:
             con.rollback()
@@ -870,11 +881,19 @@ class LearningStore:
                     _bounded_text(value, f"skill {field}", 240)
             if specification.get("app_scope") is not None:
                 _bounded_text(specification["app_scope"], "skill app_scope", 96)
+            canonical_specification = json.dumps(
+                specification, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            approved_spec_digest = hashlib.sha256(
+                canonical_specification.encode("utf-8")
+            ).hexdigest()
             changed = con.execute(
-                """UPDATE sle_skills SET approved_at=?,approved_by='user'
+                """UPDATE sle_skills SET approved_at=?,approved_by='user',
+                       approved_spec_digest=?
                    WHERE skill_id=? AND status IN ('draft','validated')
                      AND registry_digest=?""",
-                (now, skill_id, registry.digest),
+                (now, approved_spec_digest, skill_id, registry.digest),
             ).rowcount
             if changed != 1:
                 raise LearningError("Skill candidate changed during approval; review it again.")
@@ -1039,9 +1058,10 @@ class LearningStore:
             ).fetchall()
             if registry is not None and registry.frozen:
                 approved_skill_rows = con.execute(
-                    """SELECT name,version,specification_json
+                    """SELECT name,version,specification_json,approved_spec_digest
                        FROM sle_skills
                        WHERE approved_at IS NOT NULL AND approved_by='user'
+                         AND approved_spec_digest IS NOT NULL
                          AND status IN ('draft','validated') AND registry_digest=?
                          AND (""" + skill_terms + """)
                        ORDER BY approved_at DESC,confidence DESC LIMIT 3""",
@@ -1073,7 +1093,17 @@ class LearningStore:
                 not isinstance(specification, dict)
                 or specification.get("execution_authority") != "none"
                 or specification.get("requires_policy_gate") is not True
+                or contains_credential_material(specification)
             ):
+                continue
+            canonical_specification = json.dumps(
+                specification, ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            current_spec_digest = hashlib.sha256(
+                canonical_specification.encode("utf-8")
+            ).hexdigest()
+            if current_spec_digest != row["approved_spec_digest"]:
                 continue
             approved_templates.append({
                 "name": row["name"],
@@ -1119,6 +1149,7 @@ class LearningStore:
             json.loads(row["specification_json"]), row["confidence"],
             row["provenance"], row["created_at"],
             row["registry_digest"], row["approved_at"], row["approved_by"],
+            row["approved_spec_digest"],
         )
 
     def list_skills(self, *, status: str | None = None, limit: int = 25) -> tuple[SkillRecord, ...]:
