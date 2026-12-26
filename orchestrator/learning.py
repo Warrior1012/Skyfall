@@ -1225,7 +1225,8 @@ class LearningStore:
             ).fetchall()
             if registry is not None and registry.frozen:
                 approved_skill_rows = con.execute(
-                    """SELECT name,version,specification_json,approved_spec_digest
+                    """SELECT name,version,specification_json,approved_spec_digest,
+                              confidence,approved_at
                        FROM sle_skills
                        WHERE approved_at IS NOT NULL AND approved_by='user'
                          AND approved_spec_digest IS NOT NULL
