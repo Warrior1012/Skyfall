@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .secret_vault import contains_credential_material
 
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
 _MAX_SUMMARY = 2000
 _MAX_REASON = 1000
 _MAX_TAGS = 16
@@ -316,6 +316,13 @@ class LearningStore:
                     "UPDATE sle_skills SET approved_at=NULL,approved_by=NULL,approved_spec_digest=NULL"
                 )
                 con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(6,?)", (_now(),))
+            if current < 7:
+                # v7 introduces stricter descriptive-only procedure text checks.
+                # Candidates approved before those checks must be reviewed again.
+                con.execute(
+                    "UPDATE sle_skills SET approved_at=NULL,approved_by=NULL,approved_spec_digest=NULL"
+                )
+                con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(7,?)", (_now(),))
             con.commit()
         except Exception:
             con.rollback()
@@ -1143,6 +1150,18 @@ class LearningStore:
                 or specification.get("requires_policy_gate") is not True
                 or contains_credential_material(specification)
             ):
+                continue
+            try:
+                for field in ("preconditions", "steps", "postconditions"):
+                    values = specification.get(field, [])
+                    minimum = 1 if field == "steps" else 0
+                    if not isinstance(values, list) or not minimum <= len(values) <= 8:
+                        raise LearningError("Approved procedure list is invalid.")
+                    for value in values:
+                        _bounded_procedure_text(value, f"approved skill {field}", 240)
+                if specification.get("app_scope") is not None:
+                    _bounded_text(specification["app_scope"], "approved skill app_scope", 96)
+            except LearningError:
                 continue
             canonical_specification = json.dumps(
                 specification, ensure_ascii=False, sort_keys=True,
