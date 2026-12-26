@@ -13,6 +13,7 @@ import json
 import re
 import sqlite3
 from contextlib import contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
 from itertools import islice
@@ -130,6 +131,18 @@ class LearningStore:
         finally:
             con.close()
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        con = self._connect()
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
     def _migrate(self) -> None:
         con = self._connect()
         try:
@@ -194,7 +207,7 @@ class LearningStore:
         expected = "ENABLE SKYFALL LEARNING" if enabled else "DISABLE SKYFALL LEARNING"
         if confirmation != expected:
             raise LearningError(f"Type {expected!r} to change SLE consent.")
-        with self._connect() as con:
+        with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
             con.execute("UPDATE sle_settings SET value=? WHERE key='enabled'",
                         ("1" if enabled else "0",))
@@ -268,6 +281,8 @@ class LearningStore:
                  confirmation: str | None = None) -> str:
         if type(verified) is not bool or type(confidence) not in {int, float} or not 0 <= confidence <= 1:
             raise LearningError("Fact confidence/verification is invalid.")
+        if verified and confirmation != "VERIFY SKYFALL FACT":
+            raise LearningError("Explicit typed verification confirmation is required.")
         if verified and confirmation != "VERIFY SKYFALL FACT":
             raise LearningError("Explicit typed verification confirmation is required.")
         values = (
