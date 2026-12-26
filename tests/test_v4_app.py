@@ -234,7 +234,10 @@ def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_pa
     assert approved_proposal.objective == objective
     assert "presentation_workflow" in prompts[-1]
     assert "use the registered presentation skill" in prompts[-1]
-    assert "not executable" in prompts[-1] or "not executable" in prompts[0]
+    approved_record = session.learning.get_skill(candidate_id)
+    assert approved_record.status == "draft"
+    assert approved_record.approved_by == "user"
+    assert "must never be copied as direct execution steps" in prompts[-1]
 
     session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     proposal_without_recall = session.propose(objective)
