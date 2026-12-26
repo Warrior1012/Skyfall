@@ -111,13 +111,13 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; bounded generic plan and frozen-registry skill outcomes; planner-eligible provenance is reserved to the exact frozen registry instance bound to the owning V4 session. Paused/interrupted/exceptional outcomes are skipped. |
 | Episodic memory | **IMPLEMENTED** | Local SQLite plan and frozen-registry per-skill outcomes, provenance, bounded recall into future proposals scoped to the current registry digest, 10,000-episode, 20,000-fact and 5,000-skill storage caps. |
 | Semantic memory | **IMPLEMENTED** | Reflection/user-authored confidence/provenance facts, explicit verification metadata, selective deletion and verified-fact proposal recall; rows lacking matching user/timestamp metadata are treated as unverified. |
-| Procedural memory | **PARTIAL** | Versioned descriptive candidates and lifecycle metadata exist; read-only specification inspection is available; there is no sandboxed regression/rollback harness and skills are not executable or registered. |
+| Procedural memory | **PARTIAL** | Versioned descriptive candidates can be user-approved for bounded advisory planner recall, scoped to the current registry digest. No sandboxed app-level replay/rollback harness exists; candidates remain non-executable and are not registered. |
 | Feedback loop | **IMPLEMENTED** | User's latest -1/0/+1 rating per episode is persisted and passed to local reflection as a weak signal, not verification. |
 | Local reflection | **IMPLEMENTED** | On-demand local Ollama path, strict JSON/duplicate-key rejection, bounded output and no cloud fallback. |
 | Skill validation | **PARTIAL** | Trusted validator callback, content-bound evidence digest and explicit promotion gate exist; no isolated application-level regression harness or rollback runner yet. |
 | Consent / privacy / forgetting | **IMPLEMENTED** | Default-off collection, individual episode/fact/skill forget controls and confirmed erase-all; no raw screen/audio/transcript storage. |
 | Retrieval quality | **PARTIAL** | Bounded token/alias matching plus SQLite LIKE; verified facts and registered skill outcomes are passed to planner as untrusted JSON context. No FTS5 or embeddings. These should be benchmark-driven, not added speculatively. |
-| Migration compatibility | **PARTIAL** | SLE schema v1→v4 migration and idempotence tests exist; V4 rejects split-brain LearningStore paths; legacy verified flags without explicit user metadata are downgraded on upgrade; upgrade testing against a representative populated pre-SLE V4 database remains required. |
+| Migration compatibility | **PARTIAL** | SLE schema v1→v5 migration and idempotence tests exist; V4 rejects split-brain LearningStore paths; legacy verified flags without explicit user metadata are downgraded on upgrade; upgrade testing against a representative populated pre-SLE V4 database remains required. |
 | Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
 
@@ -125,13 +125,13 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 
 - Added schema v3 feedback storage and schema v4 separate fact-verification metadata; original fact source provenance is retained, and legacy verification flags are downgraded unless the explicit metadata exists.
 - Added selective episode/fact/skill forgetting, explicit fact verification, read-only skill inspection and skill retirement controls. Selective forgetting remains available when learning is paused.
-- Added CLI controls for feedback, manual unverified fact entry, fact-ID review/verification, read-only skill specification inspection, selective deletion and retirement; status reports aggregate memory counts and recall state.
+- Added CLI controls for feedback, manual unverified fact entry, fact-ID review/verification, read-only skill specification inspection, explicit advisory skill-recall approval, selective deletion and retirement; status reports aggregate memory counts and recall state.
 - Restricted skill drafts to a small descriptive schema; execution authority is forced to `none` and PolicyGate remains mandatory.
 - Skill-validation commit now rechecks consent and the exact draft content; evidence digest binds skill ID, canonical specification and supplied evidence.
 - Added caps for episodes/facts/skills, reserved source-episode provenance for reflection output, atomic all-or-nothing reflection persistence, dependent-memory cascade deletion, reserved planner-eligible provenance written only after exact V4 registry-instance binding and frozen-registry resolution; skill history is invalidated for recall after registry-digest changes, per-skill terminal outcome collection, and bounded verified-memory injection into local planner proposals with transactionally consistent consent checks.
 - Exceptional/ambiguous executor exits are not recorded as failures; only explicit terminal result states are eligible for collection.
-- No learned skill is executed, auto-registered or allowed to bypass V4 planning, observation freshness, approvals or PolicyGate.
-- Added bounded planner recall using relevant registered-skill episodes and user-verified facts only; recall is separately schema-validated, marked untrusted, never alters the objective/registry/policy, and is dropped fail-open if invalid.
+- User-approved procedures are advisory context only. No learned skill is executed, auto-registered or allowed to bypass V4 planning, observation freshness, approvals or PolicyGate.
+- Added bounded planner recall using relevant registered-skill episodes, user-verified facts and explicitly user-approved descriptive skill candidates; all recall is separately schema-validated, marked untrusted, never alters the objective/registry/policy, and is dropped fail-open if invalid.
 - Added local reflection and planner recall tests including duplicate-key/malformed context, prompt-injection-like content and off-state behavior.
 - The automatic collector intentionally stores only per-skill terminal outcome evidence; deeper step/postcondition traces need a separate privacy review.
 - CI on the final head and physical Windows checks remain open gates.
