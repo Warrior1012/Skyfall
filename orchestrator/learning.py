@@ -234,6 +234,7 @@ class LearningStore:
     def get_stats(self) -> dict[str, int | bool]:
         """Return aggregate local-memory counts without exposing stored content."""
         with self._connection() as con:
+            con.execute("BEGIN")
             enabled_row = con.execute(
                 "SELECT value FROM sle_settings WHERE key='enabled'"
             ).fetchone()
