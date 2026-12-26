@@ -60,10 +60,11 @@
 
 1. Copy a representative pre-SLE V4 database to a disposable path.
 2. Record counts and sample IDs for existing plans, approvals, artifacts, task scopes and other V4 tables.
-3. Start the new build against the copy and allow the SLE v1→v6 migration.
+3. Start the new build against the copy and allow the SLE v1→v7 migration.
 4. Confirm the SLE tables are added, legacy fact verification flags without explicit user/timestamp metadata are downgraded to unverified, and all pre-existing V4 rows/counts/IDs remain unchanged.
 5. Restart the application and confirm migration is idempotent.
-6. Do not point the test build at the user's only live database until this copy-based test passes.
+6. Confirm v7 revokes any pre-filter advisory approvals and that approved procedure text must be re-reviewed under the descriptive-only validator.
+7. Do not point the test build at the user's only live database until this copy-based test passes.
 
 ## Acceptance record
 
