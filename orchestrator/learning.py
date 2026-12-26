@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .secret_vault import contains_credential_material
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _MAX_SUMMARY = 2000
 _MAX_REASON = 1000
 _MAX_TAGS = 16
@@ -69,6 +69,14 @@ class SkillRecord:
     status: str
     specification: Mapping[str, Any]
     confidence: float
+    provenance: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class EpisodeFeedback:
+    episode_id: str
+    rating: int
     provenance: str
     created_at: str
 
@@ -183,6 +191,16 @@ class LearningStore:
                 if "validated_at" not in columns:
                     con.execute("ALTER TABLE sle_skills ADD COLUMN validated_at TEXT")
                 con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(2,?)", (_now(),))
+            if current < 3:
+                con.execute("""CREATE TABLE IF NOT EXISTS sle_feedback (
+                    episode_id TEXT PRIMARY KEY,
+                    rating INTEGER NOT NULL CHECK(rating IN (-1,0,1)),
+                    provenance TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(episode_id) REFERENCES sle_episodes(episode_id) ON DELETE CASCADE
+                )""")
+                con.execute("CREATE INDEX IF NOT EXISTS idx_sle_feedback_rating ON sle_feedback(rating,created_at DESC)")
+                con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(3,?)", (_now(),))
             con.commit()
         except Exception:
             con.rollback()
@@ -245,6 +263,13 @@ class LearningStore:
                 (episode_id, kind, app, outcome, summary_text, reason,
                  json.dumps(clean_tags), source, now),
             )
+            # Keep episodic storage bounded on disk. Feedback is removed by FK cascade.
+            con.execute(
+                """DELETE FROM sle_episodes WHERE episode_id IN (
+                       SELECT episode_id FROM sle_episodes
+                       ORDER BY created_at DESC, episode_id DESC LIMIT -1 OFFSET 10000
+                   )"""
+            )
         return episode_id
 
     def get_episode(self, episode_id: str) -> Episode | None:
@@ -264,6 +289,61 @@ class LearningStore:
             row["summary"], row["failure_reason"], tuple(json.loads(row["tags_json"])),
             row["created_at"],
         )
+
+    def record_feedback(self, episode_id: str, *, rating: int,
+                        provenance: str = "user_feedback") -> EpisodeFeedback:
+        """Store the user's latest explicit rating for an episode (-1, 0, +1)."""
+        if not isinstance(episode_id, str) or not 1 <= len(episode_id) <= 64:
+            raise LearningError("episode_id is invalid.")
+        if type(rating) is not int or rating not in {-1, 0, 1}:
+            raise LearningError("rating must be -1 (unhelpful), 0 (neutral), or 1 (helpful).")
+        source = _safe_id(provenance, "provenance")
+        created_at = _now()
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            exists = con.execute(
+                "SELECT 1 FROM sle_episodes WHERE episode_id=?", (episode_id,)
+            ).fetchone()
+            if exists is None:
+                raise LearningError("Episode does not exist.")
+            con.execute(
+                """INSERT INTO sle_feedback(episode_id,rating,provenance,created_at)
+                   VALUES(?,?,?,?)
+                   ON CONFLICT(episode_id) DO UPDATE SET
+                     rating=excluded.rating, provenance=excluded.provenance,
+                     created_at=excluded.created_at""",
+                (episode_id, rating, source, created_at),
+            )
+        return EpisodeFeedback(episode_id, rating, source, created_at)
+
+    def get_episode_feedback(self, episode_id: str) -> EpisodeFeedback | None:
+        if not isinstance(episode_id, str) or not 1 <= len(episode_id) <= 64:
+            raise LearningError("episode_id is invalid.")
+        with self._connection() as con:
+            row = con.execute(
+                """SELECT f.* FROM sle_feedback f
+                   JOIN sle_settings s ON s.key='enabled' AND s.value='1'
+                   WHERE f.episode_id=?""", (episode_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return EpisodeFeedback(row["episode_id"], row["rating"], row["provenance"], row["created_at"])
+
+    def forget_episode(self, episode_id: str, *, confirmation: str) -> bool:
+        """Delete one episode and its feedback; allowed even while learning is disabled."""
+        if not isinstance(episode_id, str) or not 1 <= len(episode_id) <= 64:
+            raise LearningError("episode_id is invalid.")
+        if confirmation != f"FORGET SKYFALL EPISODE {episode_id}":
+            raise LearningError("Exact typed confirmation is required to forget this episode.")
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            removed = con.execute(
+                "DELETE FROM sle_episodes WHERE episode_id=?", (episode_id,)
+            ).rowcount
+        return removed == 1
 
     def search_episodes(self, *, task_kind: str | None = None, app_id: str | None = None,
                         limit: int = 10) -> tuple[Episode, ...]:
@@ -316,18 +396,71 @@ class LearningStore:
             )
         return fact_id
 
+    def verify_fact(self, fact_id: str, *, confirmation: str) -> None:
+        if confirmation != "VERIFY SKYFALL FACT":
+            raise LearningError("Explicit typed fact-verification confirmation is required.")
+        if not isinstance(fact_id, str) or not 1 <= len(fact_id) <= 64:
+            raise LearningError("fact_id is invalid.")
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            changed = con.execute(
+                "UPDATE sle_facts SET verified=1,provenance='user_confirmed',updated_at=? WHERE fact_id=?",
+                (_now(), fact_id),
+            ).rowcount
+            if changed != 1:
+                raise LearningError("Fact does not exist.")
+
+    def forget_fact(self, fact_id: str, *, confirmation: str) -> bool:
+        """Delete one fact; permitted while learning is disabled."""
+        if not isinstance(fact_id, str) or not 1 <= len(fact_id) <= 64:
+            raise LearningError("fact_id is invalid.")
+        if confirmation != f"FORGET SKYFALL FACT {fact_id}":
+            raise LearningError("Exact typed confirmation is required to forget this fact.")
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            removed = con.execute("DELETE FROM sle_facts WHERE fact_id=?", (fact_id,)).rowcount
+        return removed == 1
+
     def create_skill_draft(self, *, name: str, specification: Mapping[str, Any],
                            confidence: float, provenance: str) -> str:
         skill_name = _safe_id(name, "skill name")
-        if not isinstance(specification, Mapping) or len(json.dumps(specification)) > _MAX_SKILL_SPEC:
-            raise LearningError("Skill specification must be a bounded JSON object.")
-        if contains_credential_material(specification):
+        if not isinstance(specification, Mapping):
+            raise LearningError("Skill specification must be a JSON object.")
+        allowed_fields = {
+            "app_scope", "preconditions", "steps", "postconditions",
+            "execution_authority", "requires_policy_gate",
+        }
+        if not {"preconditions", "steps"}.issubset(specification) or set(specification) - allowed_fields:
+            raise LearningError("Skill specification has unsupported or missing fields.")
+        if specification.get("execution_authority", "none") != "none" or specification.get("requires_policy_gate", True) is not True:
+            raise LearningError("Learned skills must have no execution authority and require PolicyGate.")
+        normalized = dict(specification)
+        normalized["execution_authority"] = "none"
+        normalized["requires_policy_gate"] = True
+        for field in ("preconditions", "steps", "postconditions"):
+            values = normalized.get(field, [])
+            if not isinstance(values, list) or (field in {"preconditions", "steps"} and not 1 <= len(values) <= 8) or len(values) > 8:
+                raise LearningError(f"Skill {field} must be a bounded list.")
+            normalized[field] = [
+                _bounded_text(value, f"skill {field}", 240) for value in values
+            ]
+        if "app_scope" in normalized:
+            normalized["app_scope"] = _bounded_text(normalized["app_scope"], "skill app_scope", 96)
+        if contains_credential_material(normalized):
             raise LearningError("Skill specification contains credential material.")
         if type(confidence) not in {int, float} or not 0 <= confidence <= 1:
             raise LearningError("Skill confidence must be between 0 and 1.")
         source = _safe_id(provenance, "provenance")
-        encoded = json.dumps(specification, ensure_ascii=False, sort_keys=True,
-                             separators=(",", ":"), allow_nan=False)
+        try:
+            encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True,
+                                 separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError):
+            raise LearningError("Skill specification must contain JSON-safe values only.") from None
+        if len(encoded.encode("utf-8")) > _MAX_SKILL_SPEC:
+            raise LearningError("Skill specification exceeds its size limit.")
         with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
@@ -367,17 +500,41 @@ class LearningStore:
             raise LearningError(f"Skill regression validation failed ({type(exc).__name__}).") from None
         if passed is not True:
             raise LearningError("Skill regression validator did not return exactly True.")
-        evidence_digest = hashlib.sha256(evidence_text.encode("utf-8")).hexdigest()
+        evidence_payload = json.dumps(
+            {"skill_id": skill_id, "specification": specification, "evidence": evidence_text},
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        evidence_digest = hashlib.sha256(evidence_payload.encode("utf-8")).hexdigest()
         with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
+            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled["value"] != "1":
+                raise LearningError("SLE was disabled during validation; no state was changed.")
             changed = con.execute(
                 """UPDATE sle_skills SET status='validated',validation_evidence=?,validated_at=?
-                   WHERE skill_id=? AND status='draft'""",
-                (evidence_digest, _now(), skill_id),
+                   WHERE skill_id=? AND status='draft' AND specification_json=?""",
+                (evidence_digest, _now(), skill_id,
+                 json.dumps(specification, ensure_ascii=False, sort_keys=True,
+                            separators=(",", ":"), allow_nan=False)),
             ).rowcount
             if changed != 1:
                 raise LearningError("Skill changed during validation; retry from a fresh draft.")
         return evidence_digest
+
+    def retire_skill(self, skill_id: str, *, confirmation: str) -> None:
+        if not isinstance(skill_id, str) or not 1 <= len(skill_id) <= 64:
+            raise LearningError("skill_id is invalid.")
+        if confirmation != f"RETIRE SKYFALL SKILL {skill_id}":
+            raise LearningError("Exact typed confirmation is required to retire this skill.")
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            changed = con.execute(
+                """UPDATE sle_skills SET status='retired'
+                   WHERE skill_id=? AND status IN ('draft','validated','active')""",
+                (skill_id,),
+            ).rowcount
+            if changed != 1:
+                raise LearningError("Skill does not exist or is already retired.")
 
     def promote_skill(self, skill_id: str, *, confirmation: str) -> None:
         if confirmation != "PROMOTE SKYFALL SKILL":
