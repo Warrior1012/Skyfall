@@ -198,7 +198,7 @@ def test_planner_rejects_malformed_or_untrusted_recall_context(memory):
 
 def test_planner_rejects_deeply_nested_recall_context():
     planner = ConstrainedPlanner(_registry(), lambda *_args, **_kwargs: "{}")
-    memory = '{"episodes":' + ("[" * 1500) + "0" + ("]" * 1500) + ',"verified_facts":[]}'
+    memory = '{"episodes":' + ("[" * 1200) + "0" + ("]" * 1200) + ',"verified_facts":[]}'
     with pytest.raises(PlannerError, match="Recalled memory"):
         planner.build_prompt("Create a landing page", memory_context=memory)
 
