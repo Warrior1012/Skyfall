@@ -66,7 +66,7 @@ The coding proposal workflow is review-only: it produces candidate files/diffs i
 
 The opt-in SLE implementation is under review in [PR #35](https://github.com/Warrior1012/Skyfall/pull/35), targeting `integration/v4-release`. It adds local episodic and semantic memory, descriptive skill drafts, explicit user feedback, fact verification, selective forgetting, bounded retention and local-only reflection using the already-configured Ollama planner.
 
-SLE is disabled by default. It stores only bounded V4 task outcomes and explicitly supplied feedback; it does not persist screenshots, raw OCR, audio, transcripts, task objectives or credentials. Learned skills remain non-executable metadata and cannot enter the frozen registry or bypass PolicyGate. This milestone is not an always-on screen observer, automatic source-code self-modifier or production-ready autonomous learner. Final-head CI and physical Windows acceptance remain separate gates.
+SLE is disabled by default. It stores only bounded V4 plan outcomes, registered skill outcomes and explicitly supplied feedback; it does not persist screenshots, raw OCR, audio, transcripts, task objectives or credentials. Learned skills remain non-executable metadata and cannot enter the frozen registry or bypass PolicyGate. This milestone is not an always-on screen observer, automatic source-code self-modifier or production-ready autonomous learner. Final-head CI and physical Windows acceptance remain separate gates.
 
 ### V4 hybrid desktop runtime (`v4-hybrid-runtime`)
 
