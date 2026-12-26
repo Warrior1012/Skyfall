@@ -750,8 +750,6 @@ class LearningStore:
         user-verified facts and outcomes written by the V4 frozen-registry
         collector are eligible for planner recall.
         """
-        if not self.enabled:
-            return None
         if not isinstance(query, str) or not query.strip() or len(query) > 500:
             return None
         if contains_credential_material(query):
@@ -794,6 +792,14 @@ class LearningStore:
             pattern for token in tokens for pattern in (f"%{token}%", f"%{token}%", f"%{token}%")
         )
         with self._connection() as con:
+            # Read consent and recall from one SQLite snapshot so a stale
+            # pre-check cannot expose memory after SLE has been paused.
+            con.execute("BEGIN")
+            enabled = con.execute(
+                "SELECT value FROM sle_settings WHERE key='enabled'"
+            ).fetchone()
+            if not enabled or enabled["value"] != "1":
+                return None
             episode_rows = con.execute(
                 """SELECT e.task_kind,e.outcome,e.summary,e.failure_reason,f.rating
                    FROM sle_episodes e
