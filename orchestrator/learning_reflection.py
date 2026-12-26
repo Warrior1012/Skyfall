@@ -142,12 +142,12 @@ class LocalReflectionEngine:
             fact_ids.append(self.store.add_fact(
                 subject=item["subject"], predicate=item["predicate"],
                 object_text=item["object_text"], confidence=item["confidence"],
-                provenance="local_reflection", verified=False,
+                provenance=f"local_reflection:{episode_id}", verified=False,
             ))
         skill_id = None
         if skill_payload is not None:
             skill_id = self.store.create_skill_draft(
                 name=skill_payload["name"], specification=skill_payload["specification"],
-                confidence=skill_confidence, provenance="local_reflection",
+                confidence=skill_confidence, provenance=f"local_reflection:{episode_id}",
             )
         return {"fact_ids": tuple(fact_ids), "skill_id": skill_id, "status": "drafts_created"}
