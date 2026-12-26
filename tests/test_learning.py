@@ -272,6 +272,51 @@ def test_approval_revalidates_descriptive_procedure_text_from_storage(tmp_path):
         )
 
 
+def test_approval_rejects_safe_specification_changed_after_preview(tmp_path):
+    state, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    registry = SkillRegistry((
+        SkillSpec(
+            name="presentation_create", version=1,
+            description="Create a presentation artifact.",
+        ),
+    ))
+    registry.freeze()
+    store.bind_trusted_registry(registry)
+    skill_id = store.create_skill_draft(
+        name="presentation_workflow",
+        specification={
+            "preconditions": ["presentation is open"],
+            "steps": ["choose the export menu"],
+            "postconditions": ["the PDF file is visible"],
+        },
+        confidence=0.5,
+        provenance="user_manual",
+    )
+    reviewed_specification = store.get_skill(skill_id).specification
+
+    # Simulate a concurrent benign edit after the CLI has displayed the preview.
+    with sqlite3.connect(state.path) as con:
+        con.execute(
+            """UPDATE sle_skills
+               SET specification_json=REPLACE(
+                   specification_json,
+                   'choose the export menu',
+                   'choose the document export menu'
+               )
+               WHERE skill_id=?""",
+            (skill_id,),
+        )
+
+    with pytest.raises(LearningError, match="changed after display"):
+        store.approve_skill_for_recall(
+            skill_id,
+            expected_specification=reviewed_specification,
+            confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
+        )
+    assert store.get_skill(skill_id).approved_at is None
+
+
 def test_skill_validation_rechecks_consent_before_commit(tmp_path):
     _, store = make_store(tmp_path)
     store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
