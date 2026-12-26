@@ -477,11 +477,16 @@ def _handle_sle_command(session, line: str) -> bool:
             if skill is None:
                 print("No matching SLE skill.")
                 return True
-            print(f"Skill: {skill.name} v{skill.version} | status={skill.status}")
-            if skill.status == "active":
-                print("Approval means advisory planner recall only; this candidate is still not executable.")
+            print(f"Skill: {skill.name} v{skill.version} | lifecycle={skill.status}")
             print(f"ID: {skill.skill_id}")
             print(f"Confidence: {skill.confidence:.2f} | provenance={skill.provenance}")
+            if skill.approved_by == "user" and skill.approved_at:
+                print(
+                    "Planner recall approval: user-approved advisory hint only "
+                    f"(registry={skill.registry_digest}, at={skill.approved_at})."
+                )
+            else:
+                print("Planner recall approval: not approved.")
             print("Specification (descriptive metadata only):")
             print(json.dumps(skill.specification, ensure_ascii=False, indent=2))
             print("This record is not executable and is not registered in the skill runtime.")
