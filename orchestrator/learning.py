@@ -14,6 +14,7 @@ import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Iterable, Mapping
+from itertools import islice
 from uuid import uuid4
 
 from .secret_vault import contains_credential_material
@@ -207,7 +208,7 @@ class LearningStore:
         summary_text = _bounded_text(summary, "summary", _MAX_SUMMARY)
         reason = _bounded_text(failure_reason, "failure_reason", _MAX_REASON, optional=True)
         source = _safe_id(provenance, "provenance")
-        clean_tags = tuple(_safe_id(tag, "tag") for tag in list(tags)[:_MAX_TAGS])
+        clean_tags = tuple(_safe_id(tag, "tag") for tag in islice(iter(tags), _MAX_TAGS))
         if len(clean_tags) != len(set(clean_tags)):
             clean_tags = tuple(dict.fromkeys(clean_tags))
         now, episode_id = _now(), str(uuid4())
@@ -317,3 +318,44 @@ class LearningStore:
             ).rowcount
             if changed != 1:
                 raise LearningError("Only an existing draft/validated skill can be promoted.")
+
+    def search_facts(self, *, query: str, limit: int = 10) -> tuple[SemanticFact, ...]:
+        text = _bounded_text(query, "query", 200)
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise LearningError("limit must be between 1 and 50.")
+        pattern = "%" + text.replace("%", "\\%").replace("_", "\\_") + "%"
+        with self._connect() as con:
+            row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not row or row["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            rows = con.execute(
+                """SELECT * FROM sle_facts
+                   WHERE subject LIKE ? ESCAPE '\\' OR predicate LIKE ? ESCAPE '\\'
+                      OR object_text LIKE ? ESCAPE '\\'
+                   ORDER BY verified DESC, confidence DESC, updated_at DESC LIMIT ?""",
+                (pattern, pattern, pattern, limit),
+            ).fetchall()
+        return tuple(SemanticFact(
+            row["fact_id"], row["subject"], row["predicate"], row["object_text"],
+            row["confidence"], row["provenance"], bool(row["verified"]), row["created_at"],
+        ) for row in rows)
+
+    def list_skills(self, *, status: str | None = None, limit: int = 25) -> tuple[SkillRecord, ...]:
+        if status is not None and status not in {"draft", "validated", "active", "retired"}:
+            raise LearningError("Unsupported skill status.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise LearningError("limit must be between 1 and 100.")
+        with self._connect() as con:
+            row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not row or row["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            rows = con.execute(
+                """SELECT * FROM sle_skills WHERE (? IS NULL OR status=?)
+                   ORDER BY name,version DESC LIMIT ?""",
+                (status, status, limit),
+            ).fetchall()
+        return tuple(SkillRecord(
+            row["skill_id"], row["name"], row["version"], row["status"],
+            json.loads(row["specification_json"]), row["confidence"],
+            row["provenance"], row["created_at"],
+        ) for row in rows)
