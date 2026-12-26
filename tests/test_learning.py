@@ -736,7 +736,7 @@ def test_skill_recall_approval_requires_the_current_registry_digest(tmp_path):
     registry_v1_approval = store.get_skill(skill_id)
     assert registry_v1_approval.status == "draft"
     store.approve_skill_for_recall(
-        skill_id,
+        skill_id, expected_specification=store.get_skill(skill_id).specification,
         confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
     )
     assert store.get_skill(skill_id).status == "draft"
@@ -750,7 +750,7 @@ def test_skill_recall_approval_requires_the_current_registry_digest(tmp_path):
     assert demoted.approved_by is None
     with pytest.raises(LearningError, match="different registry"):
         restarted_store.approve_skill_for_recall(
-            skill_id,
+            skill_id, expected_specification=restarted_store.get_skill(skill_id).specification,
             confirmation=f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}",
         )
 
@@ -780,7 +780,8 @@ def test_approved_skill_recall_requires_explicit_user_approval(tmp_path):
     assert store.build_recall_context("Create a PowerPoint presentation") is None
     with pytest.raises(LearningError):
         store.approve_skill_for_recall(
-            skill_id, confirmation="APPROVE SKYFALL SKILL FOR RECALL wrong-id",
+            skill_id, expected_specification=store.get_skill(skill_id).specification,
+            confirmation="APPROVE SKYFALL SKILL FOR RECALL wrong-id",
         )
     store.approve_skill_for_recall(
         skill_id,
