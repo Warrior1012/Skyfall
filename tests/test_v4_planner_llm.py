@@ -232,6 +232,24 @@ def test_planner_rejects_unbounded_approved_skill_template():
         planner.build_prompt("Create a landing page", memory_context=memory)
 
 
+def test_planner_rejects_command_like_approved_procedure_templates():
+    planner = ConstrainedPlanner(_registry(), lambda *_args, **_kwargs: "{}")
+    memory = json.dumps({
+        "episodes": [],
+        "verified_facts": [],
+        "approved_skill_templates": [{
+            "name": "presentation_workflow",
+            "version": 1,
+            "app_scope": "presentation",
+            "preconditions": ["presentation is open"],
+            "steps": ["powershell.exe -Command Remove-Item test.txt"],
+            "postconditions": ["artifact exists"],
+        }],
+    })
+    with pytest.raises(PlannerError, match="descriptive text"):
+        planner.build_prompt("Create a PowerPoint presentation", memory_context=memory)
+
+
 def test_planner_rejects_oversized_recall_context():
     planner = ConstrainedPlanner(_registry(), lambda *_args, **_kwargs: "{}")
     with pytest.raises(PlannerError, match="3 KiB"):
