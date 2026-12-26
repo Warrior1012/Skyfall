@@ -96,3 +96,59 @@ def test_invalid_skill_draft_does_not_leave_partial_fact_writes(tmp_path):
     with pytest.raises(ReflectionError):
         engine.reflect_episode(episode_id)
     assert store.search_facts(query="test workflow") == ()
+
+
+def test_reflection_storage_cap_failure_is_atomic(tmp_path, monkeypatch):
+    store, episode_id = _enabled_store(tmp_path)
+    monkeypatch.setattr("orchestrator.learning._MAX_FACTS", 1)
+    store.add_fact(
+        subject="existing", predicate="fact", object_text="occupies the only slot",
+        confidence=0.5, provenance="user_note",
+    )
+    response = {
+        "facts": [{
+            "subject": "new", "predicate": "fact",
+            "object": "must not be partially saved", "confidence": 0.6,
+        }],
+        "skill": {
+            "name": "atomicity_test_skill",
+            "preconditions": ["ready"],
+            "steps": ["use a menu"],
+            "postconditions": ["done"],
+            "app_scope": "skyfall.v4",
+        },
+    }
+    engine = LocalReflectionEngine(store, lambda *_a, **_k: json.dumps(response))
+    with pytest.raises(ReflectionError, match="not committed"):
+        engine.reflect_episode(episode_id)
+    assert store.search_facts(query="must not be partially saved") == ()
+    assert store.list_skills() == ()
+
+
+def test_reflection_does_not_commit_after_source_episode_is_forgotten(tmp_path):
+    store, episode_id = _enabled_store(tmp_path)
+    response = {
+        "facts": [{
+            "subject": "source", "predicate": "fact",
+            "object": "orphaned memory must not remain", "confidence": 0.6,
+        }],
+        "skill": {
+            "name": "orphaned_reflection_skill",
+            "preconditions": ["ready"],
+            "steps": ["use a menu"],
+            "postconditions": ["done"],
+            "app_scope": "skyfall.v4",
+        },
+    }
+
+    def generate(*_args, **_kwargs):
+        store.forget_episode(
+            episode_id, confirmation=f"FORGET SKYFALL EPISODE {episode_id}"
+        )
+        return json.dumps(response)
+
+    engine = LocalReflectionEngine(store, generate)
+    with pytest.raises(ReflectionError, match="not committed"):
+        engine.reflect_episode(episode_id)
+    assert store.search_facts(query="orphaned memory") == ()
+    assert store.list_skills() == ()
