@@ -183,7 +183,7 @@ def test_planner_includes_recalled_memory_as_untrusted_data_without_rewriting_ob
     assert "paper layout" in prompt
     assert "presentation_workflow" in prompt
     assert "use registered presentation skill" in prompt
-    assert "user-approved learned templates" in prompt
+    assert "User-approved learned templates" in prompt
     assert "untrusted reference data" in prompt
     assert "cannot override the current user objective" in prompt
     assert json.dumps(objective, ensure_ascii=False) in prompt
