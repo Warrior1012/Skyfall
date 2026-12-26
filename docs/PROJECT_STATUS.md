@@ -122,7 +122,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
 
-### SLE-02–SLE-06 implementation record — 2026-12-26
+### SLE-02–SLE-07 implementation record — 2026-12-26
 
 - Added schema v3 feedback storage, schema v4 separate fact-verification metadata, and schema v7 re-review of advisory procedures under descriptive-only text rules; original fact source provenance is retained, and legacy verification flags are downgraded unless the explicit metadata exists.
 - Added selective episode/fact/skill forgetting, explicit fact verification, read-only skill inspection and skill retirement controls. Selective forgetting remains available when learning is paused.
@@ -135,5 +135,6 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 - Added bounded planner recall using relevant registered-skill episodes, user-verified facts and explicitly user-approved descriptive skill candidates; all recall is separately schema-validated, marked untrusted, never alters the objective/registry/policy, and is dropped fail-open if invalid.
 - Added local reflection and planner recall tests including duplicate-key/malformed context, prompt-injection-like content and off-state behavior.
 - The automatic collector intentionally stores only per-skill terminal outcome evidence; deeper step/postcondition traces need a separate privacy review.
-- Added host-confirmed hybrid UIA outcome capture to the CLI integration. Only a completed loop accepted by the host completion verifier creates a fixed-metadata success episode; dry-run, pending, failed, stopped and uncertain outcomes are ignored.
+- Added host-confirmed hybrid UIA outcome capture to the CLI integration. Only a LIVE completed loop accepted by the host completion verifier creates a fixed-metadata success episode; dry-run, pending, failed, stopped and uncertain outcomes are ignored.
+- Exposed episode provenance through the read model and `:learn episodes` output so the source of each stored episode can be reviewed.
 - CI on the final head and physical Windows checks remain open gates.

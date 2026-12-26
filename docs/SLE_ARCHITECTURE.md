@@ -1,6 +1,6 @@
 # Skyfall Learning Engine (SLE)
 
-**Status:** SLE-06 implementation is on `agent/sle-foundation` for review. It includes opt-in outcome collection, episodic/semantic/procedural memory, per-skill outcome history, explicit feedback, local reflection, verified-memory recall and user-approved advisory procedure recall in future proposals, selective forgetting, fact/skill review and bounded retention. Final-head CI and physical Windows acceptance are still required.
+**Status:** SLE-06 foundation plus SLE-07 hybrid-result integration is on `agent/sle-foundation` for review. It includes opt-in outcome collection, episodic/semantic/procedural memory, per-skill outcome history, explicit feedback, local reflection, verified-memory recall and user-approved advisory procedure recall in future proposals, selective forgetting, fact/skill review and bounded retention. Final-head CI and physical Windows acceptance are still required.
 
 ## What SLE is
 
