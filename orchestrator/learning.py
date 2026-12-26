@@ -211,7 +211,7 @@ class LearningStore:
     def erase_all(self, *, confirmation: str) -> None:
         if confirmation != "ERASE SKYFALL LEARNING":
             raise LearningError("Explicit typed confirmation is required to erase SLE data.")
-        with self._connect() as con:
+        with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
             con.execute("DELETE FROM sle_episodes")
             con.execute("DELETE FROM sle_facts")
@@ -234,7 +234,7 @@ class LearningStore:
         if len(clean_tags) != len(set(clean_tags)):
             clean_tags = tuple(dict.fromkeys(clean_tags))
         now, episode_id = _now(), str(uuid4())
-        with self._connect() as con:
+        with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             if not row or row["value"] != "1":
@@ -274,7 +274,7 @@ class LearningStore:
             task_kind = _safe_id(task_kind, "task_kind")
         if app_id is not None:
             app_id = _safe_id(app_id, "app_id")
-        with self._connect() as con:
+        with self._connection() as con:
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             if not row or row["value"] != "1":
                 raise LearningError("SLE is disabled.")
@@ -306,7 +306,7 @@ class LearningStore:
             float(confidence), _safe_id(provenance, "provenance"), int(verified), _now(),
         )
         fact_id = str(uuid4())
-        with self._connect() as con:
+        with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             if not row or row["value"] != "1":
@@ -331,7 +331,7 @@ class LearningStore:
         source = _safe_id(provenance, "provenance")
         encoded = json.dumps(specification, ensure_ascii=False, sort_keys=True,
                              separators=(",", ":"), allow_nan=False)
-        with self._connect() as con:
+        with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             if not row or row["value"] != "1":
@@ -404,7 +404,7 @@ class LearningStore:
         if type(limit) is not int or not 1 <= limit <= 50:
             raise LearningError("limit must be between 1 and 50.")
         pattern = "%" + text.replace("%", "\\%").replace("_", "\\_") + "%"
-        with self._connect() as con:
+        with self._connection() as con:
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             if not row or row["value"] != "1":
                 raise LearningError("SLE is disabled.")
@@ -425,7 +425,7 @@ class LearningStore:
             raise LearningError("Unsupported skill status.")
         if type(limit) is not int or not 1 <= limit <= 100:
             raise LearningError("limit must be between 1 and 100.")
-        with self._connect() as con:
+        with self._connection() as con:
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             if not row or row["value"] != "1":
                 raise LearningError("SLE is disabled.")
