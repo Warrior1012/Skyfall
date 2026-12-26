@@ -110,7 +110,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 |---|---|---|
 | Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; bounded generic plan and frozen-registry skill outcomes. Paused/interrupted outcomes are skipped. |
 | Episodic memory | **IMPLEMENTED** | Local SQLite plan and frozen-registry per-skill outcomes, provenance, bounded recall into future proposals, 10,000-episode, 20,000-fact and 5,000-skill storage caps. |
-| Semantic memory | **IMPLEMENTED** | Confidence/provenance facts, explicit user verification, selective deletion and verified-fact proposal recall. |
+| Semantic memory | **IMPLEMENTED** | Reflection/user-authored confidence/provenance facts, explicit verification, selective deletion and verified-fact proposal recall. |
 | Procedural memory | **PARTIAL** | Versioned descriptive drafts and lifecycle metadata exist; read-only skill specification inspection is available; skills are not executable or registered. |
 | Feedback loop | **IMPLEMENTED** | User's latest -1/0/+1 rating per episode is persisted and passed to local reflection as a weak signal, not verification. |
 | Local reflection | **IMPLEMENTED** | On-demand local Ollama path, strict JSON/duplicate-key rejection, bounded output and no cloud fallback. |
@@ -125,7 +125,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 
 - Added schema v3 feedback storage and schema v4 separate fact-verification metadata; original fact source provenance is retained, and legacy verification flags are downgraded unless the explicit metadata exists.
 - Added selective episode/fact/skill forgetting, explicit fact verification, read-only skill inspection and skill retirement controls. Selective forgetting remains available when learning is paused.
-- Added CLI controls for feedback, fact-ID review/verification, read-only skill specification inspection, selective deletion and retirement.
+- Added CLI controls for feedback, manual unverified fact entry, fact-ID review/verification, read-only skill specification inspection, selective deletion and retirement.
 - Restricted skill drafts to a small descriptive schema; execution authority is forced to `none` and PolicyGate remains mandatory.
 - Skill-validation commit now rechecks consent and the exact draft content; evidence digest binds skill ID, canonical specification and supplied evidence.
 - Added caps for episodes/facts/skills, source-episode provenance for reflection output, atomic all-or-nothing reflection persistence, dependent-memory cascade deletion, per-skill terminal outcome collection through the frozen registry, and bounded verified-memory injection into local planner proposals with transactionally consistent consent checks.
