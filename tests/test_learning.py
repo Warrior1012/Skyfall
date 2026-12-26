@@ -81,7 +81,7 @@ def test_skill_draft_is_not_active_until_explicit_promotion(tmp_path):
     )
     assert store.list_skills(status="draft")[0].skill_id == skill_id
     with pytest.raises(LearningError):
-        store.promote_skill(skill_id, confirmation="PROMOTE SKYFALL SKILL")
+        store.promote_skill(skill_id, confirmation=f"PROMOTE SKYFALL SKILL {skill_id}")
     evidence = store.validate_skill(
         skill_id, validator=lambda spec: "preconditions" in spec and "steps" in spec,
         evidence="local deterministic regression suite passed",
@@ -139,7 +139,7 @@ def test_fact_can_be_verified_and_forgotten_with_separate_confirmations(tmp_path
     )
     with pytest.raises(LearningError):
         store.verify_fact(fact_id, confirmation="yes")
-    store.verify_fact(fact_id, confirmation="VERIFY SKYFALL FACT")
+    store.verify_fact(fact_id, confirmation=f"VERIFY SKYFALL FACT {fact_id}")
     assert store.search_facts(query="notepad")[0].verified is True
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     with pytest.raises(LearningError):
@@ -262,3 +262,50 @@ def test_sle_migration_leaves_existing_v4_tables_and_rows_untouched(tmp_path):
     assert plan is not None
     assert version_after == version_before
     assert v4_tables_after == v4_tables_before
+
+
+def test_skill_can_be_forgotten_while_learning_is_disabled(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    skill_id = store.create_skill_draft(
+        name="temporary_skill",
+        specification={"preconditions": ["ready"], "steps": ["use a menu"]},
+        confidence=0.3,
+        provenance="local_reflection",
+    )
+    store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+    with pytest.raises(LearningError):
+        store.forget_skill(skill_id, confirmation="yes")
+    assert store.forget_skill(
+        skill_id, confirmation=f"FORGET SKYFALL SKILL {skill_id}"
+    ) is True
+    assert store.forget_skill(
+        skill_id, confirmation=f"FORGET SKYFALL SKILL {skill_id}"
+    ) is False
+
+
+def test_fact_and_skill_storage_limits_fail_closed(tmp_path, monkeypatch):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    monkeypatch.setattr("orchestrator.learning._MAX_FACTS", 1)
+    store.add_fact(
+        subject="app", predicate="supports", object_text="format A",
+        confidence=0.5, provenance="user_confirmed",
+    )
+    with pytest.raises(LearningError):
+        store.add_fact(
+            subject="app", predicate="supports", object_text="format B",
+            confidence=0.5, provenance="user_confirmed",
+        )
+    monkeypatch.setattr("orchestrator.learning._MAX_SKILLS", 1)
+    store.create_skill_draft(
+        name="first_skill",
+        specification={"preconditions": ["ready"], "steps": ["click menu"]},
+        confidence=0.3, provenance="local_reflection",
+    )
+    with pytest.raises(LearningError):
+        store.create_skill_draft(
+            name="second_skill",
+            specification={"preconditions": ["ready"], "steps": ["click menu"]},
+            confidence=0.3, provenance="local_reflection",
+        )
