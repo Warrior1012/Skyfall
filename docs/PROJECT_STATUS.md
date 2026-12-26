@@ -111,7 +111,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; bounded generic plan and frozen-registry skill outcomes; planner-eligible provenance is reserved to the frozen-registry write path. Paused/interrupted/exceptional outcomes are skipped. |
 | Episodic memory | **IMPLEMENTED** | Local SQLite plan and frozen-registry per-skill outcomes, provenance, bounded recall into future proposals, 10,000-episode, 20,000-fact and 5,000-skill storage caps. |
 | Semantic memory | **IMPLEMENTED** | Reflection/user-authored confidence/provenance facts, explicit verification, selective deletion and verified-fact proposal recall. |
-| Procedural memory | **PARTIAL** | Versioned descriptive drafts and lifecycle metadata exist; read-only skill specification inspection is available; skills are not executable or registered. |
+| Procedural memory | **PARTIAL** | Versioned descriptive candidates and lifecycle metadata exist; read-only specification inspection is available; there is no sandboxed regression/rollback harness and skills are not executable or registered. |
 | Feedback loop | **IMPLEMENTED** | User's latest -1/0/+1 rating per episode is persisted and passed to local reflection as a weak signal, not verification. |
 | Local reflection | **IMPLEMENTED** | On-demand local Ollama path, strict JSON/duplicate-key rejection, bounded output and no cloud fallback. |
 | Skill validation | **PARTIAL** | Trusted validator callback, content-bound evidence digest and explicit promotion gate exist; no isolated application-level regression harness or rollback runner yet. |
