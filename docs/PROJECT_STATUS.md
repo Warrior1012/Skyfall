@@ -121,7 +121,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
 
-### SLE-02 implementation record — 2026-12-26
+### SLE-02–SLE-04 implementation record — 2026-12-26
 
 - Added schema v3 feedback storage and schema v4 separate fact-verification metadata; original fact source provenance is retained.
 - Added selective episode/fact/skill forgetting, explicit fact verification, read-only skill inspection and skill retirement controls. Selective forgetting remains available when learning is paused.
@@ -130,4 +130,7 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 - Skill-validation commit now rechecks consent and the exact draft content; evidence digest binds skill ID, canonical specification and supplied evidence.
 - Added caps for episodes/facts/skills, source-episode provenance for reflection output, all-result validation before reflection persistence, per-skill terminal outcome collection through the frozen registry, and bounded verified-memory injection into local planner proposals.
 - No learned skill is executed, auto-registered or allowed to bypass V4 planning, observation freshness, approvals or PolicyGate.
+- Added bounded planner recall using relevant registered-skill episodes and user-verified facts only; recall is separately schema-validated, marked untrusted, never alters the objective/registry/policy, and is dropped fail-open if invalid.
+- Added local reflection and planner recall tests including duplicate-key/malformed context, prompt-injection-like content and off-state behavior.
+- The automatic collector intentionally stores only per-skill terminal outcome evidence; deeper step/postcondition traces need a separate privacy review.
 - CI on the final head and physical Windows checks remain open gates.
