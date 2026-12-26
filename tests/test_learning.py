@@ -312,6 +312,10 @@ def test_skill_can_be_forgotten_while_learning_is_disabled(tmp_path):
     store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     assert store.get_skill(skill_id) is not None
     assert store.list_skills(status="draft")[0].skill_id == skill_id
+    with pytest.raises(LearningError, match="retirement is paused"):
+        store.retire_skill(
+            skill_id, confirmation=f"RETIRE SKYFALL SKILL {skill_id}"
+        )
     with pytest.raises(LearningError):
         store.forget_skill(skill_id, confirmation="yes")
     assert store.forget_skill(
