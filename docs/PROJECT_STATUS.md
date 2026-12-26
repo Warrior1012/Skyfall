@@ -109,14 +109,14 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | SLE area | Status | Evidence / boundary |
 |---|---|---|
 | Opt-in collection | **IMPLEMENTED** | Disabled by default; typed consent required; bounded generic plan and frozen-registry skill outcomes. Paused/interrupted outcomes are skipped. |
-| Episodic memory | **IMPLEMENTED** | Local SQLite plan and frozen-registry per-skill outcomes, provenance, bounded retrieval, 10,000-episode, 20,000-fact and 5,000-skill storage caps. |
-| Semantic memory | **IMPLEMENTED** | Confidence/provenance facts, explicit user verification and selective deletion. |
+| Episodic memory | **IMPLEMENTED** | Local SQLite plan and frozen-registry per-skill outcomes, provenance, bounded recall into future proposals, 10,000-episode, 20,000-fact and 5,000-skill storage caps. |
+| Semantic memory | **IMPLEMENTED** | Confidence/provenance facts, explicit user verification, selective deletion and verified-fact proposal recall. |
 | Procedural memory | **PARTIAL** | Versioned descriptive drafts and lifecycle metadata exist; read-only skill specification inspection is available; skills are not executable or registered. |
 | Feedback loop | **IMPLEMENTED** | User's latest -1/0/+1 rating per episode is persisted and passed to local reflection as a weak signal, not verification. |
 | Local reflection | **IMPLEMENTED** | On-demand local Ollama path, strict JSON/duplicate-key rejection, bounded output and no cloud fallback. |
 | Skill validation | **PARTIAL** | Trusted validator callback, content-bound evidence digest and explicit promotion gate exist; no isolated application-level regression harness or rollback runner yet. |
 | Consent / privacy / forgetting | **IMPLEMENTED** | Default-off collection, individual episode/fact/skill forget controls and confirmed erase-all; no raw screen/audio/transcript storage. |
-| Retrieval quality | **PARTIAL** | Bounded SQLite filters/LIKE; no FTS5 or embeddings. These should be benchmark-driven, not added speculatively. |
+| Retrieval quality | **PARTIAL** | Bounded token/alias matching plus SQLite LIKE; verified facts and registered skill outcomes are passed to planner as untrusted JSON context. No FTS5 or embeddings. These should be benchmark-driven, not added speculatively. |
 | Migration compatibility | **PARTIAL** | SLE schema v1→v4 migration and idempotence tests exist; upgrade testing against a representative populated pre-SLE V4 database remains required. |
 | Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
@@ -128,6 +128,6 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 - Added CLI controls for feedback, fact-ID review/verification, read-only skill specification inspection, selective deletion and retirement.
 - Restricted skill drafts to a small descriptive schema; execution authority is forced to `none` and PolicyGate remains mandatory.
 - Skill-validation commit now rechecks consent and the exact draft content; evidence digest binds skill ID, canonical specification and supplied evidence.
-- Added caps for episodes/facts/skills, source-episode provenance for reflection output, all-result validation before reflection persistence, and per-skill terminal outcome collection through the frozen registry.
+- Added caps for episodes/facts/skills, source-episode provenance for reflection output, all-result validation before reflection persistence, per-skill terminal outcome collection through the frozen registry, and bounded verified-memory injection into local planner proposals.
 - No learned skill is executed, auto-registered or allowed to bypass V4 planning, observation freshness, approvals or PolicyGate.
 - CI on the final head and physical Windows checks remain open gates.
