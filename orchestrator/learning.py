@@ -128,14 +128,15 @@ _FORBIDDEN_PROCEDURE_PREFIX = re.compile(
 )
 _FORBIDDEN_PROCEDURE_CONTENT = re.compile(
     r"(?i)(?:"
-    r"\x60{1,3}|https?://|javascript:|"
+    r"\x60{1,3}|https?://|www\.|javascript:|"
     r"\$\s*[({]|"
-    r"\b(?:powershell|pwsh|cmd\.exe|bash|zsh|curl|wget|invoke-webrequest|"
+    r"\b(?:powershell|pwsh|cmd(?:\.exe)?|bash|sh|zsh|python(?:[0-9]+(?:\.[0-9]+)*)?|node|npm|npx|pip|curl|wget|invoke-webrequest|"
     r"invoke-expression|start-process|rundll32|wmic|diskpart|sudo|chmod|chown)\b|"
     r"\b(?:import|from)\s+[A-Za-z_][A-Za-z0-9_.]*|"
     r"\b(?:def|class|function|const|let|var)\s+[A-Za-z_][A-Za-z0-9_]*|"
-    r"(?<![A-Za-z0-9_])-?\d{1,5}\s*,\s*-?\d{1,5}(?![A-Za-z0-9_])|"
+    r"(?<![A-Za-z0-9_])-?\d{1,5}(?:\.\d{1,3})?\s*,\s*-?\d{1,5}(?:\.\d{1,3})?(?![A-Za-z0-9_])|"
     r"^[ \t]*#!|"
+    r"\b(?:select\s+.+\s+from|insert\s+into|update\s+\w+\s+set|delete\s+from|drop\s+table)\b|"
     r"\.(?:ps1|bat|cmd|sh|bash|py|js|vbs|reg)(?:\b|$)"
     r")"
 )
