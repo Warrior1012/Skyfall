@@ -900,6 +900,7 @@ class LearningStore:
                        FROM sle_episodes e
                        LEFT JOIN sle_feedback f ON f.episode_id=e.episode_id
                        WHERE e.provenance='v4_skill_outcome'
+                         AND e.outcome IN ('success','failure')
                          AND INSTR(e.tags_json, ?) > 0
                          AND (""" + episode_terms + """)
                        ORDER BY e.created_at DESC LIMIT 5""",
