@@ -248,6 +248,24 @@ class LearningStore:
             )
         return episode_id
 
+    def get_episode(self, episode_id: str) -> Episode | None:
+        if not isinstance(episode_id, str) or not 1 <= len(episode_id) <= 64:
+            raise LearningError("episode_id is invalid.")
+        with self._connection() as con:
+            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled["value"] != "1":
+                raise LearningError("SLE is disabled.")
+            row = con.execute(
+                "SELECT * FROM sle_episodes WHERE episode_id=?", (episode_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return Episode(
+            row["episode_id"], row["task_kind"], row["app_id"], row["outcome"],
+            row["summary"], row["failure_reason"], tuple(json.loads(row["tags_json"])),
+            row["created_at"],
+        )
+
     def search_episodes(self, *, task_kind: str | None = None, app_id: str | None = None,
                         limit: int = 10) -> tuple[Episode, ...]:
         if type(limit) is not int or not 1 <= limit <= 50:
