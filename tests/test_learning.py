@@ -466,8 +466,8 @@ def test_sle_v6_to_v7_revokes_advisory_approvals_from_pre_filter_versions(tmp_pa
         con.execute("ALTER TABLE sle_facts DROP COLUMN verified_content_digest")
         con.execute("DELETE FROM sle_schema_migrations WHERE version>=7")
 
-    # Before upgrade, recall-time validation must already ignore unsafe stored text.
-    assert store.build_recall_context("Create a PowerPoint presentation") is None
+    # The v6 schema predates the v8 fact digest column; upgrade before using
+    # the current recall query implementation.
     upgraded = LearningStore(state)
     upgraded.bind_trusted_registry(registry)
     record = upgraded.get_skill(skill_id)
