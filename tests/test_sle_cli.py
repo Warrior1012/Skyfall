@@ -61,7 +61,7 @@ def test_sle_cli_can_verify_fact_with_explicit_confirmation(tmp_path, monkeypatc
     session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     fact_id = session.learning.add_fact(
         subject="notepad", predicate="supports", object_text="plain text",
-        confidence=0.4, provenance="local_reflection",
+        confidence=0.4, provenance="user_manual",
     )
     monkeypatch.setattr("builtins.input", lambda _prompt: f"VERIFY SKYFALL FACT {fact_id}")
     assert _handle_sle_command(session, f":learn verify {fact_id}") is True
@@ -76,7 +76,7 @@ def test_sle_cli_can_forget_skill_with_exact_id_confirmation(tmp_path, monkeypat
         name="temporary_skill",
         specification={"preconditions": ["ready"], "steps": ["use a menu"]},
         confidence=0.3,
-        provenance="local_reflection",
+        provenance="user_manual",
     )
     monkeypatch.setattr(
         "builtins.input", lambda _prompt: f"FORGET SKYFALL SKILL {skill_id}"
@@ -97,7 +97,7 @@ def test_sle_cli_skill_review_shows_non_executable_specification(tmp_path, capsy
             "postconditions": ["file exists"],
         },
         confidence=0.4,
-        provenance="local_reflection",
+        provenance="user_manual",
     )
     assert _handle_sle_command(session, f":learn skill {skill_id}") is True
     output = capsys.readouterr().out
@@ -111,7 +111,7 @@ def test_sle_cli_fact_search_prints_fact_id_for_review(tmp_path, capsys):
     session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     fact_id = session.learning.add_fact(
         subject="notepad", predicate="supports", object_text="plain text",
-        confidence=0.4, provenance="local_reflection",
+        confidence=0.4, provenance="user_manual",
     )
     assert _handle_sle_command(session, ":learn facts notepad") is True
     assert fact_id in capsys.readouterr().out
@@ -169,7 +169,7 @@ def test_sle_cli_paused_verify_and_retire_do_not_prompt(tmp_path, monkeypatch, c
     skill_id = session.learning.create_skill_draft(
         name="review_only_skill",
         specification={"preconditions": ["ready"], "steps": ["select menu"]},
-        confidence=0.3, provenance="local_reflection",
+        confidence=0.3, provenance="user_manual",
     )
     session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
 
