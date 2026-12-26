@@ -493,11 +493,14 @@ class LearningStore:
             raise LearningError("Fact confidence is invalid.")
         if type(verified) is not bool or verified:
             raise LearningError("Facts must be created unverified; review the stored fact and use verify_fact with its ID.")
+        source = _safe_id(provenance, "provenance")
+        if source == "local_reflection" or source.startswith("local_reflection:"):
+            raise LearningError("Reflection provenance is reserved for the atomic reflection writer.")
         values = (
             _bounded_text(subject, "subject", 160),
             _bounded_text(predicate, "predicate", 120),
             _bounded_text(object_text, "object_text", 1000),
-            float(confidence), _safe_id(provenance, "provenance"), 0, _now(),
+            float(confidence), source, 0, _now(),
         )
         fact_id = str(uuid4())
         with self._connection() as con:
@@ -576,6 +579,8 @@ class LearningStore:
         if type(confidence) not in {int, float} or not 0 <= confidence <= 1:
             raise LearningError("Skill confidence must be between 0 and 1.")
         source = _safe_id(provenance, "provenance")
+        if source == "local_reflection" or source.startswith("local_reflection:"):
+            raise LearningError("Reflection provenance is reserved for the atomic reflection writer.")
         try:
             encoded = json.dumps(normalized, ensure_ascii=False, sort_keys=True,
                                  separators=(",", ":"), allow_nan=False)
