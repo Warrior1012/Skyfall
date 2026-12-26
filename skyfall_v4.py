@@ -372,8 +372,15 @@ def _handle_sle_command(session, line: str) -> bool:
     argument = argument.strip()
     try:
         if not argument or argument == "status":
-            print("Skyfall Learning Engine: " + ("enabled" if session.learning.enabled else "disabled"))
-            print("SLE stores structured task outcomes only; it does not store screenshots, raw OCR, audio or transcripts.")
+            stats = session.learning.get_stats()
+            print("Skyfall Learning Engine: " + ("enabled" if stats["enabled"] else "disabled"))
+            print(
+                f"Stored memory: {stats['episodes']}/{stats['episode_limit']} episodes, "
+                f"{stats['facts']}/{stats['fact_limit']} facts, "
+                f"{stats['skills']}/{stats['skill_limit']} skill drafts."
+            )
+            print("Planner memory recall: " + ("enabled" if stats["enabled"] else "paused"))
+            print("SLE stores bounded local text metadata only; it does not capture screenshots, raw OCR, audio or transcripts.")
             return True
         if argument == "on":
             print("Enabling SLE allows bounded task outcome summaries to be stored locally in the existing V4 SQLite database.")
