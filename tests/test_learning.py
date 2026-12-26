@@ -233,7 +233,9 @@ def test_sle_schema_v2_to_v4_upgrade_preserves_data_and_is_idempotent(tmp_path):
     # Simulate a v2 database before the new feedback table was introduced.
     with sqlite3.connect(state.path) as con:
         con.execute("DROP TABLE sle_feedback")
-        con.execute("DELETE FROM sle_schema_migrations WHERE version=3")
+        con.execute("ALTER TABLE sle_facts DROP COLUMN verified_at")
+        con.execute("ALTER TABLE sle_facts DROP COLUMN verified_by")
+        con.execute("DELETE FROM sle_schema_migrations WHERE version>=3")
     second = LearningStore(state)
     assert second.enabled is True
     assert second.get_episode(episode_id) is not None
@@ -247,11 +249,11 @@ def test_sle_schema_v2_to_v4_upgrade_preserves_data_and_is_idempotent(tmp_path):
                 "SELECT name FROM sqlite_master WHERE type='table'"
             )
         }
+        columns = {
+            row["name"] for row in con.execute("PRAGMA table_info(sle_facts)")
+        }
     assert version == 4
     assert "sle_feedback" in tables
-    columns = {
-        row["name"] for row in con.execute("PRAGMA table_info(sle_facts)")
-    }
     assert {"verified_at", "verified_by"}.issubset(columns)
     assert third.get_episode(episode_id) is not None
 
