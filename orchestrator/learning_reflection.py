@@ -88,21 +88,24 @@ class LocalReflectionEngine:
         facts = data["facts"]
         if not isinstance(facts, list) or len(facts) > 4:
             raise ReflectionError("Reflection facts must be an array of at most four items.")
-        fact_ids = []
+        validated_facts = []
         for item in facts:
             if not isinstance(item, dict) or set(item) != {"subject", "predicate", "object", "confidence"}:
                 raise ReflectionError("A reflected fact has an invalid schema.")
             confidence = item["confidence"]
             if type(confidence) not in {int, float} or not 0 <= confidence <= 1:
                 raise ReflectionError("A reflected fact has invalid confidence.")
-            subject = _bounded_text(item["subject"], "subject", 160)
-            predicate = _bounded_text(item["predicate"], "predicate", 120)
-            object_text = _bounded_text(item["object"], "object", 1000)
-            fact_ids.append(self.store.add_fact(
-                subject=subject, predicate=predicate, object_text=object_text,
-                confidence=float(confidence), provenance="local_reflection", verified=False,
-            ))
-        skill_id = None
+            validated_facts.append({
+                "subject": _bounded_text(item["subject"], "subject", 160),
+                "predicate": _bounded_text(item["predicate"], "predicate", 120),
+                "object_text": _bounded_text(item["object"], "object", 1000),
+                "confidence": float(confidence),
+            })
+
+        # Validate every proposed draft before persisting any of them. A malformed
+        # skill must not leave fact records behind from the same reflection call.
+        skill_payload = None
+        skill_confidence = 0.25
         skill = data["skill"]
         if skill is not None:
             if not isinstance(skill, dict) or set(skill) != {
@@ -117,19 +120,34 @@ class LocalReflectionEngine:
                 arrays[field] = [
                     _bounded_text(value, f"skill {field}", 240) for value in values
                 ]
-            app_scope = _bounded_text(skill["app_scope"], "skill app_scope", 96)
-            name = _bounded_text(skill["name"], "skill name", 96)
-            skill_id = self.store.create_skill_draft(
-                name=name,
-                specification={
-                    "app_scope": app_scope,
+            skill_payload = {
+                "name": _bounded_text(skill["name"], "skill name", 96),
+                "specification": {
+                    "app_scope": _bounded_text(skill["app_scope"], "skill app_scope", 96),
                     "preconditions": arrays["preconditions"],
                     "steps": arrays["steps"],
                     "postconditions": arrays["postconditions"],
                     "execution_authority": "none",
                     "requires_policy_gate": True,
                 },
-                confidence=min(0.5, max((float(x["confidence"]) for x in facts), default=0.25)),
-                provenance="local_reflection",
+            }
+            skill_confidence = min(
+                0.5, max((item["confidence"] for item in validated_facts), default=0.25)
+            )
+
+        if not self.store.enabled:
+            raise ReflectionError("SLE was disabled before reflection results could be saved.")
+        fact_ids = []
+        for item in validated_facts:
+            fact_ids.append(self.store.add_fact(
+                subject=item["subject"], predicate=item["predicate"],
+                object_text=item["object_text"], confidence=item["confidence"],
+                provenance="local_reflection", verified=False,
+            ))
+        skill_id = None
+        if skill_payload is not None:
+            skill_id = self.store.create_skill_draft(
+                name=skill_payload["name"], specification=skill_payload["specification"],
+                confidence=skill_confidence, provenance="local_reflection",
             )
         return {"fact_ids": tuple(fact_ids), "skill_id": skill_id, "status": "drafts_created"}
