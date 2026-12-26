@@ -100,3 +100,115 @@ def test_erase_requires_confirmation_and_disables_learning(tmp_path):
         store.erase_all(confirmation="yes")
     store.erase_all(confirmation="ERASE SKYFALL LEARNING")
     assert store.enabled is False
+
+
+def test_episode_feedback_is_replaceable_and_individual_forgetting_works_while_disabled(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    episode_id = store.record_episode(
+        task_kind="document_export", app_id="notepad", outcome="success",
+        summary="A disposable test export completed.",
+    )
+    first = store.record_feedback(episode_id, rating=1)
+    assert first.rating == 1
+    latest = store.record_feedback(episode_id, rating=-1)
+    assert latest.rating == -1
+    assert store.get_episode_feedback(episode_id).rating == -1
+
+    store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+    with pytest.raises(LearningError):
+        store.record_feedback(episode_id, rating=1)
+    assert store.forget_episode(
+        episode_id, confirmation=f"FORGET SKYFALL EPISODE {episode_id}"
+    ) is True
+    assert store.forget_episode(
+        episode_id, confirmation=f"FORGET SKYFALL EPISODE {episode_id}"
+    ) is False
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    assert store.get_episode(episode_id) is None
+
+
+def test_fact_can_be_verified_and_forgotten_with_separate_confirmations(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    fact_id = store.add_fact(
+        subject="notepad", predicate="supports", object_text="plain text",
+        confidence=0.5, provenance="local_reflection",
+    )
+    with pytest.raises(LearningError):
+        store.verify_fact(fact_id, confirmation="yes")
+    store.verify_fact(fact_id, confirmation="VERIFY SKYFALL FACT")
+    assert store.search_facts(query="notepad")[0].verified is True
+    store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+    with pytest.raises(LearningError):
+        store.forget_fact(fact_id, confirmation="yes")
+    assert store.forget_fact(
+        fact_id, confirmation=f"FORGET SKYFALL FACT {fact_id}"
+    ) is True
+
+
+def test_skill_spec_rejects_unknown_execution_fields(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    with pytest.raises(LearningError):
+        store.create_skill_draft(
+            name="unsafe_skill",
+            specification={
+                "preconditions": ["app is open"],
+                "steps": ["run a script"],
+                "shell_command": "do something",
+            },
+            confidence=0.2,
+            provenance="local_reflection",
+        )
+    with pytest.raises(LearningError):
+        store.create_skill_draft(
+            name="unsafe_skill",
+            specification={
+                "preconditions": ["app is open"],
+                "steps": ["run a script"],
+                "execution_authority": "execute",
+            },
+            confidence=0.2,
+            provenance="local_reflection",
+        )
+
+
+def test_skill_validation_rechecks_consent_before_commit(tmp_path):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    skill_id = store.create_skill_draft(
+        name="safe_skill",
+        specification={"preconditions": ["ready"], "steps": ["use a menu"]},
+        confidence=0.4,
+        provenance="local_reflection",
+    )
+
+    def disable_during_validation(_specification):
+        store.set_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+        return True
+
+    with pytest.raises(LearningError):
+        store.validate_skill(
+            skill_id, validator=disable_during_validation,
+            evidence="deterministic check passed",
+        )
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    assert store.list_skills(status="draft")[0].skill_id == skill_id
+
+
+def test_sle_schema_v3_migration_is_idempotent(tmp_path):
+    state, first = make_store(tmp_path)
+    assert first.enabled is False
+    second = LearningStore(state)
+    with second._connection() as con:
+        version = con.execute(
+            "SELECT MAX(version) FROM sle_schema_migrations"
+        ).fetchone()[0]
+        tables = {
+            row["name"] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+    assert version == 3
+    assert "sle_feedback" in tables
