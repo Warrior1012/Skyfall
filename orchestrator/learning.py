@@ -12,8 +12,9 @@ from datetime import datetime, timezone
 import json
 import re
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 from itertools import islice
 from uuid import uuid4
 
@@ -117,6 +118,18 @@ class LearningStore:
         con.execute("PRAGMA synchronous=FULL")
         return con
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        con = self._connect()
+        try:
+            yield con
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
     def _migrate(self) -> None:
         con = self._connect()
         try:
@@ -171,7 +184,7 @@ class LearningStore:
 
     @property
     def enabled(self) -> bool:
-        with self._connect() as con:
+        with self._connection() as con:
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             return bool(row and row["value"] == "1")
 
@@ -251,9 +264,12 @@ class LearningStore:
         ) for row in rows)
 
     def add_fact(self, *, subject: str, predicate: str, object_text: str,
-                 confidence: float, provenance: str, verified: bool = False) -> str:
+                 confidence: float, provenance: str, verified: bool = False,
+                 confirmation: str | None = None) -> str:
         if type(verified) is not bool or type(confidence) not in {int, float} or not 0 <= confidence <= 1:
             raise LearningError("Fact confidence/verification is invalid.")
+        if verified and confirmation != "VERIFY SKYFALL FACT":
+            raise LearningError("Explicit typed verification confirmation is required.")
         values = (
             _bounded_text(subject, "subject", 160),
             _bounded_text(predicate, "predicate", 120),
