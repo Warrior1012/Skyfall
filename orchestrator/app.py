@@ -108,16 +108,16 @@ class V4Session:
 
     def _record_learning_outcome(self, proposal: TaskProposal, *, outcome: str,
                                  completed_nodes: int, failure_reason: str | None = None) -> None:
-        if not self.learning.enabled:
-            return
         try:
+            if not self.learning.enabled:
+                return
             self.learning.record_episode(
                 task_kind="v4_plan", app_id="skyfall.v4", outcome=outcome,
                 summary=f"V4 plan outcome={outcome}; completed_nodes={completed_nodes}.",
                 failure_reason=failure_reason, tags=("v4", outcome),
                 provenance="v4_executor_result",
             )
-        except LearningError:
+        except Exception:
             # Learning is strictly non-authoritative: persistence failure must
             # never alter task execution, approval, or cancellation outcomes.
             return
