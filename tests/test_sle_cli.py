@@ -125,3 +125,29 @@ def test_sle_cli_can_read_skill_episodes_after_learning_is_paused(tmp_path, caps
     output = capsys.readouterr().out
     assert "presentation_create" in output
     assert "completed in a test workflow" in output
+
+
+def test_sle_cli_manual_fact_addition_starts_unverified(tmp_path, monkeypatch, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    answers = iter(["presentation", "prefers", "paper layout"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    assert _handle_sle_command(session, ":learn fact-add") is True
+    output = capsys.readouterr().out
+    assert "Unverified fact added:" in output
+    fact = session.learning.search_facts(query="presentation")[0]
+    assert fact.verified is False
+    assert fact.provenance == "user_manual"
+    assert "Verify it with" in output
+
+
+def test_sle_cli_manual_fact_addition_is_blocked_when_learning_is_paused(tmp_path, monkeypatch, capsys):
+    session = Session(tmp_path / "skyfall.db")
+    session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
+    answers = iter(["presentation", "prefers", "dark layout"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    assert _handle_sle_command(session, ":learn fact-add") is True
+    output = capsys.readouterr().out
+    assert "SLE command not completed" in output
+    assert session.learning.search_facts(query="presentation") == ()
