@@ -480,7 +480,7 @@ def _handle_sle_command(session, line: str) -> bool:
             print(f"Skill: {skill.name} v{skill.version} | lifecycle={skill.status}")
             print(f"ID: {skill.skill_id}")
             print(f"Confidence: {skill.confidence:.2f} | provenance={skill.provenance}")
-            if skill.approved_by == "user" and skill.approved_at:
+            if skill.approved_by == "user" and skill.approved_at and skill.approved_spec_digest:
                 print(
                     "Planner recall approval: user-approved advisory hint only "
                     f"(registry={skill.registry_digest}, at={skill.approved_at})."
