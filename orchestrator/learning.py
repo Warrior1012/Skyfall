@@ -477,7 +477,7 @@ class LearningStore:
                 raise LearningError("SLE is disabled.")
             count = con.execute("SELECT COUNT(*) FROM sle_skills").fetchone()[0]
             if count >= _MAX_SKILLS:
-                raise LearningError("SLE skill storage is full; forget or retire older drafts before adding more.")
+                raise LearningError("SLE skill storage is full; forget old skill records or erase learning data before adding more.")
             version = con.execute(
                 "SELECT COALESCE(MAX(version),0)+1 FROM sle_skills WHERE name=?",
                 (skill_name,),
@@ -594,6 +594,97 @@ class LearningStore:
             row["confidence"], row["provenance"], bool(row["verified"]), row["created_at"],
             row["verified_at"], row["verified_by"],
         ) for row in rows)
+
+    def build_recall_context(self, query: str) -> str | None:
+        """Build a small advisory context from verified facts and trusted skill outcomes.
+
+        The query is used only for local matching and is never stored. Only
+        user-verified facts and outcomes written by the V4 frozen-registry
+        collector are eligible for planner recall.
+        """
+        if not self.enabled:
+            return None
+        if not isinstance(query, str) or not query.strip() or len(query) > 500:
+            return None
+        if contains_credential_material(query):
+            return None
+
+        stopwords = {
+            "the", "and", "for", "with", "create", "make", "build", "please",
+            "want", "need", "can", "you", "your", "this", "that", "from",
+            "into", "about", "using", "use", "app", "file", "task", "help",
+            "me", "my", "do", "run", "perform", "show", "open", "write",
+        }
+        aliases = {
+            "powerpoint": "presentation", "ppt": "presentation",
+            "slides": "presentation", "slide": "presentation",
+            "excel": "spreadsheet", "xlsx": "spreadsheet",
+            "word": "document", "docx": "document", "pdf": "document",
+        }
+        tokens = []
+        for token in re.findall(r"[a-z0-9]{3,}", query.casefold()):
+            token = aliases.get(token, token)
+            if token not in stopwords and token not in tokens:
+                tokens.append(token)
+            if len(tokens) >= 8:
+                break
+        if not tokens:
+            return None
+
+        episode_terms = " OR ".join(
+            "(LOWER(task_kind) LIKE ? OR LOWER(summary) LIKE ?)"
+            for _ in tokens
+        )
+        fact_terms = " OR ".join(
+            "(LOWER(subject) LIKE ? OR LOWER(predicate) LIKE ? OR LOWER(object_text) LIKE ?)"
+            for _ in tokens
+        )
+        episode_params = tuple(
+            pattern for token in tokens for pattern in (f"%{token}%", f"%{token}%")
+        )
+        fact_params = tuple(
+            pattern for token in tokens for pattern in (f"%{token}%", f"%{token}%", f"%{token}%")
+        )
+        with self._connection() as con:
+            episode_rows = con.execute(
+                """SELECT e.task_kind,e.outcome,e.summary,e.failure_reason,f.rating
+                   FROM sle_episodes e
+                   LEFT JOIN sle_feedback f ON f.episode_id=e.episode_id
+                   WHERE e.provenance='v4_skill_outcome' AND (""" + episode_terms + """)
+                   ORDER BY e.created_at DESC LIMIT 5""",
+                episode_params,
+            ).fetchall()
+            fact_rows = con.execute(
+                """SELECT subject,predicate,object_text,confidence
+                   FROM sle_facts
+                   WHERE verified=1 AND (""" + fact_terms + """)
+                   ORDER BY confidence DESC,updated_at DESC LIMIT 5""",
+                fact_params,
+            ).fetchall()
+
+        episodes = [{
+            "skill": row["task_kind"],
+            "outcome": row["outcome"],
+            "summary": row["summary"][:240],
+            "error_code": row["failure_reason"][:80] if row["failure_reason"] else None,
+            "user_rating": row["rating"],
+        } for row in episode_rows]
+        facts = [{
+            "subject": row["subject"][:96],
+            "predicate": row["predicate"][:80],
+            "object": row["object_text"][:200],
+            "confidence": round(float(row["confidence"]), 3),
+        } for row in fact_rows]
+        payload = {"episodes": episodes, "verified_facts": facts}
+        encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        while len(encoded.encode("utf-8")) > 3000 and (episodes or facts):
+            if episodes:
+                episodes.pop()
+            elif facts:
+                facts.pop()
+            payload = {"episodes": episodes, "verified_facts": facts}
+            encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return encoded if episodes or facts else None
 
     def get_skill(self, skill_id: str) -> SkillRecord | None:
         """Fetch one descriptive skill record for user review; never executable."""
