@@ -559,3 +559,34 @@ def test_fact_flag_without_user_verification_metadata_is_not_trusted(tmp_path):
     assert fact.verified_by is None
     recall = store.build_recall_context("Create a presentation")
     assert recall is None or "unreviewed layout" not in recall
+
+
+def test_skill_outcome_recall_is_invalidated_when_registry_digest_changes(tmp_path):
+    state, store = make_store(tmp_path)
+    store.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    old_registry = SkillRegistry((
+        SkillSpec(
+            name="presentation_create", version=1,
+            description="Create a presentation artifact.",
+        ),
+    ))
+    old_registry.freeze()
+    store.bind_trusted_registry(old_registry)
+    store.record_registered_skill_outcome(
+        registry=old_registry, skill_name="presentation_create", outcome="success",
+    )
+    old_recall = store.build_recall_context("Create a PowerPoint presentation")
+    assert old_recall is not None
+    assert "presentation_create" in old_recall
+
+    # A new V4 process binds the same database to a changed frozen catalog.
+    new_registry = SkillRegistry((
+        SkillSpec(
+            name="presentation_create", version=2,
+            description="Create a presentation artifact with a revised contract.",
+        ),
+    ))
+    new_registry.freeze()
+    new_store = LearningStore(state)
+    new_store.bind_trusted_registry(new_registry)
+    assert new_store.build_recall_context("Create a PowerPoint presentation") is None
