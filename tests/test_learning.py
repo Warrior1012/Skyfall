@@ -728,6 +728,11 @@ def test_approved_skill_recall_requires_explicit_user_approval(tmp_path):
     assert record.status == "draft"
     assert record.approved_by == "user"
     assert record.approved_at is not None
+    listed = next(item for item in store.list_skills(status="draft") if item.skill_id == skill_id)
+    assert listed.approved_by == "user"
+    assert listed.approved_at == record.approved_at
+    assert listed.approved_spec_digest == record.approved_spec_digest
+    assert listed.registry_digest == record.registry_digest
     context = store.build_recall_context("Create a PowerPoint presentation")
     assert context is not None
     assert "approved_skill_templates" in context
