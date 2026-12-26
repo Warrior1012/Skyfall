@@ -440,3 +440,34 @@ def test_forgetting_episode_also_forgets_its_reflected_facts_and_skills(tmp_path
     assert store.get_episode(episode_id) is None
     assert store.search_facts(query="temporary slide theme") == ()
     assert store.get_skill(skill_id) is None
+
+
+def test_episode_retention_prunes_reflection_derived_facts_and_skills(tmp_path, monkeypatch):
+    _, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    monkeypatch.setattr("orchestrator.learning._MAX_EPISODES", 2)
+    first_episode = store.record_episode(
+        task_kind="presentation_create", app_id="skyfall.v4", outcome="success",
+        summary="Oldest presentation outcome.",
+    )
+    source = f"local_reflection:{first_episode}"
+    fact_id = store.add_fact(
+        subject="presentation", predicate="uses", object_text="oldest retained layout",
+        confidence=0.5, provenance=source,
+    )
+    skill_id = store.create_skill_draft(
+        name="oldest_presentation_skill",
+        specification={"preconditions": ["ready"], "steps": ["select a layout"]},
+        confidence=0.4, provenance=source,
+    )
+    store.record_episode(
+        task_kind="document_export", app_id="skyfall.v4", outcome="success",
+        summary="Second recent outcome.",
+    )
+    store.record_episode(
+        task_kind="spreadsheet_create", app_id="skyfall.v4", outcome="success",
+        summary="Third outcome prunes the oldest.",
+    )
+    assert store.get_episode(first_episode) is None
+    assert store.search_facts(query="oldest retained layout") == ()
+    assert store.get_skill(skill_id) is None
