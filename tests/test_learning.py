@@ -537,3 +537,25 @@ def test_episode_retention_prunes_reflection_derived_facts_and_skills(tmp_path, 
     assert store.get_episode(first_episode) is None
     assert store.search_facts(query="oldest retained layout") == ()
     assert store.get_skill(skill_id) is None
+
+
+def test_fact_flag_without_user_verification_metadata_is_not_trusted(tmp_path):
+    state, store = make_store(tmp_path)
+    store.set_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
+    fact_id = store.add_fact(
+        subject="presentation", predicate="uses", object_text="unreviewed layout",
+        confidence=0.99, provenance="legacy_or_manual",
+    )
+    with sqlite3.connect(state.path) as con:
+        # Simulate a partially corrupted/manual-edited row after schema migration.
+        con.execute(
+            "UPDATE sle_facts SET verified=1,verified_at=NULL,verified_by=NULL WHERE fact_id=?",
+            (fact_id,),
+        )
+
+    fact = store.search_facts(query="unreviewed layout")[0]
+    assert fact.verified is False
+    assert fact.verified_at is None
+    assert fact.verified_by is None
+    recall = store.build_recall_context("Create a presentation")
+    assert recall is None or "unreviewed layout" not in recall
