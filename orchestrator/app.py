@@ -29,6 +29,7 @@ from .skills.research import research_skill_specs, register_research_skill
 from .state import StateStore
 from .workspace import Workspace
 from .learning import LearningStore, LearningError
+from .learning_reflection import LocalReflectionEngine
 
 
 class V4AppError(RuntimeError):
@@ -99,6 +100,11 @@ class V4Session:
     def search_learning(self, *, task_kind: str | None = None, limit: int = 10):
         """Retrieve structured task episodes only when SLE consent is enabled."""
         return self.learning.search_episodes(task_kind=task_kind, limit=limit)
+
+    def reflect_learning_episode(self, episode_id: str):
+        """Run optional local-only reflection; results remain untrusted drafts."""
+        engine = LocalReflectionEngine(self.learning, self.planner.generate_bounded_text)
+        return engine.reflect_episode(episode_id)
 
     def _record_learning_outcome(self, proposal: TaskProposal, *, outcome: str,
                                  completed_nodes: int, failure_reason: str | None = None) -> None:
