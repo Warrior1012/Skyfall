@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .secret_vault import contains_credential_material
 
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 _MAX_SUMMARY = 2000
 _MAX_REASON = 1000
 _MAX_TAGS = 16
@@ -76,6 +76,9 @@ class SkillRecord:
     confidence: float
     provenance: str
     created_at: str
+    registry_digest: str | None = None
+    approved_at: str | None = None
+    approved_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -229,6 +232,26 @@ class LearningStore:
                     "UPDATE sle_facts SET verified=0,verified_at=NULL,verified_by=NULL"
                 )
                 con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(4,?)", (_now(),))
+            if current < 5:
+                skill_columns = {row["name"] for row in con.execute("PRAGMA table_info(sle_skills)")}
+                if "registry_digest" not in skill_columns:
+                    con.execute("ALTER TABLE sle_skills ADD COLUMN registry_digest TEXT")
+                if "approved_at" not in skill_columns:
+                    con.execute("ALTER TABLE sle_skills ADD COLUMN approved_at TEXT")
+                if "approved_by" not in skill_columns:
+                    con.execute("ALTER TABLE sle_skills ADD COLUMN approved_by TEXT")
+                # Legacy "active" rows had no explicit approval metadata and
+                # no registry binding. Demote them until the user reviews again.
+                con.execute(
+                    """UPDATE sle_skills SET
+                           status=CASE WHEN validation_evidence IS NOT NULL AND validated_at IS NOT NULL
+                                       THEN 'validated' ELSE 'draft' END
+                       WHERE status='active'"""
+                )
+                con.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_sle_skills_recall ON sle_skills(status,registry_digest,approved_at DESC)"
+                )
+                con.execute("INSERT INTO sle_schema_migrations(version,applied_at) VALUES(5,?)", (_now(),))
             con.commit()
         except Exception:
             con.rollback()
@@ -603,9 +626,12 @@ class LearningStore:
             skill_id = str(uuid4())
             con.execute(
                 """INSERT INTO sle_skills
-                   (skill_id,name,version,status,specification_json,confidence,provenance,created_at)
-                   VALUES(?,?,?,'draft',?,?,?,?)""",
-                (skill_id, skill_name, version, encoded, float(confidence), source, _now()),
+                   (skill_id,name,version,status,specification_json,confidence,provenance,created_at,registry_digest)
+                   VALUES(?,?,?,'draft',?,?,?,?,?)""",
+                (
+                    skill_id, skill_name, version, encoded, float(confidence), source, _now(),
+                    self._trusted_registry.digest if self._trusted_registry is not None else None,
+                ),
             )
         return skill_id
 
@@ -721,10 +747,13 @@ class LearningStore:
                 ).fetchone()[0]
                 con.execute(
                     """INSERT INTO sle_skills
-                       (skill_id,name,version,status,specification_json,confidence,provenance,created_at)
-                       VALUES(?,?,?,'draft',?,?,?,?)""",
-                    (skill_id, skill_name, version, encoded_skill,
-                     float(skill_confidence), source, now),
+                       (skill_id,name,version,status,specification_json,confidence,provenance,created_at,registry_digest)
+                       VALUES(?,?,?,'draft',?,?,?,?,?)""",
+                    (
+                        skill_id, skill_name, version, encoded_skill,
+                        float(skill_confidence), source, now,
+                        self._trusted_registry.digest if self._trusted_registry is not None else None,
+                    ),
                 )
         return fact_ids, skill_id
 
@@ -770,6 +799,51 @@ class LearningStore:
                 raise LearningError("Skill changed during validation; retry from a fresh draft.")
         return evidence_digest
 
+    def approve_skill_for_recall(self, skill_id: str, *, confirmation: str) -> None:
+        """Allow a user-reviewed descriptive candidate as planner-only advisory memory."""
+        if not isinstance(skill_id, str) or not 1 <= len(skill_id) <= 64:
+            raise LearningError("skill_id is invalid.")
+        if confirmation != f"APPROVE SKYFALL SKILL FOR RECALL {skill_id}":
+            raise LearningError("Exact typed skill-recall approval confirmation is required.")
+        registry = self._trusted_registry
+        if registry is None or not registry.frozen:
+            raise LearningError("The owning V4 session's frozen registry is required.")
+        now = _now()
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
+            if not enabled or enabled["value"] != "1":
+                raise LearningError("SLE is disabled; skill recall approval is paused.")
+            row = con.execute(
+                "SELECT status,specification_json,registry_digest FROM sle_skills WHERE skill_id=?",
+                (skill_id,),
+            ).fetchone()
+            if row is None:
+                raise LearningError("Skill candidate does not exist.")
+            if row["status"] not in {"draft", "validated"}:
+                raise LearningError("Only an unapproved draft/validated candidate can be approved for recall.")
+            if row["registry_digest"] != registry.digest:
+                raise LearningError("Skill candidate was drafted against a different registry; regenerate it before approval.")
+            try:
+                specification = json.loads(row["specification_json"])
+            except (json.JSONDecodeError, TypeError):
+                raise LearningError("Skill candidate specification is corrupt.") from None
+            if (
+                not isinstance(specification, dict)
+                or specification.get("execution_authority") != "none"
+                or specification.get("requires_policy_gate") is not True
+                or not isinstance(specification.get("steps"), list)
+            ):
+                raise LearningError("Only descriptive, PolicyGate-bound candidates can be approved.")
+            changed = con.execute(
+                """UPDATE sle_skills SET status='active',approved_at=?,approved_by='user'
+                   WHERE skill_id=? AND status IN ('draft','validated')
+                     AND registry_digest=?""",
+                (now, skill_id, registry.digest),
+            ).rowcount
+            if changed != 1:
+                raise LearningError("Skill candidate changed during approval; review it again.")
+
     def retire_skill(self, skill_id: str, *, confirmation: str) -> None:
         if not isinstance(skill_id, str) or not 1 <= len(skill_id) <= 64:
             raise LearningError("skill_id is invalid.")
@@ -808,10 +882,10 @@ class LearningStore:
             if not enabled or enabled["value"] != "1":
                 raise LearningError("SLE is disabled.")
             changed = con.execute(
-                """UPDATE sle_skills SET status='active'
+                """UPDATE sle_skills SET status='active',approved_at=?,approved_by='user'
                    WHERE skill_id=? AND status='validated'
                      AND validation_evidence IS NOT NULL AND validated_at IS NOT NULL""",
-                (skill_id,),
+                (_now(), skill_id),
             ).rowcount
             if changed != 1:
                 raise LearningError("Only a regression-validated skill can be promoted.")
@@ -882,11 +956,18 @@ class LearningStore:
             "(LOWER(subject) LIKE ? OR LOWER(predicate) LIKE ? OR LOWER(object_text) LIKE ?)"
             for _ in tokens
         )
+        skill_terms = " OR ".join(
+            "(LOWER(name) LIKE ? OR LOWER(specification_json) LIKE ?)"
+            for _ in tokens
+        )
         episode_params = tuple(
             pattern for token in tokens for pattern in (f"%{token}%", f"%{token}%")
         )
         fact_params = tuple(
             pattern for token in tokens for pattern in (f"%{token}%", f"%{token}%", f"%{token}%")
+        )
+        skill_params = tuple(
+            pattern for token in tokens for pattern in (f"%{token}%", f"%{token}%")
         )
         with self._connection() as con:
             # Read consent and recall from one SQLite snapshot so a stale
@@ -921,6 +1002,18 @@ class LearningStore:
                    ORDER BY confidence DESC,updated_at DESC LIMIT 5""",
                 fact_params,
             ).fetchall()
+            if registry is not None and registry.frozen:
+                approved_skill_rows = con.execute(
+                    """SELECT name,version,specification_json
+                       FROM sle_skills
+                       WHERE status='active' AND approved_at IS NOT NULL
+                         AND approved_by='user' AND registry_digest=?
+                         AND (""" + skill_terms + """)
+                       ORDER BY approved_at DESC,confidence DESC LIMIT 3""",
+                    (registry.digest, *skill_params),
+                ).fetchall()
+            else:
+                approved_skill_rows = []
 
         episodes = [{
             "skill": row["task_kind"],
@@ -935,16 +1028,46 @@ class LearningStore:
             "object": row["object_text"][:200],
             "confidence": round(float(row["confidence"]), 3),
         } for row in fact_rows]
-        payload = {"episodes": episodes, "verified_facts": facts}
+        approved_templates = []
+        for row in approved_skill_rows:
+            try:
+                specification = json.loads(row["specification_json"])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if (
+                not isinstance(specification, dict)
+                or specification.get("execution_authority") != "none"
+                or specification.get("requires_policy_gate") is not True
+            ):
+                continue
+            approved_templates.append({
+                "name": row["name"],
+                "version": int(row["version"]),
+                "app_scope": specification.get("app_scope"),
+                "preconditions": specification.get("preconditions", []),
+                "steps": specification.get("steps", []),
+                "postconditions": specification.get("postconditions", []),
+            })
+        payload = {
+            "episodes": episodes,
+            "verified_facts": facts,
+            "approved_skill_templates": approved_templates,
+        }
         encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        while len(encoded.encode("utf-8")) > 3000 and (episodes or facts):
+        while len(encoded.encode("utf-8")) > 3000 and (episodes or facts or approved_templates):
             if episodes:
                 episodes.pop()
             elif facts:
                 facts.pop()
-            payload = {"episodes": episodes, "verified_facts": facts}
+            elif approved_templates:
+                approved_templates.pop()
+            payload = {
+                "episodes": episodes,
+                "verified_facts": facts,
+                "approved_skill_templates": approved_templates,
+            }
             encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        return encoded if episodes or facts else None
+        return encoded if episodes or facts or approved_templates else None
 
     def get_skill(self, skill_id: str) -> SkillRecord | None:
         """Fetch one descriptive skill record for user review; never executable."""
@@ -960,6 +1083,7 @@ class LearningStore:
             row["skill_id"], row["name"], row["version"], row["status"],
             json.loads(row["specification_json"]), row["confidence"],
             row["provenance"], row["created_at"],
+            row["registry_digest"], row["approved_at"], row["approved_by"],
         )
 
     def list_skills(self, *, status: str | None = None, limit: int = 25) -> tuple[SkillRecord, ...]:
@@ -977,4 +1101,5 @@ class LearningStore:
             row["skill_id"], row["name"], row["version"], row["status"],
             json.loads(row["specification_json"]), row["confidence"],
             row["provenance"], row["created_at"],
+            row["registry_digest"], row["approved_at"], row["approved_by"],
         ) for row in rows)
