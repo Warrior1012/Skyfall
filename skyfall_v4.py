@@ -411,6 +411,9 @@ def _handle_sle_command(session, line: str) -> bool:
                 print("No matching SLE facts.")
             return True
         if argument == "fact-add":
+            if not session.learning.enabled:
+                print("SLE is paused. Enable learning before adding a fact.")
+                return True
             print("Add a local fact. It will remain unverified until you review it.")
             subject = input("Subject > ").strip()
             predicate = input("Predicate > ").strip()
