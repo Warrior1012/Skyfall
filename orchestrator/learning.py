@@ -326,7 +326,12 @@ class LearningStore:
             task_kind=spec.name, app_id="skyfall.v4", outcome=outcome,
             summary=f"Registered skill {spec.name} {outcome} in a V4 workflow.",
             failure_reason=failure_reason,
-            tags=("v4", "skill", outcome), provenance="v4_skill_outcome",
+            tags=(
+                "v4", "skill", outcome,
+                f"registry_{registry.digest}",
+                f"version_{spec.version}",
+            ),
+            provenance="v4_skill_outcome",
             trusted_registry_outcome=True,
         )
 
@@ -887,14 +892,21 @@ class LearningStore:
             ).fetchone()
             if not enabled or enabled["value"] != "1":
                 return None
-            episode_rows = con.execute(
-                """SELECT e.task_kind,e.outcome,e.summary,e.failure_reason,f.rating
-                   FROM sle_episodes e
-                   LEFT JOIN sle_feedback f ON f.episode_id=e.episode_id
-                   WHERE e.provenance='v4_skill_outcome' AND (""" + episode_terms + """)
-                   ORDER BY e.created_at DESC LIMIT 5""",
-                episode_params,
-            ).fetchall()
+            registry = self._trusted_registry
+            if registry is not None and registry.frozen:
+                registry_tag = f'"registry_{registry.digest}"'
+                episode_rows = con.execute(
+                    """SELECT e.task_kind,e.outcome,e.summary,e.failure_reason,f.rating
+                       FROM sle_episodes e
+                       LEFT JOIN sle_feedback f ON f.episode_id=e.episode_id
+                       WHERE e.provenance='v4_skill_outcome'
+                         AND INSTR(e.tags_json, ?) > 0
+                         AND (""" + episode_terms + """)
+                       ORDER BY e.created_at DESC LIMIT 5""",
+                    (registry_tag, *episode_params),
+                ).fetchall()
+            else:
+                episode_rows = []
             fact_rows = con.execute(
                 """SELECT subject,predicate,object_text,confidence
                    FROM sle_facts
