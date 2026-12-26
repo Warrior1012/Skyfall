@@ -63,29 +63,29 @@ def _validated_memory_context(raw: str | None) -> dict | None:
         if not isinstance(item, dict) or set(item) != {
             "skill", "outcome", "summary", "error_code", "user_rating",
         }:
-            raise PlannerError("A recalled skill episode has an invalid schema.")
+            raise PlannerError("Recalled memory skill episode has an invalid schema.")
         checked_text(item["skill"], "skill", 96)
         if not isinstance(item["outcome"], str) or item["outcome"] not in {
             "success", "failure", "partial", "unknown",
         }:
-            raise PlannerError("A recalled skill episode has an invalid outcome.")
+            raise PlannerError("Recalled memory skill episode has an invalid outcome.")
         checked_text(item["summary"], "summary", 240)
         if item["error_code"] is not None:
             checked_text(item["error_code"], "error code", 80)
         rating = item["user_rating"]
         if rating is not None and (type(rating) is not int or rating not in {-1, 0, 1}):
-            raise PlannerError("A recalled skill episode has an invalid user rating.")
+            raise PlannerError("Recalled memory skill episode has an invalid user rating.")
     for item in facts:
         if not isinstance(item, dict) or set(item) != {
             "subject", "predicate", "object", "confidence",
         }:
-            raise PlannerError("A recalled verified fact has an invalid schema.")
+            raise PlannerError("Recalled memory fact has an invalid schema.")
         checked_text(item["subject"], "fact subject", 96)
         checked_text(item["predicate"], "fact predicate", 80)
         checked_text(item["object"], "fact object", 200)
         confidence = item["confidence"]
         if type(confidence) not in {int, float} or not 0 <= confidence <= 1:
-            raise PlannerError("A recalled verified fact has invalid confidence.")
+            raise PlannerError("Recalled memory fact has invalid confidence.")
     return data
 
 
