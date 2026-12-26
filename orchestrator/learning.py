@@ -289,9 +289,6 @@ class LearningStore:
         if not isinstance(episode_id, str) or not 1 <= len(episode_id) <= 64:
             raise LearningError("episode_id is invalid.")
         with self._connection() as con:
-            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
-            if not enabled or enabled["value"] != "1":
-                raise LearningError("SLE is disabled.")
             row = con.execute(
                 "SELECT * FROM sle_episodes WHERE episode_id=?", (episode_id,)
             ).fetchone()
@@ -337,9 +334,7 @@ class LearningStore:
             raise LearningError("episode_id is invalid.")
         with self._connection() as con:
             row = con.execute(
-                """SELECT f.* FROM sle_feedback f
-                   JOIN sle_settings s ON s.key='enabled' AND s.value='1'
-                   WHERE f.episode_id=?""", (episode_id,)
+                "SELECT * FROM sle_feedback WHERE episode_id=?", (episode_id,)
             ).fetchone()
         if row is None:
             return None
@@ -367,9 +362,6 @@ class LearningStore:
         if app_id is not None:
             app_id = _safe_id(app_id, "app_id")
         with self._connection() as con:
-            row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
-            if not row or row["value"] != "1":
-                raise LearningError("SLE is disabled.")
             rows = con.execute(
                 """SELECT * FROM sle_episodes
                    WHERE (? IS NULL OR task_kind=?) AND (? IS NULL OR app_id=?)
@@ -590,9 +582,6 @@ class LearningStore:
             raise LearningError("limit must be between 1 and 50.")
         pattern = "%" + text.replace("%", "\\%").replace("_", "\\_") + "%"
         with self._connection() as con:
-            row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
-            if not row or row["value"] != "1":
-                raise LearningError("SLE is disabled.")
             rows = con.execute(
                 """SELECT * FROM sle_facts
                    WHERE subject LIKE ? ESCAPE '\\' OR predicate LIKE ? ESCAPE '\\'
@@ -611,9 +600,6 @@ class LearningStore:
         if not isinstance(skill_id, str) or not 1 <= len(skill_id) <= 64:
             raise LearningError("skill_id is invalid.")
         with self._connection() as con:
-            enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
-            if not enabled or enabled["value"] != "1":
-                raise LearningError("SLE is disabled.")
             row = con.execute(
                 "SELECT * FROM sle_skills WHERE skill_id=?", (skill_id,)
             ).fetchone()
@@ -631,9 +617,6 @@ class LearningStore:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise LearningError("limit must be between 1 and 100.")
         with self._connection() as con:
-            row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
-            if not row or row["value"] != "1":
-                raise LearningError("SLE is disabled.")
             rows = con.execute(
                 """SELECT * FROM sle_skills WHERE (? IS NULL OR status=?)
                    ORDER BY name,version DESC LIMIT ?""",
