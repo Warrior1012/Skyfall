@@ -210,7 +210,6 @@ def test_v4_proposals_consult_verified_local_memory_only_when_sle_enabled(tmp_pa
     assert "presentation_create" in prompts[-1]
     assert "verified paper layout" in prompts[-1]
     assert "unverified dark layout" not in prompts[-1]
-    assert "unverified dark layout" not in prompts[-1]
 
     session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
     proposal_without_recall = session.propose(objective)
