@@ -106,14 +106,55 @@ class V4Session:
         engine = LocalReflectionEngine(self.learning, self.planner.generate_bounded_text)
         return engine.reflect_episode(episode_id)
 
-    def _record_learning_outcome(self, proposal: TaskProposal, *, outcome: str,
-                                 completed_nodes: int, failure_reason: str | None = None) -> None:
+    def _record_learning_outcome(
+        self, proposal: TaskProposal, *, outcome: str,
+        completed_nodes: tuple[str, ...], failed_node: str | None = None,
+        failure_reason: str | None = None,
+    ) -> None:
+        """Store only fixed registry skill IDs and terminal outcomes, never task payloads."""
         try:
             if not self.learning.enabled:
                 return
+        except Exception:
+            return
+
+        nodes = tuple(getattr(proposal.validated_plan.plan, "nodes", ()))
+        completed_ids = {
+            node_id for node_id in completed_nodes
+            if isinstance(node_id, str) and len(node_id) <= 128
+        }
+
+        # Convert proven node outcomes into per-skill episodes. A skill name is
+        # stored only if it still resolves through the frozen trusted registry.
+        def record_skill(node, skill_outcome: str, reason: str | None = None) -> None:
+            try:
+                spec = self.registry.get(node.skill_name)
+                if spec.name != node.skill_name:
+                    return
+                self.learning.record_episode(
+                    task_kind=spec.name, app_id="skyfall.v4", outcome=skill_outcome,
+                    summary=f"Registered skill {spec.name} {skill_outcome} in a V4 workflow.",
+                    failure_reason=reason,
+                    tags=("v4", "skill", skill_outcome),
+                    provenance="v4_skill_outcome",
+                )
+            except Exception:
+                # A blocked/sensitive skill identifier or persistence error must
+                # not prevent recording the overall generic task outcome.
+                return
+
+        for node in nodes:
+            if node.node_id in completed_ids:
+                record_skill(node, "success")
+        if outcome == "failure" and failed_node is not None:
+            failed = next((node for node in nodes if node.node_id == failed_node), None)
+            if failed is not None:
+                record_skill(failed, "failure", failure_reason)
+
+        try:
             self.learning.record_episode(
                 task_kind="v4_plan", app_id="skyfall.v4", outcome=outcome,
-                summary=f"V4 plan outcome={outcome}; completed_nodes={completed_nodes}.",
+                summary=f"V4 plan outcome={outcome}; completed_nodes={len(completed_ids)}.",
                 failure_reason=failure_reason, tags=("v4", outcome),
                 provenance="v4_executor_result",
             )
@@ -163,16 +204,22 @@ class V4Session:
         except Exception as exc:
             self.executor.clear_plan_secrets(proposal.plan_id)
             self._record_learning_outcome(
-                proposal, outcome="failure", completed_nodes=0,
+                proposal, outcome="failure", completed_nodes=(),
                 failure_reason=type(exc).__name__,
             )
             raise
         if result.status != "paused":
             self.executor.clear_plan_secrets(proposal.plan_id)
+        # A paused or interrupted result is not a terminal observation.
+        # In particular, interrupted/unknown side effects must never be learned
+        # as either a success or a failure.
+        if result.status in {"paused", "interrupted"}:
+            return result
         outcome = ("success" if result.status == "completed" else
                    "failure" if result.status == "failed" else "partial")
         self._record_learning_outcome(
-            proposal, outcome=outcome, completed_nodes=len(result.completed_nodes),
+            proposal, outcome=outcome, completed_nodes=result.completed_nodes,
+            failed_node=result.failed_node if result.status == "failed" else None,
             failure_reason=result.error_code,
         )
         return result
