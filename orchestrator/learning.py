@@ -137,6 +137,19 @@ class LearningStore:
         if self._trusted_registry is not None and self._trusted_registry is not registry:
             raise LearningError("LearningStore is already bound to a different SkillRegistry.")
         self._trusted_registry = registry
+        # A registry change invalidates previously approved procedures. Demote
+        # them until the user reviews and approves against the current catalog.
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(
+                """UPDATE sle_skills SET
+                       status=CASE WHEN validation_evidence IS NOT NULL AND validated_at IS NOT NULL
+                                   THEN 'validated' ELSE 'draft' END,
+                       approved_at=NULL,approved_by=NULL
+                   WHERE status='active'
+                     AND (registry_digest IS NULL OR registry_digest<>?)""",
+                (registry.digest,),
+            )
 
     def _connect(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.path, timeout=self.busy_timeout_ms / 1000)
