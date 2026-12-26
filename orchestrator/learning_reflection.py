@@ -30,7 +30,7 @@ def _strict_json(raw: str) -> Mapping[str, Any]:
         raise ReflectionError("Reflection output is empty or exceeds its size limit.")
     try:
         value = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         raise ReflectionError("Reflection output is not valid strict JSON.") from None
     if not isinstance(value, dict) or set(value) != {"facts", "skill"}:
         raise ReflectionError("Reflection output has an unexpected schema.")
