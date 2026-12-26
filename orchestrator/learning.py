@@ -169,7 +169,6 @@ class LearningStore:
                         specification_json TEXT NOT NULL,
                         confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
                         provenance TEXT NOT NULL, created_at TEXT NOT NULL,
-                        validation_evidence TEXT, validated_at TEXT,
                         UNIQUE(name,version))""",
                     "CREATE INDEX idx_sle_skills_status ON sle_skills(status,name,version)",
                     "INSERT INTO sle_settings(key,value) VALUES('enabled','0')",
