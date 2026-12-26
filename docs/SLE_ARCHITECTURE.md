@@ -9,7 +9,7 @@ SLE is deployment-time learning through external memory and validated reusable s
 ## Implemented
 
 - Learning is disabled by default and requires typed confirmation `ENABLE SKYFALL LEARNING`. This consent is independent of PRIVATE/cloud privacy mode.
-- V4 task execution records a bounded generic outcome only when SLE is enabled: outcome, completed-node count, fixed task/app identifiers and error code/type. It does not store user objectives, node parameters, artifacts or screen/audio content.
+- V4 task execution records a bounded generic plan outcome plus one episode per successfully completed registered skill and the definitely failed registered skill (when Executor returns a terminal failure). Skill IDs are resolved through the frozen registry. Paused/interrupted/unknown outcomes are not learned. It stores only fixed task/skill identifiers, outcomes and bounded error codes; it does not store user objectives, node parameters, artifacts or screen/audio content.
 - Episodic memory stores structured task summaries, outcomes, tags and provenance.
 - Semantic facts store bounded text, confidence and source provenance (including source episode for reflection-created facts). Facts are always created unverified; user verification is stored separately with `verified_at`/`verified_by`, so it does not overwrite source provenance. Users can explicitly verify or individually forget a fact; fact listings include IDs needed for those controls.
 - Procedural skills are versioned descriptive records with draft, validated, active and retired states. The schema allowlists descriptive fields, rejects unknown execution fields, and forces `execution_authority=none` plus `requires_policy_gate=true`. They are not executable code and are not dynamically registered. A read-only CLI command displays the full specification for review; no CLI promotion path is provided until a deterministic application-level regression harness exists.
@@ -19,7 +19,7 @@ SLE is deployment-time learning through external memory and validated reusable s
 - Local reflection uses the existing bounded Ollama text-generation path and model/VRAM lifecycle. It is on-demand, not automatic. Strict JSON schema and duplicate-key checks reject malformed model output. Reflection can create unverified fact and skill drafts only.
 - Explicit erase deletes SLE episodes, facts and skills and disables learning.
 - SLE errors are non-authoritative and must never change task execution, approval, cancellation or recovery results.
-- CLI commands: `:learn status`, `:learn on`, `:learn off`, `:learn episodes`, `:learn reflect <episode-id>`, `:learn feedback <episode-id> <helpful|neutral|unhelpful>`, `:learn facts <query>`, `:learn verify <fact-id>`, `:learn forget <episode|fact|skill> <id>`, `:learn skill <id>` (read-only specification review), `:learn skills [status]`, `:learn retire <skill-id>`, and `:learn erase`.
+- CLI commands: `:learn status`, `:learn on`, `:learn off`, `:learn episodes [task-kind]`, `:learn reflect <episode-id>`, `:learn feedback <episode-id> <helpful|neutral|unhelpful>`, `:learn facts <query>`, `:learn verify <fact-id>`, `:learn forget <episode|fact|skill> <id>`, `:learn skill <id>` (read-only specification review), `:learn skills [status]`, `:learn retire <skill-id>`, and `:learn erase`.
 
 ## Deliberate safety limits
 
