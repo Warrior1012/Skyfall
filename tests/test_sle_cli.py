@@ -145,9 +145,10 @@ def test_sle_cli_manual_fact_addition_is_blocked_when_learning_is_paused(tmp_pat
     session = Session(tmp_path / "skyfall.db")
     session.set_learning_enabled(True, confirmation="ENABLE SKYFALL LEARNING")
     session.set_learning_enabled(False, confirmation="DISABLE SKYFALL LEARNING")
-    answers = iter(["presentation", "prefers", "dark layout"])
-    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    def unexpected_prompt(_prompt):
+        raise AssertionError("Paused SLE must not prompt for fact content.")
+    monkeypatch.setattr("builtins.input", unexpected_prompt)
     assert _handle_sle_command(session, ":learn fact-add") is True
     output = capsys.readouterr().out
-    assert "SLE command not completed" in output
+    assert "SLE is paused" in output
     assert session.learning.search_facts(query="presentation") == ()
