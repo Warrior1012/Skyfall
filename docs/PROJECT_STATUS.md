@@ -117,17 +117,17 @@ Scope tracked separately from the M21–M34 desktop/runtime milestones. Evidence
 | Skill validation | **PARTIAL** | Trusted validator callback, content-bound evidence digest and explicit promotion gate exist; no isolated application-level regression harness or rollback runner yet. |
 | Consent / privacy / forgetting | **IMPLEMENTED** | Default-off collection, individual episode/fact/skill forget controls and confirmed erase-all; no raw screen/audio/transcript storage. |
 | Retrieval quality | **PARTIAL** | Bounded SQLite filters/LIKE; no FTS5 or embeddings. These should be benchmark-driven, not added speculatively. |
-| Migration compatibility | **PARTIAL** | SLE schema v1→v3 migration and idempotence tests exist; upgrade testing against a representative populated pre-SLE V4 database remains required. |
+| Migration compatibility | **PARTIAL** | SLE schema v1→v4 migration and idempotence tests exist; upgrade testing against a representative populated pre-SLE V4 database remains required. |
 | Windows CI | **PENDING** | Must pass on the final PR #35 head. Earlier green runs do not count for a later commit. |
 | Physical Windows acceptance | **UNVERIFIED** | No target-laptop acceptance or real Ollama latency/VRAM measurements claimed. |
 
 ### SLE-02 implementation record — 2026-12-26
 
-- Added schema v3 feedback storage: one latest user rating per episode, linked with foreign-key cascade.
-- Added selective episode/fact forgetting, explicit fact verification and skill retirement controls. Selective forgetting remains available when learning is paused.
+- Added schema v3 feedback storage and schema v4 separate fact-verification metadata; original fact source provenance is retained.
+- Added selective episode/fact/skill forgetting, explicit fact verification, read-only skill inspection and skill retirement controls. Selective forgetting remains available when learning is paused.
 - Added CLI controls for feedback, fact-ID review/verification, read-only skill specification inspection, selective deletion and retirement.
 - Restricted skill drafts to a small descriptive schema; execution authority is forced to `none` and PolicyGate remains mandatory.
 - Skill-validation commit now rechecks consent and the exact draft content; evidence digest binds skill ID, canonical specification and supplied evidence.
-- Added retention cap for episodes and expanded reflection/tests/documentation.
+- Added caps for episodes/facts/skills, source-episode provenance for reflection output, and all-or-validate-before-persist reflection checks.
 - No learned skill is executed, auto-registered or allowed to bypass V4 planning, observation freshness, approvals or PolicyGate.
 - CI on the final head and physical Windows checks remain open gates.
