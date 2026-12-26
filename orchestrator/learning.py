@@ -26,6 +26,9 @@ _MAX_SUMMARY = 2000
 _MAX_REASON = 1000
 _MAX_TAGS = 16
 _MAX_SKILL_SPEC = 12000
+_MAX_EPISODES = 10000
+_MAX_FACTS = 20000
+_MAX_SKILLS = 5000
 _BLOCKED_SOURCE_PARTS = (
     "password", "credential", "secret", "private", "incognito",
     "banking", "payment", "auth", "login",
@@ -267,7 +270,7 @@ class LearningStore:
             con.execute(
                 """DELETE FROM sle_episodes WHERE episode_id IN (
                        SELECT episode_id FROM sle_episodes
-                       ORDER BY created_at DESC, episode_id DESC LIMIT -1 OFFSET 10000
+                       ORDER BY created_at DESC, episode_id DESC LIMIT -1 OFFSET " + str(_MAX_EPISODES) + "
                    )"""
             )
         return episode_id
@@ -388,6 +391,9 @@ class LearningStore:
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             if not row or row["value"] != "1":
                 raise LearningError("SLE is disabled.")
+            count = con.execute("SELECT COUNT(*) FROM sle_facts").fetchone()[0]
+            if count >= _MAX_FACTS:
+                raise LearningError("SLE fact storage is full; forget old facts or erase learning data.")
             con.execute(
                 """INSERT INTO sle_facts
                    (fact_id,subject,predicate,object_text,confidence,provenance,verified,created_at,updated_at)
@@ -397,8 +403,8 @@ class LearningStore:
         return fact_id
 
     def verify_fact(self, fact_id: str, *, confirmation: str) -> None:
-        if confirmation != "VERIFY SKYFALL FACT":
-            raise LearningError("Explicit typed fact-verification confirmation is required.")
+        if confirmation != f"VERIFY SKYFALL FACT {fact_id}":
+            raise LearningError("Exact typed fact-verification confirmation is required.")
         if not isinstance(fact_id, str) or not 1 <= len(fact_id) <= 64:
             raise LearningError("fact_id is invalid.")
         with self._connection() as con:
@@ -466,6 +472,9 @@ class LearningStore:
             row = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
             if not row or row["value"] != "1":
                 raise LearningError("SLE is disabled.")
+            count = con.execute("SELECT COUNT(*) FROM sle_skills").fetchone()[0]
+            if count >= _MAX_SKILLS:
+                raise LearningError("SLE skill storage is full; forget or retire older drafts before adding more.")
             version = con.execute(
                 "SELECT COALESCE(MAX(version),0)+1 FROM sle_skills WHERE name=?",
                 (skill_name,),
@@ -536,9 +545,20 @@ class LearningStore:
             if changed != 1:
                 raise LearningError("Skill does not exist or is already retired.")
 
+    def forget_skill(self, skill_id: str, *, confirmation: str) -> bool:
+        """Delete one skill record; permitted while learning is disabled."""
+        if not isinstance(skill_id, str) or not 1 <= len(skill_id) <= 64:
+            raise LearningError("skill_id is invalid.")
+        if confirmation != f"FORGET SKYFALL SKILL {skill_id}":
+            raise LearningError("Exact typed confirmation is required to forget this skill.")
+        with self._connection() as con:
+            con.execute("BEGIN IMMEDIATE")
+            removed = con.execute("DELETE FROM sle_skills WHERE skill_id=?", (skill_id,)).rowcount
+        return removed == 1
+
     def promote_skill(self, skill_id: str, *, confirmation: str) -> None:
-        if confirmation != "PROMOTE SKYFALL SKILL":
-            raise LearningError("Explicit typed promotion confirmation is required.")
+        if confirmation != f"PROMOTE SKYFALL SKILL {skill_id}":
+            raise LearningError("Exact typed skill-promotion confirmation is required.")
         with self._connection() as con:
             con.execute("BEGIN IMMEDIATE")
             enabled = con.execute("SELECT value FROM sle_settings WHERE key='enabled'").fetchone()
