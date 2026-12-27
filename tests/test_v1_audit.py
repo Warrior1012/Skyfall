@@ -34,8 +34,12 @@ class _FakeHTTPResponse:
         self._payload = payload.encode("utf-8")
         self.status = status
 
-    def read(self):
-        return self._payload
+    def read(self, size=-1):
+        if size is None or size < 0:
+            chunk, self._payload = self._payload, b""
+            return chunk
+        chunk, self._payload = self._payload[:size], self._payload[size:]
+        return chunk
 
     def __enter__(self):
         return self
@@ -249,7 +253,7 @@ def test_B05_unknown_action_fails_closed_and_exe_needs_L3(tmp_db):
     gate = SafetyGate(tmp_db, "PRIVATE")
     assert gate.classify_permission("delete_all_files", "wipe stuff") == PermissionLevel.L2_CONFIRM
     assert gate.classify_permission("open_path", "open file danger.bat", target="danger.bat") == PermissionLevel.L3_EXPLICIT
-    assert gate.classify_permission("open_app", "open Notepad") == PermissionLevel.L1_AUTO
+    assert gate.classify_permission("open_app", "open Notepad") == PermissionLevel.L2_CONFIRM
 
 
 def test_B16_whitespace_payload_rejected_and_logged(tmp_db):
@@ -402,8 +406,7 @@ def test_B14_open_app_and_config_env(monkeypatch):
     cfg = load_config()
     assert cfg.privacy_mode == "PRIVATE"
 
-    with patch("shutil.which", return_value=r"C:\Windows\System32\notepad.exe"), \
-         patch.object(Path, "is_file", return_value=False), \
+    with patch.object(tools, "_resolve_system_app", return_value=r"C:\Windows\System32\notepad.exe"), \
          patch("os.startfile", create=True) as mock_start:
         tools.open_app("notepad")
         mock_start.assert_called_once_with(r"C:\Windows\System32\notepad.exe")
@@ -435,14 +438,14 @@ def test_v111_chrome_is_resolved_without_generic_allowlist():
     mock_start.assert_called_once_with(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
 
 
-def test_v111_generic_installed_app_can_resolve_from_start_menu():
+def test_v111_unknown_app_is_not_launched_from_a_start_menu_shortcut():
     shortcut = r"C:\Users\tester\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Example Editor.lnk"
     with patch.object(tools, "_find_start_menu_shortcut", return_value=shortcut):
-        with patch("shutil.which", return_value=None):
-            with patch("os.startfile", create=True) as mock_start:
-                result = tools.open_app("Example Editor")
-    assert result == "Opened example editor."
-    mock_start.assert_called_once_with(shortcut)
+        with patch("os.startfile", create=True) as mock_start:
+            with pytest.raises(SafetyError) as exc:
+                tools.open_app("Example Editor")
+    assert exc.value.code == "E_SAFE_04"
+    mock_start.assert_not_called()
 
 
 @pytest.mark.parametrize("name", [
@@ -577,3 +580,96 @@ def test_B04_upi_title_match_uses_word_boundaries(tmp_db):
         with pytest.raises(SafetyError) as exc:
             gate.assert_capture_allowed(title, "chrome.exe")
         assert exc.value.code == "E_PRIV_02"
+
+
+def test_cloud_endpoint_must_match_the_selected_provider_host(tmp_db):
+    gate = SafetyGate(tmp_db, "FREE_CLOUD_OPT_IN")
+    cfg = AppConfig(
+        privacy_mode="FREE_CLOUD_OPT_IN",
+        cloud_base_url="https://evil.example.com/openai/v1",
+        cloud_model="model",
+        cloud_provider="groq",
+    )
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    with patch.object(provider, "_credential", return_value="fake-key"):
+        with pytest.raises(SafetyError, match="allow-listed"):
+            provider.cloud_chat(
+                [{"role": "user", "content": "hello"}],
+                payload_cropped=True, contains_sensitive=False, user_consented=True,
+            )
+
+
+def test_cloud_payload_sensitive_scan_cannot_be_overridden_by_false_flag(tmp_db):
+    gate = SafetyGate(tmp_db, "FREE_CLOUD_OPT_IN")
+    cfg = AppConfig(privacy_mode="FREE_CLOUD_OPT_IN", cloud_model="model")
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    with patch.object(provider, "_credential", return_value="fake-key"):
+        with pytest.raises(SafetyError):
+            provider.cloud_chat(
+                [{"role": "user", "content": "My OTP is 123456"}],
+                payload_cropped=True, contains_sensitive=False, user_consented=True,
+            )
+
+
+def test_ollama_request_is_bounded_and_unloads_after_generation(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    cfg = AppConfig(privacy_mode="PRIVATE", ollama_base_url="http://127.0.0.1:11434", ollama_model="local")
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    observed = {}
+    def fake_open(req):
+        observed.update(json.loads(req.data.decode("utf-8")))
+        return _FakeHTTPResponse(json.dumps({"response": "ok"}))
+    with patch.object(provider, "_open_no_redirect", side_effect=fake_open):
+        assert provider.ollama_generate("hello") == "ok"
+    assert observed["keep_alive"] == 0
+    assert observed["options"]["num_ctx"] == 4096
+    assert observed["options"]["num_predict"] == 512
+
+
+def test_paid_spend_reservation_is_atomic_and_conservative(tmp_db):
+    one = tmp_db.reserve_llm_call(
+        provider="groq", model="test", budget_usd=1.0, reserve_cost_usd=0.7,
+        estimated_input_tokens=20, reserve_output_tokens=100,
+    )
+    with pytest.raises(ValueError, match="exceeded"):
+        tmp_db.reserve_llm_call(
+            provider="groq", model="test", budget_usd=1.0, reserve_cost_usd=0.4,
+            estimated_input_tokens=20, reserve_output_tokens=100,
+        )
+    tmp_db.finalize_reserved_llm_call(
+        one, input_tokens=10, cached_tokens=0, output_tokens=20,
+        cost_usd=0.03, latency_ms=10, http_status=200,
+    )
+    assert tmp_db.get_monthly_spend_usd() == pytest.approx(0.03)
+
+
+def test_paid_cloud_requires_pricing_and_durable_budget_tracking(tmp_db):
+    gate = SafetyGate(tmp_db, "PAID_BYOK")
+    cfg = AppConfig(privacy_mode="PAID_BYOK", cloud_model="paid-model", monthly_budget_usd=2.0)
+    provider = LLMProvider(cfg, gate, db=tmp_db)
+    with patch.object(provider, "_credential", return_value="fake-key"):
+        with pytest.raises(SafetyError, match="non-zero"):
+            provider.cloud_chat(
+                [{"role": "user", "content": "hello"}],
+                payload_cropped=True, contains_sensitive=False, user_consented=True,
+            )
+
+
+def test_B17_block_all_privacy_rule_blocks_matching_actions(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    tmp_db.add_blocklist_entry("title_contains", "medical portal", action="BLOCK_ALL")
+    with pytest.raises(SafetyError, match="all-actions"):
+        gate.authorize_action(
+            "click_control", instruction="click the Save control in Medical Portal",
+            confirmation="YES", target="Save",
+        )
+
+
+def test_B18_block_all_domain_and_process_rules_are_enforced(tmp_db):
+    gate = SafetyGate(tmp_db, "PRIVATE")
+    tmp_db.add_blocklist_entry("url_domain", "private.example", action="BLOCK_ALL")
+    tmp_db.add_blocklist_entry("process_name", "securebrowser.exe", action="BLOCK_ALL")
+    with pytest.raises(SafetyError):
+        gate.authorize_action("open_url", instruction="open https://private.example/account", confirmation="YES")
+    with pytest.raises(SafetyError):
+        gate.authorize_action("click_control", instruction="click Save in securebrowser.exe", confirmation="YES")

@@ -1,0 +1,366 @@
+"""Guided command-line entry point for the Skyfall V4 local agent."""
+from __future__ import annotations
+
+import json
+from importlib.util import find_spec
+from pathlib import Path
+
+from config import DATA_DIR
+from llm_provider import ProviderError
+from orchestrator.app import V4AppError, build_v4_session
+from orchestrator.contracts import ParamRef, RiskLevel
+from orchestrator.locking import InstanceAlreadyRunning, SingleInstanceLock
+from orchestrator.memory import MemoryStore, MemoryStoreError
+from orchestrator.planner_llm import PlannerError
+from orchestrator.policy import PolicyError
+from orchestrator.skills.base import CancellationToken
+from orchestrator.workspace import WorkspaceError
+
+
+def _plain(value):
+    if isinstance(value, ParamRef):
+        return {"$ref": {"node": value.from_node, "output": value.output_name}}
+    if isinstance(value, dict) or hasattr(value, "items"):
+        return {str(key): _plain(child) for key, child in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_plain(child) for child in value]
+    return value
+
+
+def _print_artifacts(session, plan_id: str) -> None:
+    """Show only registered artifacts that still resolve inside this task workspace."""
+    try:
+        registered = session.state_store.list_artifacts(plan_id)
+    except Exception as exc:
+        print(f"\\nWorkspace artifact listing unavailable ({type(exc).__name__}).")
+        return
+    if not registered:
+        return
+    try:
+        workspace_root = Path(session.workspace_root).expanduser().resolve()
+        plan_root = (workspace_root / plan_id).resolve()
+        plan_root.relative_to(workspace_root)
+    except (OSError, RuntimeError, ValueError, TypeError):
+        print("\\nWorkspace artifact root could not be resolved safely.")
+        return
+
+    printed = 0
+    print("\\nRegistered workspace artifacts (local files):")
+    for record in registered:
+        relative = record.get("relative_path") if isinstance(record, dict) else None
+        if not isinstance(relative, str) or not relative:
+            continue
+        try:
+            path = (plan_root / relative).resolve(strict=True)
+            path.relative_to(plan_root)
+            if not path.is_file():
+                continue
+            size = record.get("size_bytes")
+            if type(size) is int and size >= 0:
+                print(f"  {path} ({size:,} bytes)")
+            else:
+                print(f"  {path}")
+            printed += 1
+        except (OSError, RuntimeError, ValueError):
+            # A missing, escaped or replaced artifact is not exposed to the user.
+            continue
+    if printed == 0:
+        print("  No currently accessible registered artifact paths.")
+
+
+def _print_proposal(proposal) -> None:
+    plan = proposal.validated_plan
+    print("\nProposed task:")
+    print(f"  {plan.plan.objective}")
+    print(f"  Plan ID: {proposal.plan_id}")
+    for index, node in enumerate(plan.ordered_nodes, start=1):
+        print(f"\n  {index}. {node.skill_name}  [node: {node.node_id}]")
+        if node.depends_on:
+            print("     Depends on: " + ", ".join(node.depends_on))
+        print("     Parameters:")
+        print(json.dumps(_plain(node.params), ensure_ascii=False, indent=6))
+    print("\nRisk is computed by Skyfall immediately before each node.")
+    print("The model cannot choose permissions or approve its own proposed actions.")
+
+
+def _show_recovery(session) -> None:
+    scan = session.scan_recovery()
+    if scan.reclassified_interrupted or scan.reclassified_outcome_unknown:
+        print(
+            "\nRecovery scan: "
+            f"{scan.reclassified_interrupted} node(s) marked interrupted, "
+            f"{scan.reclassified_outcome_unknown} node(s) marked outcome_unknown."
+        )
+    for item in scan.plans:
+        print(f"  Previous plan {item.plan_id}: {item.status}")
+        if item.completed_nodes:
+            print("    Completed: " + ", ".join(item.completed_nodes))
+        if item.interrupted_nodes:
+            print("    Interrupted: " + ", ".join(item.interrupted_nodes))
+        if item.outcome_unknown_nodes:
+            print("    Outcome unknown (never replayed): " + ", ".join(item.outcome_unknown_nodes))
+        if item.reason:
+            print("    " + item.reason)
+    if scan.plans:
+        print("  Nothing was resumed. Review old artifacts before starting a new task.\n")
+
+
+def _approval_handler(session, token: CancellationToken):
+    def approve(decision):
+        print(f"\nApproval required: {decision.skill_name} / {decision.node_id}")
+        print(f"  Computed risk: {decision.risk_level.name}")
+        for reason in decision.reasons:
+            print("  - " + reason)
+        if decision.tainted_inputs:
+            print("  Tainted inputs: " + ", ".join(decision.tainted_inputs))
+        expected = "APPROVE" if decision.risk_level == RiskLevel.L3_EXPLICIT else "YES"
+        print(f"  Type {expected} to authorize this single operation.")
+        try:
+            answer = input("  > ").strip().upper()
+        except (KeyboardInterrupt, EOFError):
+            token.cancel()
+            return False
+        if answer == "NO":
+            return False
+        if answer != expected:
+            print("  Approval not granted.")
+            return None
+        return session.policy.record_human_approval(
+            decision, confirmation_channel="typed", approved_by="console",
+        )
+    return approve
+
+
+
+class VoiceCommandError(RuntimeError):
+    """A one-shot local voice transcription could not safely become a task."""
+
+
+def _capture_voice_objective(*, confirmed: bool, listen=None, preflight=None):
+    """Capture one explicitly opted-in utterance; never handles approvals or actions."""
+    if confirmed is not True:
+        return None
+    if preflight is None:
+        required = ("sounddevice", "torch", "silero_vad", "faster_whisper")
+        missing = []
+        for name in required:
+            try:
+                available = find_spec(name) is not None
+            except (ImportError, ValueError):
+                available = False
+            if not available:
+                missing.append(name)
+        if missing:
+            raise VoiceCommandError(
+                "Optional voice packages are missing: " + ", ".join(missing)
+                + ". Install them with: python -m pip install -r requirements-voice.txt"
+            )
+    else:
+        try:
+            preflight()
+        except VoiceCommandError:
+            raise
+        except Exception as exc:
+            detail = str(exc).strip()
+            if detail and ("missing" in detail.casefold() or "install" in detail.casefold()):
+                raise VoiceCommandError(detail[:300]) from None
+            raise VoiceCommandError(
+                f"Optional voice preflight failed ({type(exc).__name__})."
+            ) from None
+    if listen is None:
+        try:
+            from voice_input import listen_detailed
+        except Exception as exc:
+            raise VoiceCommandError(
+                "Local voice input could not be loaded. Install requirements-voice.txt."
+            ) from exc
+        listen = listen_detailed
+    try:
+        transcript = listen(max_seconds=15.0, silence_seconds=1.0)
+    except Exception as exc:
+        message = str(exc)
+        if "missing" in message.casefold() or "install" in message.casefold():
+            raise VoiceCommandError(message) from None
+        raise VoiceCommandError(f"One-shot voice capture failed ({type(exc).__name__}).") from None
+    text_value = getattr(transcript, "text", None)
+    confidence = getattr(transcript, "confidence", None)
+    if not isinstance(text_value, str) or not text_value.strip():
+        raise VoiceCommandError("No usable words were transcribed; no task was created.")
+    text_value = " ".join(text_value.split())
+    if len(text_value) > 500:
+        raise VoiceCommandError("Voice transcript exceeds the 500-character task limit; no task was created.")
+    if type(confidence) not in (int, float) or not 0.45 <= float(confidence) <= 1.0:
+        raise VoiceCommandError("Speech confidence is too low or unavailable; transcript discarded. Type the task instead.")
+    return text_value, float(confidence)
+
+def _handle_memory_command(memory, line: str) -> bool:
+    """Handle explicit local-memory commands without involving the planner."""
+    if not line.startswith(":"):
+        return False
+    command, _, argument = line.partition(" ")
+    argument = argument.strip()
+    if command not in {":memory", ":remember", ":recall", ":forget", ":help"}:
+        return False
+
+    if command == ":help":
+        print("Commands: :voice (one-shot local task dictation), :memory [on|off], :remember <text>, :recall <query>, :forget <id|all>")
+        return True
+    if memory is None:
+        print("Local memory is unavailable on this SQLite build; no notes were stored.")
+        return True
+
+    try:
+        if command == ":memory":
+            if argument == "on":
+                print("Notes are stored as plain text in a local SQLite file and are not encrypted.")
+                confirmation = input("Type ENABLE MEMORY to opt in > ").strip()
+                memory.set_enabled(True, confirmation=confirmation)
+                print("Local memory enabled. Nothing will be captured automatically.")
+            elif argument == "off":
+                confirmation = input("Type DISABLE MEMORY to pause memory > ").strip()
+                memory.set_enabled(False, confirmation=confirmation)
+                print("Local memory disabled. Existing notes are retained.")
+            elif not argument:
+                print("Local memory: " + ("enabled" if memory.enabled else "disabled"))
+            else:
+                print("Usage: :memory [on|off]")
+            return True
+
+        if command == ":remember":
+            if not argument:
+                print("Usage: :remember <text you explicitly want to save>")
+                return True
+            confirmation = input("Type SAVE MEMORY to store this note locally > ").strip()
+            if confirmation != "SAVE MEMORY":
+                print("Note discarded.")
+                return True
+            note_id = memory.remember(argument)
+            print(f"Saved local note #{note_id}. It will not be sent to the planner.")
+            return True
+
+        if command == ":recall":
+            if not argument:
+                print("Usage: :recall <search words>")
+                return True
+            results = memory.search(argument)
+            if not results:
+                print("No matching saved notes.")
+            else:
+                for note in results:
+                    print(f"  #{note.note_id} [{note.created_at}] {note.snippet}")
+            return True
+
+        if command == ":forget":
+            if argument.casefold() == "all":
+                confirmation = input("Type DELETE ALL MEMORY to erase every saved note > ").strip()
+                removed = memory.clear(confirmation=confirmation)
+                print(f"Deleted {removed} local note(s).")
+            else:
+                try:
+                    note_id = int(argument)
+                except ValueError:
+                    print("Usage: :forget <note-id|all>")
+                    return True
+                confirmation = input(f"Type DELETE MEMORY {note_id} to remove that note > ").strip()
+                if confirmation != f"DELETE MEMORY {note_id}":
+                    print("Deletion cancelled.")
+                    return True
+                print("Note deleted." if memory.forget(note_id) else "No note with that ID.")
+            return True
+    except (MemoryStoreError, ValueError) as exc:
+        print(f"Memory command not completed: {type(exc).__name__}: {exc}")
+        return True
+    return False
+
+
+def main() -> int:
+    print("Skyfall V4 | LOCAL-FIRST GUIDED MODE")
+    print("Planner: local Ollama only | Cloud fallback: disabled")
+    try:
+        with SingleInstanceLock(DATA_DIR / "skyfall-v4.lock"):
+            session = build_v4_session()
+            try:
+                memory = MemoryStore(DATA_DIR / "v4_memory.sqlite3")
+            except MemoryStoreError as exc:
+                memory = None
+                print(f"Local memory unavailable: {exc}")
+            print(f"Model: {session.config.ollama_model}")
+            print(f"Privacy mode: {session.config.privacy_mode}")
+            print("Explicit local memory: " + ("enabled" if memory is not None and memory.enabled else "disabled"))
+            _show_recovery(session)
+
+            while True:
+                try:
+                    objective = input("\nTask (or 'exit') > ").strip()
+                except (KeyboardInterrupt, EOFError):
+                    print("\nSkyfall V4 stopped.")
+                    return 0
+                if objective.casefold() in {"exit", "quit", "q"}:
+                    return 0
+                if not objective:
+                    continue
+                if objective.casefold() == ":voice":
+                    print("\nVoice mode records one utterance locally. Audio is discarded after transcription.")
+                    print("Do not dictate passwords, OTPs, payment details or other secrets.")
+                    try:
+                        consent = input("Type START VOICE to open the microphone once > ").strip()
+                        captured = _capture_voice_objective(confirmed=(consent == "START VOICE"))
+                        if captured is None:
+                            print("Voice capture cancelled; microphone was not opened.")
+                            continue
+                        objective, confidence = captured
+                        print(f"Transcript ({confidence:.2f} confidence): {objective}")
+                        print("This transcript is only a task proposal. RUN and every approval still require typing.")
+                    except (VoiceCommandError, KeyboardInterrupt, EOFError) as exc:
+                        if isinstance(exc, (KeyboardInterrupt, EOFError)):
+                            print("Voice capture cancelled.")
+                        else:
+                            print(f"Voice task not created: {exc}")
+                        continue
+                if _handle_memory_command(memory, objective):
+                    continue
+
+                token = CancellationToken()
+                try:
+                    proposal = session.propose(objective, cancellation=token)
+                    _print_proposal(proposal)
+                    answer = input("\nType RUN to execute this plan, anything else to discard > ").strip()
+                    if answer != "RUN":
+                        print("Proposal discarded. No actions were executed.")
+                        continue
+                    result = session.execute(
+                        proposal,
+                        approval_handler=_approval_handler(session, token),
+                        cancellation=token,
+                    )
+                    print(f"\nTask {result.status}: {result.plan_id}")
+                    _print_artifacts(session, result.plan_id)
+                    if result.completed_nodes:
+                        print("Completed: " + ", ".join(result.completed_nodes))
+                    if result.failed_node:
+                        print("Stopped at node: " + result.failed_node)
+                    if result.error_code:
+                        print("Result code: " + result.error_code)
+                    if result.status in {"interrupted", "failed"}:
+                        print("Review the workspace and recovery report before retrying anything.")
+                except (KeyboardInterrupt, EOFError):
+                    token.cancel()
+                    print("\nInput interrupted. The current plan was not automatically replayed.")
+                except (ProviderError, PlannerError, V4AppError, PolicyError, WorkspaceError) as exc:
+                    print(f"Task not started or safely stopped: {type(exc).__name__}: {exc}")
+                except Exception as exc:
+                    print(f"Task failed safely ({type(exc).__name__}).")
+
+    except InstanceAlreadyRunning as exc:
+        print(str(exc))
+        return 2
+    except KeyboardInterrupt:
+        print("\nSkyfall V4 stopped.")
+        return 0
+    except Exception as exc:
+        print(f"Skyfall V4 could not start ({type(exc).__name__}): {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

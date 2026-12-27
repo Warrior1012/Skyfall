@@ -2,11 +2,13 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
+import math
 from pathlib import Path
+import re
 import sqlite3
 import threading
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 BUILTIN_BLOCKLIST = (
     # Password managers / 2FA (process names)
@@ -108,7 +110,8 @@ CREATE TABLE IF NOT EXISTS task_steps (
     action_name TEXT NOT NULL,
     execution_layer TEXT NOT NULL CHECK(execution_layer IN (
         'WIN_API','PYTHON_SCRIPT','SHORTCUT','UIA',
-        'VISUAL_AI','KB_MOUSE','LOCAL_LLM','CLOUD_LLM'
+        'VISUAL_AI','KB_MOUSE','LOCAL_LLM','CLOUD_LLM',
+        'INPUT','VISUAL_INPUT','VOICE_LOCAL','CREATOR'
     )),
     permission_level TEXT NOT NULL CHECK(permission_level IN (
         'L1_AUTO','L2_CONFIRM','L3_EXPLICIT','L4_NEVER'
@@ -160,6 +163,8 @@ CREATE TABLE IF NOT EXISTS security_events (
     created_at TEXT NOT NULL
 );
 """
+
+_UNSET = object()
 
 INDEXES_SQL = """
 CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at DESC);
@@ -250,12 +255,29 @@ class Database:
             if "http_status" not in llm_cols:
                 con.execute("ALTER TABLE llm_calls ADD COLUMN http_status INTEGER")
 
+    def _migrate_step_layers_if_needed(self, con: sqlite3.Connection):
+        """Rebuild task_steps when an older database rejects layers the agent really uses."""
+        row = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='task_steps'").fetchone()
+        if not row or "'VOICE_LOCAL'" in (row[0] or ""):
+            return
+        columns = (
+            "step_id, task_id, step_number, action_name, execution_layer, permission_level, "
+            "status, verification_status, error_code, undo_meta_json, details_json, created_at"
+        )
+        match = re.search(r"CREATE TABLE IF NOT EXISTS task_steps \(.*?\n\);\n", SCHEMA, re.S)
+        con.execute("ALTER TABLE task_steps RENAME TO task_steps_old")
+        con.execute(match.group(0).replace("CREATE TABLE IF NOT EXISTS", "CREATE TABLE"))
+        # `columns` is the fixed literal defined above, never user input.
+        con.execute(f"INSERT INTO task_steps ({columns}) SELECT {columns} FROM task_steps_old")  # nosec B608
+        con.execute("DROP TABLE task_steps_old")
+
     def initialize(self):
         with self._write_lock:
             with closing(self.connect()) as con:
                 con.execute("PRAGMA journal_mode=WAL")
                 con.executescript(SCHEMA)
                 self._migrate_v1_if_needed(con)
+                self._migrate_step_layers_if_needed(con)
                 con.executescript(INDEXES_SQL)
                 with con:
                     found = con.execute(
@@ -310,15 +332,28 @@ class Database:
                         (task_id, stored_instruction, privacy_mode, "running", now, now),
                     )
 
-    def update_task(self, task_id: str, status: str, error_code=None, checkpoint=None):
+    def update_task(self, task_id: str, status: str, error_code=_UNSET, checkpoint=_UNSET):
+        """Update task state while respecting per-task history privacy."""
         with self._write_lock:
             with closing(self.connect()) as con:
+                row = con.execute(
+                    "SELECT instruction FROM tasks WHERE task_id=?", (task_id,)
+                ).fetchone()
+                history_disabled = bool(row and row["instruction"] == "[redacted]")
+                sets, params = ["status=?", "updated_at=?"], [status, utc_now()]
+                if error_code is not _UNSET:
+                    sets.append("last_error_code=?")
+                    params.append(error_code)
+                if checkpoint is not _UNSET:
+                    # A task with history disabled must not retain URLs, paths,
+                    # window titles, OCR, or other caller-supplied checkpoint data.
+                    safe_checkpoint = {} if history_disabled else (checkpoint or {})
+                    sets.append("checkpoint_json=?")
+                    params.append(json.dumps(safe_checkpoint, ensure_ascii=False))
+                params.append(task_id)
                 with con:
-                    con.execute(
-                        """UPDATE tasks SET status=?, last_error_code=?, checkpoint_json=?, updated_at=?
-                           WHERE task_id=?""",
-                        (status, error_code, json.dumps(checkpoint or {}, ensure_ascii=False), utc_now(), task_id),
-                    )
+                    # Column fragments above are fixed literals; every value is bound as a parameter.
+                    con.execute(f"UPDATE tasks SET {', '.join(sets)} WHERE task_id=?", params)  # nosec B608
 
     def log_step(
         self,
@@ -335,6 +370,14 @@ class Database:
     ):
         with self._write_lock:
             with closing(self.connect()) as con:
+                task = con.execute(
+                    "SELECT instruction FROM tasks WHERE task_id=?", (task_id,)
+                ).fetchone()
+                history_disabled = bool(task and task["instruction"] == "[redacted]")
+                # Keep structural execution status, but never persist caller data from a
+                # task whose history setting is off.
+                safe_details = {} if history_disabled else (details or {})
+                safe_undo_meta = {} if history_disabled else (undo_meta or {})
                 with con:
                     con.execute(
                         """INSERT INTO task_steps
@@ -350,12 +393,82 @@ class Database:
                             status,
                             verification_status,
                             error_code,
-                            json.dumps(undo_meta or {}, ensure_ascii=False),
-                            json.dumps(details or {}, ensure_ascii=False),
+                            json.dumps(safe_undo_meta, ensure_ascii=False),
+                            json.dumps(safe_details, ensure_ascii=False),
                             utc_now(),
                         ),
                     )
 
+    def reserve_llm_call(
+        self, *, provider: str, model: str, budget_usd: float, reserve_cost_usd: float,
+        estimated_input_tokens: int, reserve_output_tokens: int, payload_cropped: bool = True,
+    ) -> int:
+        """Atomically reserve a paid API charge before sending the request.
+
+        An unfinalized reservation remains in monthly spend totals after a crash.
+        This is deliberately conservative: uncertainty must not allow budget bypass.
+        """
+        budget = float(budget_usd)
+        reserve = float(reserve_cost_usd)
+        if not math.isfinite(budget) or budget <= 0 or budget > 1.0:
+            raise ValueError("Paid API budget must be greater than 0 and at most $1.00.")
+        if not math.isfinite(reserve) or reserve <= 0:
+            raise ValueError("A positive, finite spend reservation is required.")
+        with self._write_lock:
+            with closing(self.connect()) as con:
+                con.execute("BEGIN IMMEDIATE")
+                try:
+                    month = datetime.now(timezone.utc).strftime("%Y-%m")
+                    row = con.execute(
+                        "SELECT COALESCE(SUM(cost_usd), 0.0) AS total FROM llm_calls WHERE substr(created_at, 1, 7) = ?",
+                        (month,),
+                    ).fetchone()
+                    spent = float(row["total"]) if row else 0.0
+                    if spent + reserve > budget + 1e-12:
+                        raise ValueError("Monthly paid API budget would be exceeded.")
+                    cur = con.execute(
+                        """INSERT INTO llm_calls
+                           (provider,model,privacy_mode,input_tokens,output_tokens,cost_usd,
+                            payload_cropped,created_at)
+                           VALUES(?,?,'PAID_BYOK',?,?,?,?,?)""",
+                        (
+                            str(provider)[:80], str(model)[:160],
+                            max(0, int(estimated_input_tokens)),
+                            max(0, int(reserve_output_tokens)), reserve,
+                            1 if payload_cropped else 0, utc_now(),
+                        ),
+                    )
+                    call_id = int(cur.lastrowid)
+                    con.commit()
+                    return call_id
+                except Exception:
+                    con.rollback()
+                    raise
+
+    def finalize_reserved_llm_call(
+        self, call_id: int, *, input_tokens: int, cached_tokens: int, output_tokens: int,
+        cost_usd: float, latency_ms: int | None, http_status: int,
+    ) -> None:
+        """Replace a conservative reservation with the provider-reported usage."""
+        cost = float(cost_usd)
+        if not math.isfinite(cost) or cost < 0:
+            raise ValueError("Final usage cost must be finite and non-negative.")
+        with self._write_lock:
+            with closing(self.connect()) as con:
+                with con:
+                    cur = con.execute(
+                        """UPDATE llm_calls SET input_tokens=?,cached_tokens=?,output_tokens=?,
+                           cost_usd=?,latency_ms=?,http_status=?
+                           WHERE call_id=? AND privacy_mode='PAID_BYOK'""",
+                        (
+                            max(0, int(input_tokens)), max(0, int(cached_tokens)),
+                            max(0, int(output_tokens)), cost,
+                            int(latency_ms) if latency_ms is not None else None,
+                            int(http_status), int(call_id),
+                        ),
+                    )
+                    if cur.rowcount != 1:
+                        raise ValueError("Paid API reservation was not found.")
     def log_llm_call(
         self,
         *,
@@ -445,7 +558,12 @@ class Database:
 
     def cleanup_expired(self, retention_days: int = None):
         days = self.retention_days if retention_days is None else max(1, int(retention_days))
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        now = datetime.now(timezone.utc)
+        cutoff = (now - timedelta(days=days)).isoformat()
+        # Cost rows hold no prompt content; keep them for the whole current month so
+        # get_monthly_spend_usd() cannot forget spend that happened earlier this month.
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
+        cost_cutoff = min(cutoff, month_start)
         with self._write_lock:
             with closing(self.connect()) as con:
                 with con:
@@ -457,7 +575,7 @@ class Database:
                     )
                     con.execute(
                         "DELETE FROM llm_calls WHERE task_id IS NULL AND created_at < ?",
-                        (cutoff,),
+                        (cost_cutoff,),
                     )
                     con.execute(
                         "DELETE FROM security_events WHERE created_at < ?",

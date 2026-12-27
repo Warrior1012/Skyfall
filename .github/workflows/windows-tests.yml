@@ -2,7 +2,7 @@ name: Windows test suite
 
 on:
   push:
-    branches: [main]
+    branches: [main, "v3-*", "v4-*"]
   pull_request:
     branches: [main]
 
@@ -16,7 +16,13 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install FFmpeg (best effort; FFmpeg tests skip if unavailable)
+        continue-on-error: true
+        run: choco install ffmpeg -y --no-progress
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt -r requirements-dev.txt
-      - name: Run tests
-        run: python -m pytest -q
+        run: python -m pip install -r requirements-dev.txt
+      - name: Show tool availability
+        continue-on-error: true
+        run: ffmpeg -version
+      - name: Run tests (skip reasons are printed)
+        run: python -m pytest -q -rs
